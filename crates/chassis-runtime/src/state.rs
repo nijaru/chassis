@@ -85,9 +85,16 @@ pub struct StateEntry {
 }
 
 impl StateEntry {
-    /// Construct an entry. Its key and value are validated on document insertion.
+    /// Construct an entry, canonicalizing floating-point negative zero as on
+    /// the wire. Its key and value are validated on document insertion.
     #[must_use]
     pub fn new(key: impl Into<String>, value: StateValue) -> Self {
+        let value = match value {
+            StateValue::Float(value) if value.to_bits() == (-0.0_f64).to_bits() => {
+                StateValue::Float(0.0)
+            }
+            value => value,
+        };
         Self {
             key: key.into(),
             value,
@@ -1358,11 +1365,14 @@ mod tests {
     }
 
     #[test]
-    fn encoding_is_sorted_and_canonicalizes_negative_zero() {
+    fn encoding_is_sorted_and_typed_state_canonicalizes_negative_zero() {
         let mut first = StateDocument::new("com.example.test", 1).expect("identity is valid");
-        first
-            .insert(StateEntry::new("z", StateValue::Float(-0.0)))
-            .expect("key is unique");
+        let zero = StateEntry::new("z", StateValue::Float(-0.0));
+        let StateValue::Float(value) = zero.value() else {
+            panic!("float entry changed type");
+        };
+        assert_eq!(value.to_bits(), 0.0_f64.to_bits());
+        first.insert(zero).expect("key is unique");
         first
             .insert(StateEntry::new("a", StateValue::Signed(2)))
             .expect("key is unique");

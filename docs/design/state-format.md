@@ -81,7 +81,7 @@ For one semantic document:
 - entries are sorted lexicographically by canonical UTF-8 key bytes;
 - duplicate and empty keys are rejected;
 - integer widths and endianness are fixed;
-- ordinary floats must be finite and negative zero is canonicalized;
+- ordinary floats must be finite; typed entries and wire decoding canonicalize negative zero to positive zero;
 - booleans have one encoding for each value;
 - choice identifiers obey their stable-identity restrictions;
 - UTF-8 is validated;
