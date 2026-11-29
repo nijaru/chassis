@@ -38,6 +38,8 @@ mod linked_composition;
 mod live_table;
 #[path = "support/normalized_controls.rs"]
 mod normalized_controls;
+#[path = "support/persisted_table.rs"]
+mod persisted_table;
 #[path = "support/resource_state.rs"]
 mod resource_state;
 #[path = "support/trajectory_portability.rs"]

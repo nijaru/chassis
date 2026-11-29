@@ -13,6 +13,12 @@ use crate::{
 };
 use core::fmt;
 
+/// Canonical, validated complete replacement; owns its endpoint scratch too.
+pub(super) struct StateCandidate {
+    pub(super) parameters: ParameterStore,
+    pub(super) custom: Vec<StateEntry>,
+}
+
 /// Non-realtime component validation or migration failure.
 ///
 /// Product errors are erased only at the control-domain policy boundary; they
@@ -304,6 +310,29 @@ impl<P: Processor> InstanceRuntime<P> {
         Ok(candidate)
     }
 
+    pub(super) fn state_candidate<C>(
+        &self,
+        component: &C,
+        document: &StateDocument,
+    ) -> Result<StateCandidate, StateValidationError>
+    where
+        C: Component<Processor = P>,
+    {
+        self.check_component(component)?;
+        let parameters = self.parameter_state_candidate(document)?;
+        let mut custom: Vec<_> = document
+            .entries()
+            .iter()
+            .filter(|entry| entry.parameter_key().is_none())
+            .cloned()
+            .collect();
+        custom.sort_unstable_by(|left, right| left.key().as_bytes().cmp(right.key().as_bytes()));
+        component
+            .validate_custom_state(&custom)
+            .map_err(StateValidationError::Product)?;
+        Ok(StateCandidate { parameters, custom })
+    }
+
     /// Replace complete state after framework and component validation.
     ///
     /// Changed custom state freezes active DSP's pre-load controls/resources
@@ -323,20 +352,10 @@ impl<P: Processor> InstanceRuntime<P> {
     where
         C: Component<Processor = P>,
     {
-        self.check_component(component)?;
-        let candidate_parameters = self.parameter_state_candidate(document)?;
-        let mut candidate_custom: Vec<_> = document
-            .entries()
-            .iter()
-            .filter(|entry| entry.parameter_key().is_none())
-            .cloned()
-            .collect();
-        candidate_custom
-            .sort_unstable_by(|left, right| left.key().as_bytes().cmp(right.key().as_bytes()));
-        component
-            .validate_custom_state(&candidate_custom)
-            .map_err(StateValidationError::Product)?;
-
+        let StateCandidate {
+            parameters: candidate_parameters,
+            custom: candidate_custom,
+        } = self.state_candidate(component, document)?;
         if let Some(active) = &mut self.active {
             // Even an identical accepted load invalidates unfinished resource work.
             active.invalidate_preparation();

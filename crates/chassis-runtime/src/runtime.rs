@@ -4,7 +4,7 @@
 //! component instance's immutable schema, base parameter state, semantic state,
 //! and active lifecycle.
 
-use core::{fmt, num::NonZeroU64};
+use core::{fmt, mem, num::NonZeroU64};
 use std::vec::Vec;
 
 use crate::{
@@ -37,11 +37,15 @@ mod audio_buffers;
 mod preparation;
 mod semantic_state;
 
+pub use preparation::{
+    PreparedState, PreparedStateProcessor, StatePreparation, StatePreparationError,
+};
 pub use semantic_state::{
     ComponentStateError, StateExportError, StateLoadError, StateValidationError,
 };
 
 use audio_buffers::AudioBufferValidation;
+use semantic_state::StateCandidate;
 
 /// Immutable product definition/factory for one Chassis component type.
 ///
@@ -442,6 +446,8 @@ impl std::error::Error for InstanceLifecycleError {}
 pub enum InstanceProcessError {
     /// No processor is active.
     NotActive,
+    /// The supplied prepared state belongs to another or a revoked request.
+    StalePreparedState,
     /// A process-time audio endpoint is illegal for this activation.
     InvalidAudioEndpoint(AudioEndpointError),
     /// The process block violated the active configuration or parameter schema.
@@ -458,6 +464,7 @@ impl fmt::Display for InstanceProcessError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotActive => formatter.write_str("component instance is not active"),
+            Self::StalePreparedState => formatter.write_str("prepared state is no longer current"),
             Self::InvalidAudioEndpoint(error) => {
                 write!(formatter, "invalid audio endpoint: {error}")
             }
@@ -472,7 +479,7 @@ impl fmt::Display for InstanceProcessError {
 impl std::error::Error for InstanceProcessError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::NotActive => None,
+            Self::NotActive | Self::StalePreparedState => None,
             Self::InvalidAudioEndpoint(error) => Some(error),
             Self::InvalidBlock(error) => Some(error),
             Self::InvalidNoteEvents(error) => Some(error),
@@ -949,7 +956,7 @@ where
     where
         P: Process<S>,
     {
-        self.process_source_impl(frame_count, context, source, None)
+        self.process_source_impl::<S, fn(&mut P)>(frame_count, context, source, None, None)
     }
 
     /// Process with one caller-owned bounded sink for all output families.
@@ -969,24 +976,26 @@ where
     where
         P: Process<S>,
     {
-        self.process_source_impl(frame_count, context, source, Some(sink))
+        self.process_source_impl::<S, fn(&mut P)>(frame_count, context, source, Some(sink), None)
     }
 
-    fn process_source_impl<'source, S>(
+    fn process_source_impl<'source, S, Install>(
         &mut self,
         frame_count: u32,
         context: ProcessContext<'_>,
         source: &'source mut dyn ProcessBufferSource<S>,
         mut sink: Option<&'source mut dyn EventSink>,
+        mut replacement: Option<(&mut StateCandidate, Install)>,
     ) -> Result<(), InstanceProcessError>
     where
         P: Process<S>,
+        Install: FnOnce(&mut P),
     {
         let Self {
             schema,
             parameters,
-            custom_state: _,
-            gesture_protocol: _,
+            custom_state,
+            gesture_protocol,
             modulation,
             active,
         } = self;
@@ -1011,7 +1020,9 @@ where
 
         let config =
             ActivationConfig::new(*process, AudioIoConfiguration::new(audio_ports), schema);
-        parameters
+        replacement
+            .as_mut()
+            .map_or(&mut *parameters, |(candidate, _)| &mut candidate.parameters)
             .validate_events(context.original_parameter_events())
             .map_err(ProcessBlockError::InvalidParameterEvents)
             .map_err(InstanceProcessError::InvalidBlock)?;
@@ -1023,6 +1034,18 @@ where
             .midi_events()
             .validate_ports(schema.event_ports())
             .map_err(InstanceProcessError::InvalidMidiEvents)?;
+
+        // All admission has succeeded against the selected store. Return the
+        // displaced generation in the caller's packet rather than dropping it.
+        if let Some((candidate, install)) = replacement {
+            install(processor);
+            mem::swap(parameters, &mut candidate.parameters);
+            mem::swap(custom_state, &mut candidate.custom);
+            *preparation = None;
+            if let Some(protocol) = gesture_protocol {
+                protocol.invalidate_changes();
+            }
+        }
         // While custom resources are stale, even otherwise-valid automation can
         // refer to the replacement resources. Keep the first pre-load base state
         // and withhold trajectories; do not let old DSP complete into pending state.

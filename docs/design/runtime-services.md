@@ -1,6 +1,6 @@
 # Common Runtime Services
 
-Status: activation-scoped latency/restart, completed tail metadata, explicit host-bypass controls, and fixed-width coherent `f32` telemetry are implemented. Direct embedding can stage one compatible transient resource and reclaim it off-callback. Concurrent transfer into an audio-owned runtime and live adoption of persisted resource generations are not implemented. Executor policy remains separate; the public API is not frozen.
+Status: activation-scoped latency/restart, completed tail metadata, explicit host-bypass controls, and fixed-width coherent `f32` telemetry are implemented. Direct embedding supports transient handoff into an audio-owned runtime and complete persisted adoption under exclusive access. Both reclaim data off-callback. Executor policy remains separate; the public API is not frozen.
 
 ## Goal
 
@@ -100,7 +100,17 @@ There is **one outstanding credit** across two capacity-one SPSC slots. Successf
 
 Reset and every accepted complete load revoke the current ticket; a load that starts the restart gate closes the publisher for that activation. A failed load or a scalar edit does not revoke the request. This does not make `apply_state` concurrent: the owner still needs exclusive non-RT access. Deactivation, destruction, and dropping the publisher close new claims. Outstanding ownership can remain queued when processing stops. End submissions, end process/reset access, and destroy both endpoint owners off audio; do not depend on another callback for reclamation. The embedding must also join or fence workers and dispose of their results before unloading code. Neither a ticket nor a closed publisher is an unload fence.
 
-Both paths are for **transient** resources only. Do not swap a resource behind custom fields that claim to identify it. Live persisted replacement must commit the prepared object with its matching consumed state. CLAP still uses reactivation for custom-resource changes. The [table fixture](../../crates/chassis-runtime/tests/support/live_table.rs) exercises both embedding paths; it is not a dynamic-library unload test.
+Both paths above are for **transient** resources only. Never use them to change an object identified by persisted custom state.
+
+### Persisted resource and state at block admission
+
+A direct embedding with a `PreparedStateProcessor` can prepare a whole replacement from a current-schema state document. The usual complete-state validation builds the candidate off audio. The request owns its validated custom entries and a compatibility predicate captured from the accepted activation. A worker prepares the resource from those entries and seals it into the same packet only if it matches and preserves topology, latency, scratch bounds and history compatibility. The processor exposes the actual resource field DSP uses, not a second transient slot that can change behind the saved state.
+
+The embedding passes the ready packet to `process_source_with_prepared_state`. A stale or spent packet does not run DSP. A current packet must pass normal block admission, with parameter events checked against the **candidate** store and its plain-origin baseline. A rejected block leaves the packet available for retry. Successful admission swaps the typed resource, parameter store and custom entries before DSP; the packet now owns the displaced generation. The embedding keeps it alive and reclaims it off audio, even if DSP subsequently fails.
+
+A pending packet does not change save or ordinary processing. Once adopted, the adopted generation is saveable even if DSP or tail fails. Timed endpoints and a new tail still require success. The current held modulation remains separate. Adoption revokes outstanding gesture changes with one serial cutoff; matching Ends remain valid. Reset, explicit cancellation, ordinary accepted load, teardown or a newer request supersedes pending work. Do not turn a stale worker result into a new load.
+
+This entry point uses exclusive runtime access and does not run alongside an attached shared publisher. It cannot reopen a restart gate. Keep the ordinary load/reactivation path for incompatible replacements and for CLAP. The [persisted table](../../crates/chassis-runtime/tests/support/persisted_table.rs) covers this path; it does not qualify concurrent persisted publication or dynamic-library unload.
 
 ## Background preparation
 
@@ -153,4 +163,4 @@ Likewise, do not use new algebraic/fast-math-style floating point operations mer
 
 ## Implementation boundary
 
-The [execution plan](../next-runtime-slice.md#3-close-prepared-resource-ownership) still owns matching persisted generations and qualifying the unload fence for any deployment that lets work outlive its instance. Executor implementations, analyzer streams, denormal guards, and bypass DSP helpers remain separate decisions.
+The [execution plan](../next-runtime-slice.md#3-close-prepared-resource-ownership) still owns any shared persisted path and qualification of the unload fence for deployments that let work outlive an instance. Executor implementations, analyzer streams, denormal guards, and bypass DSP helpers remain separate decisions.

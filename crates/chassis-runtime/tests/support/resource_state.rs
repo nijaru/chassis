@@ -3,7 +3,9 @@
 use chassis_runtime::{
     parameters::{ChoiceOption, FloatParameter, ParameterDescriptor, ParameterStore},
     process::{ActivationConfig, ProcessBlock},
-    runtime::{Component, ComponentStateError, Process, Processor},
+    runtime::{
+        Component, ComponentStateError, PreparedStateProcessor, Process, ProcessError, Processor,
+    },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::{StateDocument, StateEntry, StateMigration, StateValue},
 };
@@ -12,6 +14,7 @@ use std::convert::Infallible;
 pub struct TableComponent {
     pub defaults: Vec<StateEntry>,
     pub identified: bool,
+    pub fail_after_dsp: bool,
 }
 impl Default for TableComponent {
     fn default() -> Self {
@@ -21,11 +24,12 @@ impl Default for TableComponent {
                 StateValue::Bytes(vec![2, 4]),
             )],
             identified: true,
+            fail_after_dsp: false,
         }
     }
 }
 
-fn table(custom: &[StateEntry]) -> Option<&[u8]> {
+pub fn table(custom: &[StateEntry]) -> Option<&[u8; 2]> {
     let [entry] = custom else {
         return None;
     };
@@ -34,7 +38,7 @@ fn table(custom: &[StateEntry]) -> Option<&[u8]> {
     }
     match entry.value() {
         // The independently writable selector can address either slot.
-        StateValue::Bytes(bytes) if bytes.len() == 2 => Some(bytes),
+        StateValue::Bytes(bytes) => bytes.as_slice().try_into().ok(),
         _ => None,
     }
 }
@@ -124,16 +128,29 @@ impl Component for TableComponent {
     ) -> Result<TableProcessor, Infallible> {
         Ok(TableProcessor {
             index: parameters.float_parameter("index").unwrap(),
-            table: table(custom).unwrap().to_vec(),
+            table: Box::new(*table(custom).unwrap()),
+            fail_after_dsp: self.fail_after_dsp,
         })
     }
 }
 
 pub struct TableProcessor {
     index: FloatParameter,
-    table: Vec<u8>,
+    table: Box<[u8; 2]>,
+    fail_after_dsp: bool,
 }
 impl Processor for TableProcessor {}
+impl PreparedStateProcessor for TableProcessor {
+    type StateResource = [u8; 2];
+
+    fn state_resource_mut(&mut self) -> &mut Box<Self::StateResource> {
+        &mut self.table
+    }
+
+    fn state_resource_policy(&self) -> impl Fn(&[StateEntry], &[u8; 2]) -> bool + Send + 'static {
+        |custom, prepared| table(custom) == Some(prepared)
+    }
+}
 impl Process<f64> for TableProcessor {
     fn process(
         &mut self,
@@ -148,6 +165,9 @@ impl Process<f64> for TableProcessor {
                 *output = f64::from(self.table[index]);
             }
         });
+        if self.fail_after_dsp {
+            return Err(ProcessError::Message("fixture DSP failure after adoption"));
+        }
         Ok(())
     }
 }

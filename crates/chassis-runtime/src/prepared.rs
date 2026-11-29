@@ -56,7 +56,7 @@ pub enum PreparationError {
     Incompatible,
     /// The request counter cannot advance without reusing an identity.
     GenerationExhausted,
-    /// The activation already has a shared publisher; use that publisher.
+    /// The activation already has a shared transient publisher.
     SharedAttached,
     /// Collect the previous result before handing more ownership across.
     Busy,

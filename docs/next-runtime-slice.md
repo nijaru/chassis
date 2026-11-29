@@ -6,7 +6,7 @@ Finish and qualify the initial DSP core before building higher layers. [Architec
 
 Retain the `ComponentSchema` / `InstanceRuntime<P>` / `Processor` ownership split and the runtime-versus-CLAP package boundary. Typed handles, scoped channel views, coherent complete-state publication, native notes/expression, opaque MIDI transport, block-start transport, and activation-scoped latency are implemented. The [fixed-resource subset boundary](design/validation.md#fixed-resource-subset-boundary) and [M1 exit evidence](design/validation.md#fixed-resource-execution-costs-and-m1-exit--2026-11-12) define the qualified baseline and its limits. Their current limitations remain in the matching [design contracts](design/runtime.md); completed qualification belongs to the validation guide rather than a historical completion log here.
 
-Current custom-state replacement uses deferred reactivation and withholds controls from old resources. Direct embedding can adopt a compatible transient object with exclusive runtime access or a bounded publisher feeding an audio-owned runtime. Live persisted-resource generations and deployment unload qualification remain open. The [pinned Clack audit](research/clack-pinned-adapter-audit.md) remains authoritative; this plan does not authorize a dependency refresh.
+Ordinary custom-state replacement uses deferred reactivation and withholds controls from old resources. Direct embedding can adopt compatible transient objects through exclusive access or a bounded publisher. It can also adopt a compatible persisted resource with its matching complete state under exclusive access. CLAP live resource adoption and deployment unload qualification remain open. The [pinned Clack audit](research/clack-pinned-adapter-audit.md) remains authoritative; this plan does not authorize a dependency refresh.
 
 ## Milestone mapping
 
@@ -56,7 +56,7 @@ Use the in-repository [live table](../crates/chassis-runtime/tests/support/live_
 - Reject stale completions across load/reset/deactivation/destruction; define cancellation and module-unload fencing even when workers complete late.
 - Reclaim retired data off-thread and make offline preparation explicit and repeatable.
 
-Next qualify a compatible persisted replacement as one admitted transaction: a validated complete state and its prepared resource. Until the transaction is adopted, saves and DSP must see the old generation. At adoption, event admission must use the matching parameter baseline, preserve external modulation and keep the existing gesture End authority. Return displaced ownership off audio. Keep the existing restart path for incompatible state and do not add a second save authority. Executor policy remains separate; a caller-owned worker can exercise the lifecycle.
+The [persisted table](../crates/chassis-runtime/tests/support/persisted_table.rs) exercises a compatible complete load as one admitted transaction. Next test the unload fence with a late worker and an owned result in a dynamically loaded fixture. Settle scope for shared persisted adoption against an actual embedding before adding another transport API; CLAP continues to use reactivation. Executor policy remains separate.
 
 ## 4. Consolidate authoring and bounded costs
 

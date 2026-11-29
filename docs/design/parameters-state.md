@@ -157,7 +157,7 @@ State
 
 Transient processor history is not persisted by convention.
 
-`InstanceRuntime::{state_document, encode_state, apply_state, apply_state_bytes}` is the only complete instance persistence API. Identity and version come from the component schema; `ParameterStore` exposes typed control values, not a competing parameter-only document export or patch/load path. `StateDocument::{component_id, schema_version}` names the same semantic identity/version as `StateIdentity::{component, schema_version}`.
+`InstanceRuntime` owns complete instance persistence: `state_document` and `encode_state` save the canonical generation; `apply_state` and `apply_state_bytes` accept an ordinary complete load. Identity and version come from the component schema; `ParameterStore` exposes typed control values, not a competing parameter-only document export or patch/load path. `StateDocument::{component_id, schema_version}` names the same semantic identity/version as `StateIdentity::{component, schema_version}`.
 
 Normal project/preset load is a complete transactional replacement:
 
@@ -175,7 +175,9 @@ Invalid decode, migration, framework values, unknown parameters, incomplete snap
 
 `Component` supplies custom defaults, `validate_custom_state`, and registered adjacent migrations. The framework validates descriptor domains; the component validates required/unknown custom fields and relationships among those fields. Construction admits both defaults before publishing an instance, even for identity-free components. Complete loads borrow that component, reject schema drift, and cannot substitute a caller-provided validator or migration list. Current-schema missing fields are errors, not requests to merge defaults or live state.
 
-The first accepted active custom-state change freezes the pre-load DSP base/modulation projection and requests reactivation. While the host/environment defers it, DSP keeps old resources and frozen controls; all parameter events are validated but withheld from DSP. Base endpoints are discarded; modulation endpoints update only the desired external signal. Desired parameter/custom state remains saveable. Later loads/control edits update desired state only; reset or state reversion cannot unfreeze DSP. Parameter-only changes remain live before this gate, and processor-originated restart requests do not impose it.
+An ordinary load that first changes active custom state freezes the pre-load DSP base/modulation projection and requests reactivation. While the host/environment defers it, DSP keeps old resources and frozen controls; all parameter events are validated but withheld from DSP. Base endpoints are discarded; modulation endpoints update only the desired external signal. Desired parameter/custom state remains saveable. Later loads/control edits update desired state only; reset or state reversion cannot unfreeze DSP. Parameter-only changes remain live before this gate, and processor-originated restart requests do not impose it.
+
+An opt-in [direct prepared load](runtime-services.md#persisted-resource-and-state-at-block-admission) instead publishes complete state at the admitted resource swap. Parameter events validate and complete in that same store; a plain load does not inherit normalized provenance. Save remains on the old generation until adoption. The adopted base/custom pair survives later DSP failure, but timed base/modulation endpoints do not. Gesture Change is revoked at adoption, not when the request is issued, and End authority is retained.
 
 Direct `parameters_mut()` edits and realtime automation validate descriptor domains. Those domains define independently valid controls, not candidates for later semantic rejection. Use complete state replacement for coupled custom-state edits. Processors must safely handle every admitted effective control with their current resources, requesting restart and retaining a defined consumed configuration when necessary.
 

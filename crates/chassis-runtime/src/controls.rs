@@ -244,10 +244,11 @@ impl From<ParameterMappingError> for ControlError {
 struct GestureEntry {
     parameter: ParameterIndex,
     serial: u64,
-    stale: bool,
 }
 
-/// NON-REALTIME, instance-lifetime gesture metadata, owning no parameter values.
+/// Instance-lifetime gesture metadata, owning no parameter values.
+/// Gesture operations are non-realtime; only the state-replacement cutoff
+/// in [`Self::invalidate_changes`] is intended for an admitted callback.
 ///
 /// Embeddings retain one protocol across audio-runtime recreation and compose it
 /// with their sole canonical state authority. An immutable parameter count binds
@@ -262,6 +263,7 @@ struct GestureEntry {
 pub struct GestureProtocol {
     owner: Arc<()>,
     serial: u64,
+    revoked_through: u64,
     active: Vec<Option<GestureEntry>>,
 }
 impl GestureProtocol {
@@ -271,6 +273,7 @@ impl GestureProtocol {
         Self {
             owner: Arc::new(()),
             serial: 0,
+            revoked_through: 0,
             active: (0..parameter_count).map(|_| None).collect(),
         }
     }
@@ -282,7 +285,7 @@ impl GestureProtocol {
     pub fn status(&self, parameter: ParameterIndex) -> Result<GestureStatus, ControlError> {
         Ok(match self.active[self.position(parameter)?].as_ref() {
             None => GestureStatus::Idle,
-            Some(entry) if entry.stale => GestureStatus::Stale,
+            Some(entry) if entry.serial <= self.revoked_through => GestureStatus::Stale,
             Some(_) => GestureStatus::Active,
         })
     }
@@ -321,11 +324,7 @@ impl GestureProtocol {
             serial,
         };
         self.serial = serial;
-        self.active[position] = Some(GestureEntry {
-            parameter,
-            serial,
-            stale: false,
-        });
+        self.active[position] = Some(GestureEntry { parameter, serial });
         Ok((token, ControlNotification::Begin { parameter }))
     }
 
@@ -338,7 +337,7 @@ impl GestureProtocol {
     /// Rejects foreign, ended, closed, or state-replaced tokens.
     pub fn change_parameter(&self, token: &GestureToken) -> Result<ParameterIndex, ControlError> {
         let entry = self.gesture(token)?;
-        if entry.stale {
+        if entry.serial <= self.revoked_through {
             return Err(ControlError::StateReplaced);
         }
         Ok(entry.parameter)
@@ -361,12 +360,10 @@ impl GestureProtocol {
 
     /// Revoke changes after accepted complete state replacement, retaining End.
     ///
-    /// NON-REALTIME: visits all parameter slots, without resetting serials or
-    /// producing effects. Rejected state replacements must not call this method.
+    /// Advances one serial cutoff without scanning slots, allocating, or emitting
+    /// effects. Rejected state replacements must not call this method.
     pub fn invalidate_changes(&mut self) {
-        for entry in self.active.iter_mut().flatten() {
-            entry.stale = true;
-        }
+        self.revoked_through = self.serial;
     }
 
     /// Close all live, stale, or abandoned gestures in parameter order.

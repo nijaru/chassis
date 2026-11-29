@@ -4,7 +4,7 @@ This file owns unresolved decisions, not implemented inventories or a second roa
 
 ## Prepared data and background-work lifetime
 
-The [prepared slot and publisher](runtime-services.md#control---realtime-publication) define transient adoption, capacity and invalidation. Which persisted state changes can adopt live, and how will one admission validate events against that generation and publish matching controls, gesture authority and resources without reviving stale work? How does a deployment enforce and test the unload fence when a caller-owned worker finishes late?
+The [prepared slot and publisher](runtime-services.md#control---realtime-publication) define transient ownership transfer; the [persisted packet](runtime-services.md#persisted-resource-and-state-at-block-admission) defines exclusive live adoption. Before adding shared persisted publication, decide what the block does if cancellation wins after candidate event validation: revalidate against the actual baseline or skip DSP, never mix the two. A deployment must also enforce and test the unload fence when a caller-owned worker finishes late.
 
 Use the resource-backed workload to resolve these questions. An executor implementation or general task framework is a separate decision.
 
