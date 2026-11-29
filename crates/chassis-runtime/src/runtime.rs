@@ -496,10 +496,27 @@ struct ActiveRuntime<P> {
     tail: TailLength,
     frozen_controls: Option<FrozenControls>,
     preparation: Option<NonZeroU64>,
+    #[cfg(feature = "shared-preparation")]
+    shared_preparation: Option<std::sync::Arc<crate::prepared::shared::PreparationGate>>,
     processor: P,
 }
 
 impl<P> ActiveRuntime<P> {
+    fn invalidate_preparation(&mut self) {
+        self.preparation = None;
+        #[cfg(feature = "shared-preparation")]
+        if let Some(gate) = &self.shared_preparation {
+            gate.invalidate();
+        }
+    }
+
+    #[cfg(feature = "shared-preparation")]
+    fn close_preparation(&self) {
+        if let Some(gate) = &self.shared_preparation {
+            gate.close();
+        }
+    }
+
     fn config<'a>(&'a self, schema: &'a ComponentSchema) -> ActivationConfig<'a> {
         ActivationConfig::new(
             self.process,
@@ -526,6 +543,15 @@ where
     custom_state: Vec<StateEntry>,
     gesture_protocol: Option<GestureProtocol>,
     active: Option<ActiveRuntime<P>>,
+}
+
+#[cfg(feature = "shared-preparation")]
+impl<P: Processor> Drop for InstanceRuntime<P> {
+    fn drop(&mut self) {
+        if let Some(active) = &self.active {
+            active.close_preparation();
+        }
+    }
 }
 
 impl<P> InstanceRuntime<P>
@@ -839,6 +865,8 @@ where
             tail,
             frozen_controls: None,
             preparation: None,
+            #[cfg(feature = "shared-preparation")]
+            shared_preparation: None,
             processor,
         });
         Ok(())
@@ -854,7 +882,7 @@ where
             .active
             .as_mut()
             .ok_or(InstanceLifecycleError::NotActive)?;
-        active.preparation = None;
+        active.invalidate_preparation();
         active.processor.reset();
         active.tail = active.processor.tail();
         Ok(())
@@ -972,6 +1000,8 @@ where
             tail,
             frozen_controls,
             preparation,
+            #[cfg(feature = "shared-preparation")]
+            shared_preparation,
             processor,
         } = active;
 
@@ -1014,6 +1044,10 @@ where
             source,
         );
         block.preparation = *preparation;
+        #[cfg(feature = "shared-preparation")]
+        {
+            block.shared_preparation = shared_preparation.is_some();
+        }
         if let Some(sink) = &mut sink {
             block.set_event_sink(Some(&mut **sink));
         }
@@ -1052,6 +1086,8 @@ where
             .active
             .take()
             .ok_or(InstanceLifecycleError::NotActive)?;
+        #[cfg(feature = "shared-preparation")]
+        active.close_preparation();
         drop(active.processor);
         Ok(())
     }

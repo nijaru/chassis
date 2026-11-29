@@ -8,6 +8,14 @@ use core::{
 
 use crate::{process::ProcessBlock, runtime::Processor};
 
+#[cfg(feature = "shared-preparation")]
+pub(crate) mod shared;
+#[cfg(feature = "shared-preparation")]
+pub use shared::{PreparedPublisher, PreparedReturn};
+
+// Reserve the high bit for permanently closing a shared activation's gate.
+const MAX_REQUEST: u64 = u64::MAX >> 1;
+
 // Tickets move to caller-owned workers. Identity must not be reused after an
 // activation or instance has gone away, even if its address is reused.
 static LAST_REQUEST: AtomicU64 = AtomicU64::new(0);
@@ -24,7 +32,7 @@ impl PreparationTicket {
     pub(crate) fn issue() -> Result<Self, PreparationError> {
         LAST_REQUEST
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
-                last.checked_add(1)
+                (last < MAX_REQUEST).then_some(last + 1)
             })
             .map(|last| Self(NonZeroU64::new(last + 1).expect("checked nonzero request")))
             .map_err(|_| PreparationError::GenerationExhausted)
@@ -48,6 +56,12 @@ pub enum PreparationError {
     Incompatible,
     /// The request counter cannot advance without reusing an identity.
     GenerationExhausted,
+    /// The activation already has a shared publisher; use that publisher.
+    SharedAttached,
+    /// Collect the previous result before handing more ownership across.
+    Busy,
+    /// This shared activation no longer accepts results.
+    Closed,
 }
 
 impl fmt::Display for PreparationError {
@@ -58,6 +72,9 @@ impl fmt::Display for PreparationError {
             Self::Stale => "resource preparation ticket is stale",
             Self::Incompatible => "prepared resource is incompatible with this activation",
             Self::GenerationExhausted => "resource preparation tickets exhausted",
+            Self::SharedAttached => "resource slot already has a shared publisher",
+            Self::Busy => "collect the previous prepared object first",
+            Self::Closed => "shared resource publication is closed",
         })
     }
 }
@@ -68,6 +85,8 @@ impl core::error::Error for PreparationError {}
 pub struct RejectedPreparation<R> {
     /// Why this completion was not staged.
     pub reason: PreparationError,
+    /// The unspent completion right. It may still be current, for example after `Busy`.
+    pub ticket: PreparationTicket,
     /// Still owned by the caller; dispose of or recycle it off the callback.
     pub resource: Box<R>,
 }
@@ -82,23 +101,28 @@ pub trait PreparedProcessor: Processor {
     type Resource;
 
     /// Borrow the same activation-owned slot on every call, for non-RT staging
-    /// and reclamation by the runtime owner.
+    /// and reclamation by the runtime owner. Keep that slot intact for the
+    /// activation; replacing or dropping an attached slot from DSP or reset
+    /// can reclaim resources and queue storage on the callback.
     fn prepared_slot(&mut self) -> &mut PreparedSlot<Self::Resource>;
 
-    /// Test compatibility off the callback. The replacement must preserve the
-    /// accepted topology, latency and scratch bounds, and be valid with any
-    /// admitted controls and DSP history at a future block boundary.
-    fn accepts_prepared(&self, resource: &Self::Resource) -> bool;
+    /// Capture immutable activation facts for off-callback compatibility checks.
+    /// The replacement must preserve topology, latency and scratch bounds, and
+    /// be valid with any admitted controls and history at a future block boundary.
+    /// The policy must not depend on later changes to the live processor.
+    fn preparation_policy(&self) -> impl Fn(&Self::Resource) -> bool + Send + 'static;
 }
 
 /// One active resource, one staged result and one retired resource.
 ///
-/// This is exclusive ownership, not an inter-thread mailbox. Only the exclusive
-/// runtime owner may stage or reclaim; workers return owned results to it.
+/// The exclusive runtime owner can stage and reclaim directly. With the optional
+/// `shared-preparation` feature it can instead attach one publisher per activation.
 pub struct PreparedSlot<R> {
     active: Box<R>,
     staged: Option<(NonZeroU64, Box<R>)>,
     retired: Option<Box<R>>,
+    #[cfg(feature = "shared-preparation")]
+    pub(crate) delivery: Option<shared::AudioPreparation<R>>,
 }
 
 impl<R> PreparedSlot<R> {
@@ -109,6 +133,8 @@ impl<R> PreparedSlot<R> {
             active,
             staged: None,
             retired: None,
+            #[cfg(feature = "shared-preparation")]
+            delivery: None,
         }
     }
 
@@ -119,7 +145,14 @@ impl<R> PreparedSlot<R> {
     /// Call at the start of DSP, before consuming controls or changing history.
     /// Adoption is not rolled back if DSP subsequently fails. Tail and control
     /// completion still follow the runtime's ordinary success rules.
-    pub fn for_block<S>(&mut self, block: &ProcessBlock<'_, S>) -> &R {
+    pub fn for_block<S>(&mut self, block: &mut ProcessBlock<'_, S>) -> &R {
+        #[cfg(feature = "shared-preparation")]
+        if let Some(delivery) = &mut self.delivery {
+            if mem::take(&mut block.shared_preparation) {
+                delivery.adopt(&mut self.active);
+            }
+            return &self.active;
+        }
         if self.retired.is_none()
             && self
                 .staged
@@ -130,6 +163,11 @@ impl<R> PreparedSlot<R> {
             self.retired = Some(mem::replace(&mut self.active, next));
         }
         &self.active
+    }
+
+    #[cfg(feature = "shared-preparation")]
+    pub(crate) const fn has_local_objects(&self) -> bool {
+        self.staged.is_some() || self.retired.is_some()
     }
 
     pub(crate) fn stage(&mut self, ticket: NonZeroU64, resource: Box<R>) -> Option<Box<R>> {

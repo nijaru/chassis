@@ -29,6 +29,8 @@ jobs:
         run: rustup toolchain install 1.98.0 --profile minimal
       - name: Test workspace
         run: cargo +1.98.0 test --workspace --locked
+      - name: Test shared prepared-resource ownership
+        run: cargo +1.98.0 test -p chassis-runtime --features shared-preparation --locked
 
   portable-test:
     name: portable-test (${{ matrix.os }})
@@ -44,6 +46,8 @@ jobs:
         run: rustup toolchain install 1.98.0 --profile minimal
       - name: Test workspace
         run: cargo +1.98.0 test --workspace --locked
+      - name: Test shared prepared-resource ownership
+        run: cargo +1.98.0 test -p chassis-runtime --features shared-preparation --locked --test realtime_alloc live_table::shared
       - name: Check all targets and features
         run: cargo +1.98.0 check --workspace --all-features --all-targets --locked
 

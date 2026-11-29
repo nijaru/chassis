@@ -22,7 +22,7 @@ A stronger claim requires matching evidence. One build, validator pass, or succe
 Linux:
 
 - `cargo fmt --all -- --check`;
-- `cargo test --workspace --locked`;
+- `cargo test --workspace --locked` and `cargo test -p chassis-runtime --features shared-preparation --locked`;
 - `cargo clippy --workspace --all-features --all-targets --locked -- -D warnings`;
 - bounded Loom publication and control-delivery models;
 - `cargo deny check`;
@@ -30,7 +30,7 @@ Linux:
 
 macOS and Windows:
 
-- `cargo test --workspace --locked`;
+- `cargo test --workspace --locked` and the `shared-preparation` table fixture;
 - `cargo check --workspace --all-features --all-targets --locked`.
 
 Dependency-policy tooling is pinned in CI to `cargo-deny` 0.20.2 and `cargo-machete` 0.9.2.
@@ -54,6 +54,14 @@ The zero-audio MIDI processor (`examples/clap-midi-probe`) validates at **34 pas
 These gates do not establish production DAW behavior or representative performance.
 
 Hosted workflows and local results are separate evidence. Before publication, hosted jobs were rejected and local checks supplied the interim record. Consult the actual workflow run for the revision under review before claiming Linux/macOS/Windows coverage. The dated validator, host, and benchmark results below are baselines, not automatic qualification of later commits.
+
+### Shared prepared-resource handoff — 2026-11-29
+
+The `shared-preparation` [table fixture](../../crates/chassis-runtime/tests/support/live_table/shared.rs) moves the active runtime to a native audio thread, stages a caller-owned worker's result from control, and sends displaced or unadopted boxes back. Invalid blocks leave the submission pending. A delayed return consumer holds the only submission credit even after adoption. A separate race test polls both directions without test channels ordering the exchange. Reset and accepted state load invalidate work, while a custom-state change closes the publisher until reactivation. Both shutdown orders cover unread or unprocessed ownership; a focused test also pauses product validation during shutdown. The process/reset heap probes count allocation and deallocation, and drop counters verify off-callback destruction.
+
+The default workspace passed 387 tests and the all-features workspace passed 392 on Rust 1.100.1. The feature-enabled runtime suite passed on Rust 1.98.0. The nine direct/shared table cases and the validation/shutdown race passed strict-provenance Miri on macOS arm64. This qualifies transient ownership transfer in direct embedding, not persisted live replacement, production module unload, or CLAP resource adoption.
+
+For a local cost comparison, a disposable Rust 1.98.0 release probe reused two table allocations and called the same two-frame stereo fixture with no events (Mac15,9, macOS 26.7.3). Medians of 17 groups of 40,000 callbacks, including fixture setup and heap-probe instrumentation per block: **92.3 ns** exclusive idle / **93.8 ns** shared idle; **94.5 ns** exclusive adoption / **96.3 ns** shared adoption. Submission and reclamation were outside the timer and on the same thread. This isolates the added polling/swap path with hot caches; it does not measure cross-core publication latency, DAW behavior, or representative callback tails.
 
 ### Exclusive prepared-resource adoption — 2026-11-29
 

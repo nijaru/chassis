@@ -4,13 +4,13 @@ This file owns unresolved decisions, not implemented inventories or a second roa
 
 ## Prepared data and background-work lifetime
 
-The [exclusive prepared slot](runtime-services.md#direct-embedding-one-transient-prepared-slot) now defines block-boundary adoption, capacity and invalidation for transient resources in direct embedding. What bounded handoff moves owned objects to and from an audio-owned runtime? Which persisted state changes can adopt live, and how will they publish matching controls and resources without reviving a stale generation? Where is the unload fence when a caller-owned worker finishes late?
+The [prepared slot and publisher](runtime-services.md#control---realtime-publication) define transient adoption, capacity and invalidation. Which persisted state changes can adopt live, and how will one admission validate events against that generation and publish matching controls, gesture authority and resources without reviving stale work? How does a deployment enforce and test the unload fence when a caller-owned worker finishes late?
 
-Use the resource-backed workload to resolve these questions before choosing a shared mechanism. An executor implementation or general task framework is a separate decision.
+Use the resource-backed workload to resolve these questions. An executor implementation or general task framework is a separate decision.
 
 ## Bounds and failure policy
 
-How should prepared-resource supersession and any larger observation streams report their capacity outcomes? Existing event bounds and [CLAP control reservations/refusal](parameters-state.md#bounded-clap-product-controls) already have explicit policies; preserve them rather than reopening their ownership. Essential events and replaceable observations need not have the same loss/failure policy. Make outcomes visible without realtime logging, blocking, or hidden allocation. Clarify which failures end a run and which permit continued valid processing.
+How should larger observation streams report their capacity outcomes? The transient publisher already returns explicit backpressure and preserves ownership. Existing event bounds and [CLAP control reservations/refusal](parameters-state.md#bounded-clap-product-controls) already have explicit policies; preserve them rather than reopening their ownership. Essential events and replaceable observations need not have the same loss/failure policy. Make outcomes visible without realtime logging, blocking, or hidden allocation. Clarify which failures end a run and which permit continued valid processing.
 
 Additional event targeting, portable activity/sleep hints, larger observation streams, and richer I/O policies are not automatic core gates. The supported subset must remain explicit; no silent flattening of note identity, MIDI information, source ordering, or labeled layouts.
 

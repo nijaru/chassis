@@ -221,7 +221,7 @@ The optional [CLAP controller](parameters-state.md#bounded-clap-product-controls
 
 Deactivation removes and destroys active processor/resources only after the deployment contract has ended process/reset access. Durable semantic state, held external modulation, and immutable schema remain for later activation. Active I/O, latency, and the core tail snapshot disappear with the active child and are recomputed on the next activation.
 
-Future background tasks, callbacks, editors, deferred reclamation, devices, graphs, and module unload require explicit fencing/shutdown owners before they enter common runtime infrastructure.
+The optional [prepared publisher](runtime-services.md#audio-owned-runtime-one-shared-publisher-per-activation) shares transient resources, not mutable runtime or semantic state. Its embedding ends submissions and process/reset access and destroys both endpoints off audio. Workers and the code they execute require a separate unload fence. Editors, device callbacks, graphs, and any general task service likewise need explicit shutdown owners.
 
 ## Failure rules
 
@@ -240,6 +240,6 @@ CLAP's void reset callback cannot report failure directly. Its adapter marks the
 
 ## Remaining runtime/core freeze gates
 
-The [roadmap](../roadmap.md#core-stability-gates) owns the declared initial boundary and its stability gates; [the execution plan](../next-runtime-slice.md) orders remaining work. The [state-validity contract](parameters-state.md#state-validity-closure) now separates independent parameter domains from custom-state validation. Retain M1 lifecycle/failure and capacity guarantees while qualifying each later slice; exclusive transient prepared adoption and reclamation are implemented, while concurrent ownership transfer and live persisted-resource generations remain open. The ownership migration is complete; the core is not yet stable.
+The [roadmap](../roadmap.md#core-stability-gates) owns the declared initial boundary and its stability gates; [the execution plan](../next-runtime-slice.md) orders remaining work. The [state-validity contract](parameters-state.md#state-validity-closure) now separates independent parameter domains from custom-state validation. Retain M1 lifecycle/failure and capacity guarantees while qualifying each later slice; transient prepared adoption and reclamation are implemented for both exclusive access and an audio-owned runtime, while live persisted-resource generations and deployment unload qualification remain open. The ownership migration is complete; the core is not yet stable.
 
 Retain `ComponentSchema` / `InstanceRuntime` ownership unless a concrete correctness or authoring mismatch calls for change. Established source contracts and focused in-repository workloads are enough to establish that mismatch; a named product is not required. Per-note parameter modulation, richer I/O policies, graphs, devices, and editor rendering need not be implemented to stabilize the explicitly supported core subset. Pre-alpha interfaces remain replaceable, with callers and contracts migrated together.

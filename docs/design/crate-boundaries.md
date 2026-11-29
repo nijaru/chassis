@@ -4,7 +4,7 @@
 
 | Package | Responsibility | Boundary reason |
 | --- | --- | --- |
-| `chassis-runtime` | Format-independent component schema, instance lifecycle, processing, parameters, state, audio/events, and bounded telemetry | Usable without a plugin ABI or platform dependency; safe Rust, currently std-only |
+| `chassis-runtime` | Format-independent component schema, instance lifecycle, processing, parameters, state, audio/events, and bounded telemetry | Usable without a plugin ABI or platform dependency; safe Rust, std-only by default |
 | `chassis-clap` | CLAP metadata, host lifecycle, buffer/event translation, and cross-thread state projection | Clack/CLAP dependency and deployment-specific lifetimes, failure handling, and qualification |
 | `chassis-clap-conformance` | Exported automation/state qualification fixture | Test artifact, not an authoring library |
 | `chassis-clap-delayed-probe` | Exported latency/PDC qualification fixture | Test artifact, not an authoring library |
@@ -24,10 +24,10 @@ Create a package when it isolates an actual concern:
 
 A domain noun, long source file, roadmap item, or possible future feature is not by itself a package boundary. Refactor cohesive modules before adding crates. Do not make normal authors understand the implementation graph, but do not hide useful boundaries behind an empty umbrella package either.
 
-The only current production edge is:
+Current production edges:
 
 ```text
-export/application -> chassis-runtime
+export/application -> chassis-runtime -> rtrb (opt-in shared preparation)
 CLAP export        -> chassis-clap -> chassis-runtime
                                   -> Clack
 ```

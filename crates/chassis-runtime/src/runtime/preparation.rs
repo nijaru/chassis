@@ -1,11 +1,48 @@
-//! Exclusive runtime access for optional prepared resources.
+//! Activation setup and exclusive access for optional prepared resources.
 
 use super::InstanceRuntime;
 use crate::prepared::{
     PreparationError, PreparationTicket, PreparedProcessor, RejectedPreparation,
 };
+#[cfg(feature = "shared-preparation")]
+use crate::prepared::{PreparedPublisher, shared::AudioPreparation};
 
 impl<P: PreparedProcessor> InstanceRuntime<P> {
+    /// Attach a shared control-side publisher before handing this active
+    /// runtime to audio. Allocates the two transfer slots and captures the
+    /// product's immutable compatibility policy off callback. Local staging
+    /// is no longer available for this activation.
+    ///
+    /// # Errors
+    /// The runtime must be active, not waiting for reactivation, and not
+    /// already attached. Cancel and collect any locally staged or retired
+    /// objects before attaching. A successful attach invalidates local tickets.
+    #[cfg(feature = "shared-preparation")]
+    pub fn attach_prepared_publisher(
+        &mut self,
+    ) -> Result<PreparedPublisher<P::Resource>, PreparationError>
+    where
+        P::Resource: Send,
+    {
+        let active = self.active.as_mut().ok_or(PreparationError::Inactive)?;
+        if active.frozen_controls.is_some() {
+            return Err(PreparationError::ReactivationPending);
+        }
+        if active.shared_preparation.is_some() {
+            return Err(PreparationError::SharedAttached);
+        }
+        let compatible = active.processor.preparation_policy();
+        let slot = active.processor.prepared_slot();
+        if slot.has_local_objects() {
+            return Err(PreparationError::Busy);
+        }
+        let (audio, publisher, gate) = AudioPreparation::connect(compatible);
+        slot.delivery = Some(audio);
+        active.preparation = None;
+        active.shared_preparation = Some(gate);
+        Ok(publisher)
+    }
+
     /// Issue a new resource request, superseding any pending request or result.
     /// Call off the callback under exclusive runtime access. The caller owns
     /// preparation inputs, scheduling and any worker lifetime.
@@ -17,6 +54,10 @@ impl<P: PreparedProcessor> InstanceRuntime<P> {
         let active = self.active.as_mut().ok_or(PreparationError::Inactive)?;
         if active.frozen_controls.is_some() {
             return Err(PreparationError::ReactivationPending);
+        }
+        #[cfg(feature = "shared-preparation")]
+        if active.shared_preparation.is_some() {
+            return Err(PreparationError::SharedAttached);
         }
         let ticket = PreparationTicket::issue()?;
         active.preparation = Some(ticket.id());
@@ -30,10 +71,6 @@ impl<P: PreparedProcessor> InstanceRuntime<P> {
     /// # Errors
     /// Returns ownership for a stale or incompatible completion, or when the
     /// runtime is inactive or keeping old custom resources until reactivation.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "consuming the ticket prevents reusing a completion right"
-    )]
     pub fn stage_prepared(
         &mut self,
         ticket: PreparationTicket,
@@ -45,13 +82,19 @@ impl<P: PreparedProcessor> InstanceRuntime<P> {
             Some(active) if active.frozen_controls.is_some() => {
                 PreparationError::ReactivationPending
             }
+            #[cfg(feature = "shared-preparation")]
+            Some(active) if active.shared_preparation.is_some() => PreparationError::SharedAttached,
             Some(active) if active.preparation != Some(id) => PreparationError::Stale,
-            Some(active) if !active.processor.accepts_prepared(&resource) => {
+            Some(active) if !active.processor.preparation_policy()(&resource) => {
                 PreparationError::Incompatible
             }
             Some(active) => return Ok(active.processor.prepared_slot().stage(id, resource)),
         };
-        Err(RejectedPreparation { reason, resource })
+        Err(RejectedPreparation {
+            reason,
+            ticket,
+            resource,
+        })
     }
 
     /// Invalidate the current request and any unadopted result. Retirement of
@@ -59,7 +102,7 @@ impl<P: PreparedProcessor> InstanceRuntime<P> {
     /// The current DSP resource stays active.
     pub fn cancel_preparation(&mut self) {
         if let Some(active) = &mut self.active {
-            active.preparation = None;
+            active.invalidate_preparation();
         }
     }
 

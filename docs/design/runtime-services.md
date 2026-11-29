@@ -92,7 +92,15 @@ The slot owns one active, one staged and one retired object. At the start of nor
 
 Accepted complete loads (including identical state), reset and explicit cancellation invalidate pending work without dropping it on a callback. Deactivation destroys the processor and its slots off-callback after callback access ends. Late results are still owned by the worker or caller and cannot target a replacement activation or instance. The owner can retrieve one retired or stale result at a time for reuse or destruction; invalidation leaves the current resource active. A custom-state restart gate still freezes consumed controls and refuses new resource requests.
 
-This API is for **transient** resources with exclusive runtime access, not a state-persistence API or a background-to-audio endpoint. Do not swap a resource behind custom fields that claim to identify it. Live persisted replacement must switch the prepared object with its matching consumed state. CLAP still uses reactivation for custom-resource changes. The [direct table fixture](../../crates/chassis-runtime/tests/support/live_table.rs) exercises the exclusive path; it does not prove cross-thread transfer or module unload.
+### Audio-owned runtime: one shared publisher per activation
+
+With `shared-preparation`, the exclusive setup owner can attach a `PreparedPublisher<R>` to an active runtime and then hand the runtime to audio. Use either local staging or a publisher in an activation, not both. Attachment captures the product's immutable compatibility policy; later result checks do not borrow the live processor. Workers carry owned inputs, the request ticket and the result. Only the single control-side publisher can submit.
+
+There is **one outstanding credit** across two capacity-one SPSC slots. Successful staging spends it; taking a return restores it. `Busy` returns both the ticket and the object. A later request can supersede queued work but cannot spend its credit. At DSP entry in an admitted block, `PreparedSlot::for_block` checks at most one queued result: one atomic claim either installs it and sends back the old object, or sends back the unadopted object. The claim is the cutoff for concurrent cancellation or supersession. The return cannot overflow because the producer cannot submit until the previous return has been consumed. The callback does not allocate, release an endpoint, run compatibility policy, wait, or destroy either object.
+
+Reset and every accepted complete load revoke the current ticket; a load that starts the restart gate closes the publisher for that activation. A failed load or a scalar edit does not revoke the request. This does not make `apply_state` concurrent: the owner still needs exclusive non-RT access. Deactivation, destruction, and dropping the publisher close new claims. Outstanding ownership can remain queued when processing stops. End submissions, end process/reset access, and destroy both endpoint owners off audio; do not depend on another callback for reclamation. The embedding must also join or fence workers and dispose of their results before unloading code. Neither a ticket nor a closed publisher is an unload fence.
+
+Both paths are for **transient** resources only. Do not swap a resource behind custom fields that claim to identify it. Live persisted replacement must commit the prepared object with its matching consumed state. CLAP still uses reactivation for custom-resource changes. The [table fixture](../../crates/chassis-runtime/tests/support/live_table.rs) exercises both embedding paths; it is not a dynamic-library unload test.
 
 ## Background preparation
 
@@ -145,4 +153,4 @@ Likewise, do not use new algebraic/fast-math-style floating point operations mer
 
 ## Implementation boundary
 
-The exclusive prepared slot proves block-boundary ownership and reclamation without selecting a shared transfer mechanism. The [execution plan](../next-runtime-slice.md#3-close-prepared-resource-ownership) still owns the concurrent handoff, matching persisted generations and the unload fence for any integration that lets work outlive its instance. Executor implementations, analyzer streams, denormal guards, and bypass DSP helpers remain separate decisions.
+The [execution plan](../next-runtime-slice.md#3-close-prepared-resource-ownership) still owns matching persisted generations and qualifying the unload fence for any deployment that lets work outlive its instance. Executor implementations, analyzer streams, denormal guards, and bypass DSP helpers remain separate decisions.

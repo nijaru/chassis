@@ -582,6 +582,8 @@ pub struct ProcessBlock<'a, S> {
     remaining_sysex_bytes: u32,
     previous_output_offset: Option<u32>,
     pub(crate) preparation: Option<core::num::NonZeroU64>,
+    #[cfg(feature = "shared-preparation")]
+    pub(crate) shared_preparation: bool,
 }
 
 impl<'a, S> ProcessBlock<'a, S> {
@@ -608,6 +610,8 @@ impl<'a, S> ProcessBlock<'a, S> {
             remaining_sysex_bytes: config.process().midi_output_limits().max_sysex_bytes(),
             previous_output_offset: None,
             preparation: None,
+            #[cfg(feature = "shared-preparation")]
+            shared_preparation: false,
         }
     }
 

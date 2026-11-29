@@ -339,8 +339,10 @@ impl<P: Processor> InstanceRuntime<P> {
 
         if let Some(active) = &mut self.active {
             // Even an identical accepted load invalidates unfinished resource work.
-            active.preparation = None;
+            active.invalidate_preparation();
             if active.frozen_controls.is_none() && self.custom_state != candidate_custom {
+                #[cfg(feature = "shared-preparation")]
+                active.close_preparation();
                 // Snapshot the consumed signal off-thread and move the first
                 // pre-load base generation. Later loads cannot retarget old DSP.
                 let modulation = self.modulation.clone();

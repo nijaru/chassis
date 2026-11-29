@@ -1,6 +1,10 @@
 //! A direct-embedding client with a transient two-value DSP table. The saved
 //! `bank` retains the separate activation/restart contract; it is not this table.
 
+#[cfg(feature = "shared-preparation")]
+#[path = "live_table/shared.rs"]
+mod shared;
+
 use std::{
     convert::Infallible,
     sync::{
@@ -115,8 +119,8 @@ impl PreparedProcessor for Lookup {
         &mut self.table
     }
 
-    fn accepts_prepared(&self, resource: &Table) -> bool {
-        matches!(resource.values.as_slice(), [a, b] if a.is_finite() && b.is_finite())
+    fn preparation_policy(&self) -> impl Fn(&Table) -> bool + Send + 'static {
+        |resource| matches!(resource.values.as_slice(), [a, b] if a.is_finite() && b.is_finite())
     }
 }
 impl Process<f64> for Lookup {
