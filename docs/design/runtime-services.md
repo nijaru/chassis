@@ -1,6 +1,6 @@
 # Common Runtime Services
 
-Status: activation-scoped latency/restart, completed tail metadata, explicit host-bypass controls, and fixed-width coherent `f32` telemetry are implemented. Prepared publication/reclamation and background-work lifetime are committed core closure work, not implemented capabilities. Executor and queue choices remain open; public API is not frozen.
+Status: activation-scoped latency/restart, completed tail metadata, explicit host-bypass controls, and fixed-width coherent `f32` telemetry are implemented. Direct embedding can stage one compatible transient resource and reclaim it off-callback. Concurrent transfer into an audio-owned runtime and live adoption of persisted resource generations are not implemented. Executor policy remains separate; the public API is not frozen.
 
 ## Goal
 
@@ -84,6 +84,16 @@ Never let `Arc`/box/reference-count release accidentally perform an unbounded de
 
 Avoid an untyped `Box<dyn Any>` queue as the primary mechanism.
 
+### Direct embedding: one transient prepared slot
+
+A processor can opt into `PreparedProcessor` with a typed `PreparedSlot<R>`. The exclusive owner of its `InstanceRuntime` issues a one-use request ticket, prepares an owned `Box<R>` outside processing, then stages it off-callback. Compatibility must hold for the accepted topology, latency and scratch bounds, and for all admitted control values and DSP history. Only the latest request is authorized; scalar movement does not invalidate it. Rejected or displaced results return to the control owner.
+
+The slot owns one active, one staged and one retired object. At the start of normal DSP, `for_block` sees the current request from the admitted block. It swaps a matching staged object into use only when the retired slot is empty; otherwise it keeps the current resource. The swap invokes no product hook, waits for no worker and destroys no object. If DSP or tail subsequently fails, adoption is not rolled back; abandon the run and reclaim off-callback. Normal endpoint and tail completion still require success.
+
+Accepted complete loads (including identical state), reset and explicit cancellation invalidate pending work without dropping it on a callback. Deactivation destroys the processor and its slots off-callback after callback access ends. Late results are still owned by the worker or caller and cannot target a replacement activation or instance. The owner can retrieve one retired or stale result at a time for reuse or destruction; invalidation leaves the current resource active. A custom-state restart gate still freezes consumed controls and refuses new resource requests.
+
+This API is for **transient** resources with exclusive runtime access, not a state-persistence API or a background-to-audio endpoint. Do not swap a resource behind custom fields that claim to identify it. Live persisted replacement must switch the prepared object with its matching consumed state. CLAP still uses reactivation for custom-resource changes. The [direct table fixture](../../crates/chassis-runtime/tests/support/live_table.rs) exercises the exclusive path; it does not prove cross-thread transfer or module unload.
+
 ## Background preparation
 
 Core resource closure must handle preparation that finishes late, is superseded, or overlaps teardown. An in-repository resource-backed workload can establish that lifecycle without a separate product migration. Preparation algorithms, file decoding/streaming, and a general-purpose task executor are not required core services merely because resources may use them.
@@ -135,4 +145,4 @@ Likewise, do not use new algebraic/fast-math-style floating point operations mer
 
 ## Implementation boundary
 
-Latency/restart, tail metadata, bypass identity/timing, and scalar telemetry are current capabilities; prepared control-to-DSP publication is not. It is part of the initial core closure sequence in [the execution plan](../next-runtime-slice.md#3-close-prepared-resource-ownership). A resource-backed fixture must establish replacement, reclamation, stale-result rejection, cancellation/unload, and offline behavior before choosing the mechanism. Executor implementations, analyzer streams, denormal guards, and bypass DSP helpers are separate decisions, not an automatic service catalog.
+The exclusive prepared slot proves block-boundary ownership and reclamation without selecting a shared transfer mechanism. The [execution plan](../next-runtime-slice.md#3-close-prepared-resource-ownership) still owns the concurrent handoff, matching persisted generations and the unload fence for any integration that lets work outlive its instance. Executor implementations, analyzer streams, denormal guards, and bypass DSP helpers remain separate decisions.

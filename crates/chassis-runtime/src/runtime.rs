@@ -4,7 +4,7 @@
 //! component instance's immutable schema, base parameter state, semantic state,
 //! and active lifecycle.
 
-use core::fmt;
+use core::{fmt, num::NonZeroU64};
 use std::vec::Vec;
 
 use crate::{
@@ -34,6 +34,7 @@ use crate::{
 };
 
 mod audio_buffers;
+mod preparation;
 mod semantic_state;
 
 pub use semantic_state::{
@@ -494,6 +495,7 @@ struct ActiveRuntime<P> {
     latency: LatencySamples,
     tail: TailLength,
     frozen_controls: Option<FrozenControls>,
+    preparation: Option<NonZeroU64>,
     processor: P,
 }
 
@@ -836,6 +838,7 @@ where
             latency,
             tail,
             frozen_controls: None,
+            preparation: None,
             processor,
         });
         Ok(())
@@ -851,6 +854,7 @@ where
             .active
             .as_mut()
             .ok_or(InstanceLifecycleError::NotActive)?;
+        active.preparation = None;
         active.processor.reset();
         active.tail = active.processor.tail();
         Ok(())
@@ -967,6 +971,7 @@ where
             latency: _,
             tail,
             frozen_controls,
+            preparation,
             processor,
         } = active;
 
@@ -1008,6 +1013,7 @@ where
             dsp_context,
             source,
         );
+        block.preparation = *preparation;
         if let Some(sink) = &mut sink {
             block.set_event_sink(Some(&mut **sink));
         }

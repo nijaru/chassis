@@ -707,9 +707,7 @@ pub(super) fn qualify() {
     // Control metadata/handle preparation is NONRT; callback observation is not.
     let (gesture, begin) = runtime.controls().begin(GAIN).unwrap();
     assert_eq!(begin.notifications().count(), 1);
-    super::ALLOCATIONS.store(0, std::sync::atomic::Ordering::Relaxed);
-    super::DEALLOCATIONS.store(0, std::sync::atomic::Ordering::Relaxed);
-    super::COUNT_THIS_THREAD.with(|flag| flag.set(true));
+    let heap = super::HeapProbe::start();
     for i in 0..1_000 {
         let coordinate = if i % 2 == 0 { 0.25 } else { 1.0 };
         runtime
@@ -761,15 +759,7 @@ pub(super) fn qualify() {
         );
         reject_invalid_controls(&mut runtime, &mut broken);
     }
-    super::COUNT_THIS_THREAD.with(|flag| flag.set(false));
+    heap.assert_empty();
     let end = runtime.controls().end(&gesture).unwrap();
     assert_eq!(end.notifications().count(), 1);
-    assert_eq!(
-        super::ALLOCATIONS.load(std::sync::atomic::Ordering::Relaxed),
-        0
-    );
-    assert_eq!(
-        super::DEALLOCATIONS.load(std::sync::atomic::Ordering::Relaxed),
-        0
-    );
 }

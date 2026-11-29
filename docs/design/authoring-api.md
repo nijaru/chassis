@@ -229,6 +229,8 @@ Deployment/graph/device layers advertise/use only capabilities they support and 
 
 ## Activation resources and latency
 
+In a direct embedding, a processor with a transient, activation-compatible table or kernel can use `PreparedSlot<R>`. Implement `PreparedProcessor` to expose the slot and check compatibility during staging, and call `slot.for_block(block)` at the start of ordinary DSP. The embedding uses `begin_preparation`, returns an owned result from its control thread or worker to `stage_prepared`, and drains `take_unused_prepared` off-callback. Offline rendering waits for the chosen result before processing. See the runnable [table fixture](../../crates/chassis-runtime/tests/support/live_table.rs) (`cargo test -p chassis-runtime --test realtime_alloc live_table`) and the [lifetime contract](runtime-services.md#direct-embedding-one-transient-prepared-slot). This is not a CLAP resource endpoint or a live preset transaction.
+
 Lookahead, convolution, oversampling, models, FFT plans, resamplers, scratch storage, and similar resources are created/prepared before realtime processing and owned by the active processor or another explicit activation-scoped owner.
 
 `Processor::latency()` reports the DSP fact established by that activation. `InstanceRuntime` snapshots it. If controls require resources with a different latency, the active processor remains valid and requests replacement/restart rather than mutating the latency contract underneath a graph/host.

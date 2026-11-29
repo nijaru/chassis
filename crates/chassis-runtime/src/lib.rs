@@ -14,6 +14,7 @@ pub mod events;
 pub mod midi;
 pub mod modulation;
 pub mod parameters;
+pub mod prepared;
 pub mod process;
 pub mod runtime;
 pub mod schema;

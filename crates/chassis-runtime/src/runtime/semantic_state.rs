@@ -338,6 +338,8 @@ impl<P: Processor> InstanceRuntime<P> {
             .map_err(StateValidationError::Product)?;
 
         if let Some(active) = &mut self.active {
+            // Even an identical accepted load invalidates unfinished resource work.
+            active.preparation = None;
             if active.frozen_controls.is_none() && self.custom_state != candidate_custom {
                 // Snapshot the consumed signal off-thread and move the first
                 // pre-load base generation. Later loads cannot retarget old DSP.

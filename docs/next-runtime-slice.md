@@ -6,7 +6,7 @@ Finish and qualify the initial DSP core before building higher layers. [Architec
 
 Retain the `ComponentSchema` / `InstanceRuntime<P>` / `Processor` ownership split and the runtime-versus-CLAP package boundary. Typed handles, scoped channel views, coherent complete-state publication, native notes/expression, opaque MIDI transport, block-start transport, and activation-scoped latency are implemented. The [fixed-resource subset boundary](design/validation.md#fixed-resource-subset-boundary) and [M1 exit evidence](design/validation.md#fixed-resource-execution-costs-and-m1-exit--2026-11-12) define the qualified baseline and its limits. Their current limitations remain in the matching [design contracts](design/runtime.md); completed qualification belongs to the validation guide rather than a historical completion log here.
 
-Current custom-state replacement uses deferred reactivation and withholds controls from old resources. Compatible prepared adoption and a general background-work lifecycle are not implemented. The [pinned Clack audit](research/clack-pinned-adapter-audit.md) remains authoritative; this plan does not authorize a dependency refresh.
+Current custom-state replacement uses deferred reactivation and withholds controls from old resources. Direct embedding can adopt a compatible transient object with exclusive runtime access. Concurrent transfer, live persisted-resource generations and deployment unload fencing remain open. The [pinned Clack audit](research/clack-pinned-adapter-audit.md) remains authoritative; this plan does not authorize a dependency refresh.
 
 ## Milestone mapping
 
@@ -49,14 +49,14 @@ Owners: [parameters/state](design/parameters-state.md#trajectory-portability-bef
 
 Owner: [runtime services](design/runtime-services.md#control---realtime-publication).
 
-Use an in-repository IR/table/wavetable-like workload; no external product port is required.
+Use the in-repository [live table](../crates/chassis-runtime/tests/support/live_table.rs); no external product port is required. The [exclusive slot](design/runtime-services.md#direct-embedding-one-transient-prepared-slot) proves one bounded swap, backpressure, stale-result rejection and off-callback retirement with a caller-owned worker. It does not publish into an audio-owned runtime or change CLAP's restart gate.
 
 - Prepare compatible replacements away from the callback and adopt them with bounded work. Keep reactivation for changes that cannot preserve the accepted topology/latency/resource contract.
 - Prove ownership of active, pending, superseded and retired data, including full-capacity publication and delayed consumers.
 - Reject stale completions across load/reset/deactivation/destruction; define cancellation and module-unload fencing even when workers complete late.
 - Reclaim retired data off-thread and make offline preparation explicit and repeatable.
 
-Choose the publication/lifetime mechanism from that proof. Executor policy remains separate: no hidden process-global pool, generic task framework, disk streamer, or host thread-pool integration is required merely to complete resource adoption. A caller-owned worker can exercise the lifecycle.
+Next prove a bounded ownership handoff in both directions for an audio-owned runtime, and define how a persisted compatible replacement switches resources and their matching consumed controls. Choose the shared lifetime mechanism from that proof. Executor policy remains separate: no hidden process-global pool, generic task framework, disk streamer, or host thread-pool integration is required merely to complete resource adoption. A caller-owned worker can exercise the lifecycle.
 
 ## 4. Consolidate authoring and bounded costs
 

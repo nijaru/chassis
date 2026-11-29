@@ -4,9 +4,9 @@ This file owns unresolved decisions, not implemented inventories or a second roa
 
 ## Prepared data and background-work lifetime
 
-Who owns active and pending immutable resources, coalesced replacements, and deferred reclamation? Which transitions permit compatible adoption, and which require reactivation? What invalidates results on load/reset/deactivation/unload? Cancellation can be late; teardown must remain safe, and offline output cannot depend on wall-clock races.
+The [exclusive prepared slot](runtime-services.md#direct-embedding-one-transient-prepared-slot) now defines block-boundary adoption, capacity and invalidation for transient resources in direct embedding. What bounded handoff moves owned objects to and from an audio-owned runtime? Which persisted state changes can adopt live, and how will they publish matching controls and resources without reviving a stale generation? Where is the unload fence when a caller-owned worker finishes late?
 
-This is committed core closure work. Establish the [resource lifecycle](runtime-services.md#control---realtime-publication) with an in-repository workload before choosing a mechanism. An executor implementation or general task framework is a separate decision.
+Use the resource-backed workload to resolve these questions before choosing a shared mechanism. An executor implementation or general task framework is a separate decision.
 
 ## Bounds and failure policy
 

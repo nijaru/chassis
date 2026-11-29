@@ -961,9 +961,7 @@ fn independent_queue_order_and_total_source_bounds_are_explicit() {
 pub(super) fn qualify() {
     let mut probe = Probe::new([Curve::Square, Curve::Identity], [0.0; 2], 33, false);
     let amount = [ParameterEvent::modulation(0, INDEX, 0.125)];
-    super::ALLOCATIONS.store(0, std::sync::atomic::Ordering::Relaxed);
-    super::DEALLOCATIONS.store(0, std::sync::atomic::Ordering::Relaxed);
-    super::COUNT_THIS_THREAD.with(|flag| flag.set(true));
+    let heap = super::HeapProbe::start();
     for block in 0..1_000 {
         let end = if block % 2 == 0 { 1.0 } else { 0.0 };
         let points = [Point {
@@ -1028,13 +1026,5 @@ pub(super) fn qualify() {
         probe.process(FRAMES, &queues, &overflow),
         Err(Rejection::Capacity)
     );
-    super::COUNT_THIS_THREAD.with(|flag| flag.set(false));
-    assert_eq!(
-        super::ALLOCATIONS.load(std::sync::atomic::Ordering::Relaxed),
-        0
-    );
-    assert_eq!(
-        super::DEALLOCATIONS.load(std::sync::atomic::Ordering::Relaxed),
-        0
-    );
+    heap.assert_empty();
 }

@@ -7,7 +7,6 @@ use std::{
     cell::Cell,
     convert::Infallible,
     num::NonZeroU32,
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 use chassis_runtime::transport::TransportSnapshot;
@@ -35,6 +34,8 @@ use chassis_runtime::{
 
 #[path = "support/linked_composition.rs"]
 mod linked_composition;
+#[path = "support/live_table.rs"]
+mod live_table;
 #[path = "support/normalized_controls.rs"]
 mod normalized_controls;
 #[path = "support/resource_state.rs"]
@@ -49,22 +50,42 @@ struct CountingAllocator;
 
 thread_local! {
     static COUNT_THIS_THREAD: Cell<bool> = const { Cell::new(false) };
+    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+    static DEALLOCATIONS: Cell<u64> = const { Cell::new(0) };
 }
 
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-static DEALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+struct HeapProbe;
+impl HeapProbe {
+    fn start() -> Self {
+        assert!(!COUNT_THIS_THREAD.replace(true));
+        ALLOCATIONS.set(0);
+        DEALLOCATIONS.set(0);
+        Self
+    }
+
+    fn assert_empty(self) {
+        drop(self);
+        assert_eq!(ALLOCATIONS.get(), 0);
+        assert_eq!(DEALLOCATIONS.get(), 0);
+    }
+}
+impl Drop for HeapProbe {
+    fn drop(&mut self) {
+        COUNT_THIS_THREAD.set(false);
+    }
+}
 
 fn counting_this_thread() -> bool {
     COUNT_THIS_THREAD.try_with(Cell::get).unwrap_or(false)
 }
 
 // This allocator is test instrumentation only. It delegates every operation to
-// `System` unchanged and increments atomics only for the measured callback thread.
+// `System` unchanged and counts only within this thread's measured region.
 // The production format-independent runtime continues to forbid unsafe code.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if counting_this_thread() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
         }
         // SAFETY: `layout` comes from `GlobalAlloc::alloc`; forwarding it to the
         // system allocator preserves the required allocation contract.
@@ -73,7 +94,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         if counting_this_thread() {
-            DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            DEALLOCATIONS.set(DEALLOCATIONS.get() + 1);
         }
         // SAFETY: `ptr` and `layout` are the exact pair supplied by the caller
         // for a prior allocation from this allocator, which delegates to System.
@@ -82,7 +103,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         if counting_this_thread() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
         }
         // SAFETY: same forwarding argument as `alloc`; System implements the
         // requested zero-initialized allocation contract.
@@ -91,8 +112,8 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if counting_this_thread() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-            DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
+            DEALLOCATIONS.set(DEALLOCATIONS.get() + 1);
         }
         // SAFETY: the caller provides a valid allocation/layout pair and the
         // requested size; forwarding unchanged preserves System's contract.
@@ -252,10 +273,7 @@ fn typed_automation_callbacks_do_not_allocate_or_reclaim() {
         ]
     });
 
-    ALLOCATIONS.store(0, Ordering::Relaxed);
-    DEALLOCATIONS.store(0, Ordering::Relaxed);
-    COUNT_THIS_THREAD.with(|counting| counting.set(true));
-
+    let heap = HeapProbe::start();
     for block in 0..1_000 {
         if block == 500 {
             // State decoding/publication is non-realtime. The following
@@ -314,10 +332,7 @@ fn typed_automation_callbacks_do_not_allocate_or_reclaim() {
         );
     }
 
-    COUNT_THIS_THREAD.with(|counting| counting.set(false));
-
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
+    heap.assert_empty();
 
     runtime.deactivate().expect("deactivation succeeds");
 }
@@ -334,9 +349,7 @@ where
     let input = [S::from(2.0); 512];
     let mut left = [S::from(-99.0); 512];
     let mut right = [S::from(-99.0); 512];
-    ALLOCATIONS.store(0, Ordering::Relaxed);
-    DEALLOCATIONS.store(0, Ordering::Relaxed);
-    COUNT_THIS_THREAD.with(|counting| counting.set(true));
+    let heap = HeapProbe::start();
     for _ in 0..100 {
         let mut buffers = [
             ChannelBuffer::separate(
@@ -409,9 +422,7 @@ where
         runtime.process(512, process_context(&[]), &mut duplicate),
         Err(InstanceProcessError::InvalidAudioEndpoint(_))
     ));
-    COUNT_THIS_THREAD.with(|counting| counting.set(false));
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
+    heap.assert_empty();
 }
 
 fn pending_resource_callbacks_do_not_allocate_or_reclaim() {
@@ -435,9 +446,7 @@ fn pending_resource_callbacks_do_not_allocate_or_reclaim() {
     ];
     let mut left = [0.0_f64; 512];
     let mut right = [0.0_f64; 512];
-    ALLOCATIONS.store(0, Ordering::Relaxed);
-    DEALLOCATIONS.store(0, Ordering::Relaxed);
-    COUNT_THIS_THREAD.with(|counting| counting.set(true));
+    let heap = HeapProbe::start();
     for _ in 0..1000 {
         let mut buffers = [
             ChannelBuffer::in_place(
@@ -468,9 +477,7 @@ fn pending_resource_callbacks_do_not_allocate_or_reclaim() {
             .unwrap();
         runtime.reset().unwrap();
     }
-    COUNT_THIS_THREAD.with(|counting| counting.set(false));
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
+    heap.assert_empty();
     assert!(
         left.into_iter()
             .chain(right)
@@ -634,9 +641,7 @@ fn mixed_event_callbacks_do_not_allocate_or_reclaim() {
         .with_input_order(&order)
         .unwrap()
     };
-    ALLOCATIONS.store(0, Ordering::Relaxed);
-    DEALLOCATIONS.store(0, Ordering::Relaxed);
-    COUNT_THIS_THREAD.with(|counting| counting.set(true));
+    let heap = HeapProbe::start();
     for block in 0..1000 {
         let context = if block % 2 == 0 {
             context().without_parameter_events()
@@ -657,7 +662,5 @@ fn mixed_event_callbacks_do_not_allocate_or_reclaim() {
             EventOutputError::Rejected
         )))
     );
-    COUNT_THIS_THREAD.with(|counting| counting.set(false));
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
+    heap.assert_empty();
 }

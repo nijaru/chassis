@@ -581,6 +581,7 @@ pub struct ProcessBlock<'a, S> {
     remaining_midi_attempts: u32,
     remaining_sysex_bytes: u32,
     previous_output_offset: Option<u32>,
+    pub(crate) preparation: Option<core::num::NonZeroU64>,
 }
 
 impl<'a, S> ProcessBlock<'a, S> {
@@ -606,6 +607,7 @@ impl<'a, S> ProcessBlock<'a, S> {
             remaining_midi_attempts: config.process().midi_output_limits().max_events(),
             remaining_sysex_bytes: config.process().midi_output_limits().max_sysex_bytes(),
             previous_output_offset: None,
+            preparation: None,
         }
     }
 

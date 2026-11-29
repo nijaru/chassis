@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::{convert::Infallible, num::NonZeroU32, sync::atomic::Ordering};
+use std::{convert::Infallible, num::NonZeroU32};
 
 use chassis_runtime::{
     audio::{
@@ -20,7 +20,7 @@ use chassis_runtime::{
     transport::TransportSnapshot,
 };
 
-use super::{ALLOCATIONS, COUNT_THIS_THREAD, DEALLOCATIONS};
+use super::HeapProbe;
 
 const FRAMES: u32 = 8;
 const CONFIGURATION: [ConfiguredAudioPort; 3] = [
@@ -226,9 +226,7 @@ pub(super) fn qualify() {
     let (mut intermediate_left, mut intermediate_right) = ([f64::NAN; 8], [f64::NAN; 8]);
     let (mut final_left, mut final_right) = ([f64::NAN; 8], [f64::NAN; 8]);
 
-    ALLOCATIONS.store(0, Ordering::Relaxed);
-    DEALLOCATIONS.store(0, Ordering::Relaxed);
-    COUNT_THIS_THREAD.with(|counting| counting.set(true));
+    let heap = HeapProbe::start();
     for _ in 0..1_000 {
         render(
             &mut first,
@@ -265,9 +263,7 @@ pub(super) fn qualify() {
             [0.0, 0.5, 0.625, 0.875, 3.375, 3.75, 5.25, 3.0625],
         );
     }
-    COUNT_THIS_THREAD.with(|counting| counting.set(false));
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
+    heap.assert_empty();
     for (actual, original) in [left_in, right_in, side_left, side_right]
         .into_iter()
         .zip(originals)
