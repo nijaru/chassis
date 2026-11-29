@@ -1,51 +1,73 @@
-use std::sync::{Arc, atomic::Ordering, mpsc::sync_channel};
+use std::{
+    sync::{Arc, atomic::Ordering, mpsc::sync_channel},
+    time::{Duration, Instant},
+};
 
 use super::*;
 
 #[test]
 fn registered_loader_inherits_claim_before_new_delivery_or_scalar_edit() {
     let outbox = Arc::new(ControlOutbox::new(3, 3).unwrap());
-    let delivery = outbox.try_claim().unwrap();
     let (acquired, ready) = sync_channel(1);
-    let (release, resume) = sync_channel(1);
+    let (release, resume) = sync_channel::<()>(1);
     std::thread::scope(|scope| {
+        let delivery = outbox.try_claim().unwrap();
+        let offer = delivery.mark_offer(current_thread());
         let waiting = Arc::clone(&outbox);
         let loader = scope.spawn(move || {
             let claim = waiting.claim_mutation().unwrap();
             acquired.send(()).unwrap();
-            resume.recv().unwrap();
+            let _ = resume.recv_timeout(Duration::from_secs(5));
             drop(claim);
         });
-        while outbox.claim_state.load(Ordering::Acquire) & MUTATION_WAITING == 0 {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while outbox.claim_state.load(Ordering::Acquire) & MUTATION_WAITING == 0
+            && Instant::now() < deadline
+        {
             std::thread::yield_now();
         }
-        assert!(outbox.try_claim().is_none());
+        let registered = outbox.claim_state.load(Ordering::Acquire) & MUTATION_WAITING != 0;
+        let denied_while_waiting = outbox.try_claim().is_none();
+        // Release the initial claim before asserting so a regression cannot
+        // leave the loader waiting when the thread scope tries to join.
+        drop(offer);
         drop(delivery);
-        ready.recv().unwrap();
-        assert_eq!(outbox.claim_state.load(Ordering::Acquire), CLAIMED);
-        assert!(outbox.try_claim().is_none());
-        release.send(()).unwrap();
+        let acquired = ready.recv_timeout(Duration::from_secs(5));
+        let handed_off = outbox.claim_state.load(Ordering::Acquire) == CLAIMED;
+        let denied_after_handoff = outbox.try_claim().is_none();
+        drop(release);
         loader.join().unwrap();
+        assert!(registered && denied_while_waiting);
+        acquired.unwrap();
+        assert!(handed_off && denied_after_handoff);
     });
     assert_eq!(outbox.claim_state.load(Ordering::Acquire), 0);
     assert!(outbox.try_claim().is_some());
 }
 
 #[test]
-fn nested_output_scopes_reject_blocking_load_on_every_instance() {
+fn nested_output_offers_reject_a_load_of_either_suspended_instance() {
     let a = ControlOutbox::new(3, 3).unwrap();
     let b = ControlOutbox::new(3, 3).unwrap();
+    let thread = current_thread();
     let a_claim = a.try_claim().unwrap();
-    let a_output = HostOutputScope::enter();
+    let a_output = a_claim.mark_offer(thread);
+    assert!(
+        b.claim_mutation().is_some(),
+        "an unrelated instance is not reentered"
+    );
     {
-        let _b_claim = b.try_claim().unwrap();
-        let _b_output = HostOutputScope::enter();
-        // A -> B -> A must not lose the suspended A claim beneath B's scope.
+        let b_claim = b.try_claim().unwrap();
+        let _b_output = b_claim.mark_offer(thread);
+        // A -> B -> A must not lose the suspended A claim beneath B's offer.
+        assert!(a.reentered_offer());
+        assert!(b.reentered_offer());
         assert!(a.claim_mutation().is_none());
         assert!(b.claim_mutation().is_none());
     }
+    assert!(a.reentered_offer());
+    assert!(!b.reentered_offer());
     assert!(a.claim_mutation().is_none());
-    assert_eq!(a.claim_state.load(Ordering::Acquire), CLAIMED);
     drop(a_output);
     drop(a_claim);
     assert!(a.claim_mutation().is_some());

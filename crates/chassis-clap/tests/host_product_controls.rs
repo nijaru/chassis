@@ -48,7 +48,7 @@ use clack_host::{
     events::{
         UnknownEvent,
         event_types::{MidiEvent, ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent},
-        io::{InputEvents, OutputEventBuffer, OutputEvents, TryPushError},
+        io::{EventBuffer, InputEvents, OutputEventBuffer, OutputEvents, TryPushError},
     },
     factory::plugin::PluginFactory,
     prelude::*,
@@ -139,9 +139,10 @@ mod allocation {
     }
 }
 
-// A nested render restores its caller's phase. This guards the real callback,
-// including adapter work after the core tail hook, rather than just DSP helpers.
 thread_local! {
+    static ACTIVATED_COORDINATE: Cell<Option<f64>> = const { Cell::new(None) };
+    // A nested render restores its caller's phase, guarding the adapter's work
+    // after the core tail hook as well as DSP.
     static TAIL_COMPLETED: Cell<Option<bool>> = const { Cell::new(None) };
 }
 struct RenderScope(Option<bool>);
@@ -259,10 +260,10 @@ impl Component for Probe {
         custom: &[StateEntry],
     ) -> Result<Dsp, Infallible> {
         let gain = parameters.index("gain").unwrap();
+        ACTIVATED_COORDINATE.set(parameters.normalized_coordinate(gain).unwrap());
         Ok(Dsp {
             gain,
             bank: bank(custom).unwrap(),
-            activation_coordinate: parameters.normalized_coordinate(gain).unwrap(),
             midi_output: config.schema().event_port_index(&MIDI_OUTPUT).unwrap(),
         })
     }
@@ -270,7 +271,6 @@ impl Component for Probe {
 struct Dsp {
     gain: ParameterIndex,
     bank: u8,
-    activation_coordinate: Option<f64>,
     midi_output: EventPortIndex,
 }
 impl Processor for Dsp {
@@ -296,11 +296,6 @@ impl Dsp {
             .unwrap()
             .value_at(0)
             .unwrap();
-        // The first block also proves the pair was installed BEFORE activate.
-        // Subsequent external ingress is allowed to clear provenance.
-        if let Some(expected) = self.activation_coordinate.take() {
-            assert_eq!(coordinate, Some(expected));
-        }
         block.for_each_channel(|mut channel| {
             let Some(endpoint) = channel.output_endpoint() else {
                 return;
@@ -1102,6 +1097,81 @@ fn other_parameter_external_ingress_does_not_supersede_queued_local_history() {
 }
 
 #[test]
+fn active_stopped_flush_supersedes_same_parameter_values_and_retains_refused_closure() {
+    let mut host = Host::new::<HISTORY>(true);
+    host.callback();
+    let mut stopped = host.stopped(1);
+    let input = external(GAIN, 0.75);
+    let mut sink = Sink::new(1);
+    allocation::none(|| {
+        host.params.flush_active(
+            &mut stopped.plugin_handle(),
+            &InputEvents::from_buffer(&input),
+            &mut OutputEvents::from_buffer(&mut sink),
+        );
+    });
+    assert_eq!(sink.records, [Record::Begin(GAIN)]);
+    assert_eq!(
+        sink.attempts, 2,
+        "refused End, not a stale local or echoed host Value"
+    );
+    let mut processor = stopped.start_processing().unwrap();
+    let mut sink = Sink::new(16);
+    assert_eq!(
+        render(&mut processor, &InputEvents::empty(), &mut sink),
+        [0.75, -1.0]
+    );
+    assert_eq!(
+        sink.records,
+        [
+            Record::End(GAIN),
+            Record::Begin(SWITCH),
+            value(SWITCH, 1.0),
+            Record::End(SWITCH)
+        ]
+    );
+    host.plugin.deactivate(processor.stop_processing());
+    host.no_panics();
+}
+
+#[test]
+fn timed_host_input_supersedes_queued_values_at_completion_not_before_dsp() {
+    let mut host = Host::new::<HISTORY>(true);
+    host.callback();
+    let mut processor = host.activate();
+    let input = external(GAIN, 0.75);
+    // Begin and one old local Value can be accepted before the time-zero
+    // host point has completed. The next local Value is refused.
+    let mut first = Sink::new(2);
+    assert_eq!(
+        render(
+            &mut processor,
+            &InputEvents::from_buffer(&input),
+            &mut first
+        ),
+        [0.75, 0.8]
+    );
+    assert_eq!(first.records, [Record::Begin(GAIN), value(GAIN, 0.5)]);
+    assert_eq!(first.attempts, 3);
+    let mut second = Sink::new(16);
+    assert_eq!(
+        render(&mut processor, &InputEvents::empty(), &mut second),
+        [0.75, -1.0]
+    );
+    assert_eq!(
+        second.records,
+        [
+            Record::End(GAIN),
+            Record::Begin(SWITCH),
+            value(SWITCH, 1.0),
+            Record::End(SWITCH)
+        ]
+    );
+    host.plugin.deactivate(processor.stop_processing());
+    host.no_panics();
+}
+
+#[test]
 fn active_custom_replacement_freezes_consumed_pair_while_controller_edits_latest_desired() {
     let mut host = Host::new::<CUSTOM>(true);
     host.callback();
@@ -1315,8 +1385,7 @@ fn nested_instance_output_preserves_outer_scope_and_both_instances_notification_
         queries: 0,
     };
     // B's output reenters A.load; after B returns, A's own output reenters
-    // A.load again. Restoring the previous TLS scope, not simply clearing it,
-    // is essential to reject both calls before reading either stream.
+    // A.load again. B must not overwrite A's in-flight offer marker.
     let mut from_b = make_sink(usize::MAX);
     let mut from_a = make_sink(0);
     {
@@ -1616,6 +1685,56 @@ fn valid_main_load_waits_for_concurrent_audio_push_and_suppresses_remaining_old_
     host.no_panics();
 }
 
+#[test]
+fn load_stream_preparation_does_not_block_audio_from_delivering_accepted_history() {
+    struct PausingReader<'a> {
+        bytes: &'a [u8],
+        resume_audio: Option<SyncSender<()>>,
+        delivered: Receiver<()>,
+    }
+    impl Read for PausingReader<'_> {
+        fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+            if let Some(resume) = self.resume_audio.take() {
+                resume.send(()).map_err(io::Error::other)?;
+                self.delivered
+                    .recv_timeout(Duration::from_secs(5))
+                    .map_err(io::Error::other)?;
+            }
+            self.bytes.read(output)
+        }
+    }
+
+    let mut host = Host::new::<HISTORY>(true);
+    let replacement = host.save();
+    host.callback();
+    let stopped = host.stopped(1);
+    let (resume_audio, start) = sync_channel(1);
+    let (delivered, completion) = sync_channel(1);
+    let mut stream = PausingReader {
+        bytes: &replacement,
+        resume_audio: Some(resume_audio),
+        delivered: completion,
+    };
+    let (stopped, records) = std::thread::scope(|scope| {
+        let audio = scope.spawn(move || {
+            start.recv_timeout(Duration::from_secs(5)).unwrap();
+            let mut processor = stopped.start_processing().unwrap();
+            let mut sink = Sink::new(16);
+            render_frames::<f32, 1>(&mut processor, &InputEvents::empty(), &mut sink, true);
+            delivered.send(()).unwrap();
+            (processor.stop_processing(), sink.records)
+        });
+        host.state
+            .load(&host.plugin.plugin_handle(), &mut stream)
+            .unwrap();
+        audio.join().unwrap()
+    });
+    assert_eq!(records, history());
+    host.plugin.deactivate(stopped);
+    assert_eq!(host.save(), replacement);
+    host.no_panics();
+}
+
 struct MidiBarrierSink {
     entered: SyncSender<()>,
     release: Receiver<()>,
@@ -1651,7 +1770,11 @@ fn normalized_edit_during_dsp_is_mapped_next_block_not_after_tail() {
                 release: release_rx,
                 controls: Sink::new(16),
             };
-            let input = [MidiEvent::new(0, 0, [0x90, 60, 100])];
+            let mut input = EventBuffer::new();
+            // A base end point whose stale completion would erase the newer
+            // .2 coordinate, even though all three plain values are .5.
+            input.push(&external(GAIN, 0.5)[0]);
+            input.push(&MidiEvent::new(0, 0, [0x90, 60, 100]));
             let first = render_frames::<f32, 1>(
                 &mut processor,
                 &InputEvents::from_buffer(&input),
@@ -1686,7 +1809,9 @@ fn dual_precision_controlled_entry_consumes_exact_pair_in_real_f64_audio() {
     .unwrap();
     let mut host = Host::from_entry(&entry, true);
     host.callback();
+    ACTIVATED_COORDINATE.set(None);
     let mut processor = host.activate();
+    assert_eq!(ACTIVATED_COORDINATE.get(), Some(0.8));
     let mut sink = Sink::new(16);
     assert_eq!(
         render_frames::<f64, 1>(&mut processor, &InputEvents::empty(), &mut sink, true),

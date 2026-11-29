@@ -870,15 +870,15 @@ where
                     .map_err(|_| PluginError::Message("CLAP controller is busy"))
             })
             .transpose()?;
-        let claim = self
+        if self
             .outbox
             .as_ref()
-            .map(|outbox| {
-                outbox.claim_mutation().ok_or(PluginError::Message(
-                    "CLAP state load reentered host output",
-                ))
-            })
-            .transpose()?;
+            .is_some_and(|outbox| outbox.reentered_offer())
+        {
+            return Err(PluginError::Message(
+                "CLAP state load reentered host output",
+            ));
+        }
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let limits = StateLimits::default();
             let encoded = read_bounded_state(input, limits.max_total_bytes)?;
@@ -891,12 +891,30 @@ where
                 .schema
                 .state_identity()
                 .ok_or(PluginError::Message("CLAP state identity is unavailable"))?;
-            self.shared
-                .apply_state(&document, identity)
+            let prepared = self
+                .shared
+                .prepare_state(&document, identity)
+                .map_err(|error| state_error(&error))?;
+            // Stream, component and projection preparation are finished. Block
+            // host offers only across the canonical state/gesture commit.
+            let claim = self
+                .outbox
+                .as_ref()
+                .map(|outbox| {
+                    outbox.claim_mutation().ok_or(PluginError::Message(
+                        "CLAP state load delivery claim is busy",
+                    ))
+                })
+                .transpose()?;
+            let retired = self
+                .shared
+                .publish_state(prepared)
                 .map_err(|error| state_error(&error))?;
             if let Some(controller) = &mut controller {
                 controller.protocol.invalidate_changes();
             }
+            drop(claim);
+            drop(retired);
             Ok::<(), PluginError>(())
         }));
         let faulted = self.shared.check_healthy().is_err();
@@ -904,7 +922,6 @@ where
             controller.fail(outbox);
         }
         drop(controller);
-        drop(claim);
         // A stream/policy callback may have reentered main service while the
         // controller was borrowed. Preserve that request on rejection and panic too.
         let deferred = self.controller_deferred.replace(false);

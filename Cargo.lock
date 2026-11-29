@@ -42,7 +42,9 @@ dependencies = [
  "clack-host",
  "clack-plugin",
  "clap-sys",
+ "libc",
  "loom",
+ "windows-sys",
 ]
 
 [[package]]

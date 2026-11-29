@@ -55,6 +55,12 @@ These gates do not establish production DAW behavior or representative performan
 
 Hosted workflows and local results are separate evidence. Before publication, hosted jobs were rejected and local checks supplied the interim record. Consult the actual workflow run for the revision under review before claiming Linux/macOS/Windows coverage. The dated validator, host, and benchmark results below are baselines, not automatic qualification of later commits.
 
+### CLAP control delivery after dynamic loading — 2026-11-29
+
+The per-instance native offer marker replaces the original Rust TLS guard. To isolate loader effects, a native macOS arm64 C host started two pthreads **before** `dlopen` of a release conformance dylib built with Rust 1.98.0 and a disposable controller. The host activated at 48 kHz, queued one discrete trim edit, then ran a one-frame f32 callback with stereo main and sidechain, preallocated buffers and an accepting sink. It stopped the first worker, submitted a second edit, and ran the next callback on the second worker. The macOS system malloc logger counted allocation and free events during `process` only. Both callbacks returned Continue and delivered Begin/Value/End in order. The original `fedd286` TLS build made **one allocation on each worker's first offer**; the native-marker build made **zero allocations and zero frees** on both. This is system-heap evidence for that native host scenario, not a general DAW or cross-platform allocator guarantee.
+
+The expanded actual-entry tests additionally distinguish active-stopped flush from timed process endpoint supersession, assert the activation-time normalized coordinate positively, exercise a real stale endpoint versus a concurrent normalized edit, and allow delivery during a paused state-stream read. Nested A → B → A still rejects the reentered load before stream I/O. The private registered-waiter test asserts handoff without depending on sleep-based timing. All 21 actual-entry controller cases and three private controller cases passed strict-provenance Miri on macOS. All four default macOS exports passed the pinned patched validator (zero failures/warnings) and separate five-second, two-worker fuzz runs. These default exports and the disposable controller probe establish separate claims.
+
 ### Bounded CLAP product controls and M2 exit — 2026-11-13
 
 At code revision `4891932729ecd598cf18129ea3d40f69f30572b4` on macOS 26.7.2 arm64:

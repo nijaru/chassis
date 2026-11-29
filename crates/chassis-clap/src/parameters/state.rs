@@ -12,6 +12,11 @@ use chassis_runtime::{
 
 use super::{ClapStateProjection, publication::PublicationError};
 
+pub(crate) struct PreparedState {
+    values: Vec<f64>,
+    custom: Vec<StateEntry>,
+}
+
 impl ClapStateProjection {
     /// Hold custom ownership stable while reading one completed scalar/epoch
     /// transaction. The lock is released before encoding, stream I/O or host calls.
@@ -70,6 +75,15 @@ impl ClapStateProjection {
         document: &StateDocument,
         identity: &StateIdentity,
     ) -> Result<(), StateProjectionError> {
+        self.publish_state(self.prepare_state(document, identity)?)
+            .map(drop)
+    }
+
+    pub(crate) fn prepare_state(
+        &self,
+        document: &StateDocument,
+        identity: &StateIdentity,
+    ) -> Result<PreparedState, StateProjectionError> {
         if document.component_id() != identity.component().as_str() {
             return Err(StateProjectionError::ComponentIdentityMismatch);
         }
@@ -139,21 +153,30 @@ impl ClapStateProjection {
                 },
             ));
         }
+        Ok(PreparedState {
+            values: candidate,
+            custom: custom_candidate,
+        })
+    }
+
+    /// Commit a fully admitted candidate. Return the scalar scratch and retired
+    /// custom payload for reclamation after releasing the delivery claim.
+    pub(crate) fn publish_state(
+        &self,
+        state: PreparedState,
+    ) -> Result<(Vec<f64>, Vec<StateEntry>), StateProjectionError> {
         let mut custom = self
             .custom
             .lock()
             .map_err(|_| StateProjectionError::Poisoned)?;
-        let changed = *custom != custom_candidate;
+        let changed = *custom != state.custom;
         // Exhaustion leaves all fields unchanged. While the mutex is held, no
         // save/activation can observe the interval between the atomic transaction
         // and this infallible ownership swap; RT sees only the fixed-width epoch.
         self.publication
-            .publish_values_control(&candidate, changed)
+            .publish_values_control(&state.values, changed)
             .map_err(StateProjectionError::Publication)?;
-        let retired = mem::replace(&mut *custom, custom_candidate);
-        drop(custom);
-        drop(retired); // Final payload destruction is always on this control caller.
-        Ok(())
+        Ok((state.values, mem::replace(&mut *custom, state.custom)))
     }
 }
 

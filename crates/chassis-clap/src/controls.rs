@@ -2,12 +2,11 @@
 
 use std::{
     any::Any,
-    cell::Cell,
     fmt,
     marker::PhantomData,
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
-    sync::atomic::{AtomicBool, AtomicU8, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
 };
 
 use chassis_runtime::{
@@ -416,21 +415,27 @@ impl<D> ControllerState<D> {
     }
 }
 
-// Reject blocking mutation from ANY nested same-thread output callback. An
-// instance pointer would miss A -> B -> A reentry and wait on A's suspended push.
-thread_local! {
-    static IN_HOST_OUTPUT: Cell<bool> = const { Cell::new(false) };
+// Use the OS's already-initialized thread identity, not Rust/dylib TLS. The
+// loader can allocate a dynamic TLS block on its first use on a host worker.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn current_thread() -> usize {
+    // SAFETY: pthread_self takes no arguments. The opaque identity is compared
+    // only while its thread is live; no pointer is recovered or dereferenced.
+    unsafe { libc::pthread_self() as usize }
 }
 
-struct HostOutputScope(bool);
-impl HostOutputScope {
-    fn enter() -> Self {
-        Self(IN_HOST_OUTPUT.with(|active| active.replace(true)))
-    }
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn current_thread() -> usize {
+    // SAFETY: GetCurrentThreadId takes no arguments and needs no setup.
+    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() as usize }
 }
-impl Drop for HostOutputScope {
+
+struct HostOffer<'a>(&'a AtomicUsize);
+impl Drop for HostOffer<'_> {
     fn drop(&mut self) {
-        IN_HOST_OUTPUT.with(|active| active.set(self.0));
+        self.0.store(0, Ordering::Relaxed);
     }
 }
 
@@ -440,16 +445,27 @@ const MUTATION_WAITING: u8 = 2;
 pub(crate) struct ControlOutbox {
     queue: NotificationQueue,
     claim_state: AtomicU8,
+    offering_thread: AtomicUsize,
     callback_pending: AtomicBool,
     maximum_attempts: u32,
 }
 
-pub(crate) struct DeliveryClaim<'a>(&'a AtomicU8);
+pub(crate) struct DeliveryClaim<'a>(&'a ControlOutbox);
+impl DeliveryClaim<'_> {
+    fn mark_offer(&self, thread: usize) -> HostOffer<'_> {
+        // Borrow this claim so the marker clears before the next claimant can
+        // offer. Same-thread reentry is sequenced after the store; a different
+        // thread cannot match the live identity.
+        let owner = &self.0.offering_thread;
+        owner.store(thread, Ordering::Relaxed);
+        HostOffer(owner)
+    }
+}
 impl Drop for DeliveryClaim<'_> {
     fn drop(&mut self) {
         // A pending non-RT loader inherits the next turn, without exposing a
         // free state that the audio consumer could repeatedly reacquire.
-        self.0.fetch_and(!CLAIMED, Ordering::Release);
+        self.0.claim_state.fetch_and(!CLAIMED, Ordering::Release);
     }
 }
 
@@ -460,9 +476,16 @@ impl ControlOutbox {
                 "CLAP controller requires three notification credits and a positive delivery bound",
             ));
         }
+        // Resolve the native identity call off audio, including lazy linkage.
+        assert_ne!(
+            current_thread(),
+            0,
+            "native thread identity uses nonzero IDs"
+        );
         Ok(Self {
             queue: NotificationQueue::new(capacity).map_err(PluginError::from)?,
             claim_state: AtomicU8::new(0),
+            offering_thread: AtomicUsize::new(0),
             callback_pending: AtomicBool::new(false),
             maximum_attempts,
         })
@@ -472,14 +495,21 @@ impl ControlOutbox {
         self.claim_state
             .compare_exchange(0, CLAIMED, Ordering::AcqRel, Ordering::Acquire)
             .ok()
-            .map(|_| DeliveryClaim(&self.claim_state))
+            .map(|_| DeliveryClaim(self))
+    }
+
+    /// Detect a suspended offer on this instance before any load I/O. This
+    /// per-instance marker preserves A's identity through an A → B → A call.
+    pub(crate) fn reentered_offer(&self) -> bool {
+        let owner = self.offering_thread.load(Ordering::Relaxed);
+        owner != 0 && owner == current_thread()
     }
 
     /// NON-REALTIME only. The caller first borrows its main-thread protocol, so
     /// a reentrant controller/load cannot register a second waiter on itself.
     /// Waiting depends on the in-flight host callback returning, not a deadline.
     pub(crate) fn claim_mutation(&self) -> Option<DeliveryClaim<'_>> {
-        if IN_HOST_OUTPUT.with(Cell::get) {
+        if self.reentered_offer() {
             return None;
         }
         if self
@@ -503,7 +533,7 @@ impl ControlOutbox {
             {
                 // The successful handoff clears our waiter bit atomically. No
                 // fallible work or callback occurs between registration and here.
-                return Some(DeliveryClaim(&self.claim_state));
+                return Some(DeliveryClaim(self));
             }
             std::thread::yield_now();
         }
@@ -524,8 +554,9 @@ impl ControlOutbox {
     }
 
     pub(crate) fn drain(&self, parameters: &ClapStateProjection, output: &mut OutputEvents<'_>) {
+        let mut thread = None;
         for _ in 0..self.maximum_attempts {
-            let Some(_claim) = self.try_claim() else {
+            let Some(claim) = self.try_claim() else {
                 return;
             };
             let Some(notice) = self.queue.peek() else {
@@ -544,7 +575,7 @@ impl ControlOutbox {
             }
             let index = usize::try_from(parameter.get()).expect("queued parameter fits usize");
             let id = parameters.bindings()[index].id();
-            let _output_scope = HostOutputScope::enter();
+            let _offer = claim.mark_offer(*thread.get_or_insert_with(current_thread));
             let result = match notice {
                 ControlNotice::Begin { .. } => output.try_push(ParamGestureBeginEvent::new(0, id)),
                 ControlNotice::Value { plain, .. } => {
