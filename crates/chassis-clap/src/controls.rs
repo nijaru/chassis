@@ -419,7 +419,12 @@ impl<D> ControllerState<D> {
 // loader can allocate a dynamic TLS block on its first use on a host worker.
 #[cfg(unix)]
 #[allow(unsafe_code)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the target ABI width is asserted below"
+)]
 fn current_thread() -> usize {
+    const { assert!(size_of::<libc::pthread_t>() <= size_of::<usize>()) };
     // SAFETY: pthread_self takes no arguments. The opaque identity is compared
     // only while its thread is live; no pointer is recovered or dereferenced.
     unsafe { libc::pthread_self() as usize }
