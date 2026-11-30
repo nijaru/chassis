@@ -15,7 +15,9 @@ The pinned source includes plugin/host main-thread reentrancy and adjacent safet
 
 Release metadata refreshed 2026-10-11: registry `clack-plugin` 0.2.0 was published 2026-09-12, and GitHub `v0.2` now resolves to `27ca28391b57a61bad4bb5099288a7bf9247350d`. The old assertion that this tag identifies Chassis's pin is not current. See [dependency policy](../dependencies.md) for primary release metadata. Review the source delta and rerun adapter conformance before changing source/revision. Downgrading to the affected registry 0.1.1 line remains unacceptable.
 
-The workspace manifest uses a full revision rather than a branch, and `deny.toml` allowlists only the Clack repository as the current git-source exception. Workspace Cargo patches select `vendor/clack/{common,plugin,extensions}` from the same pin with the reviewed source deltas below. Host retains the exact upstream source. Vendored crates are excluded from Chassis workspace membership, not from the resolved dependency graph.
+The adapter resolves `vendor/clack/{common,plugin,extensions}` through repository-relative dependencies, including the edges between those crates. Each source is based on the pin above with the reviewed deltas below. A consumer pinning Chassis from Git gets the same tree without copying `[patch]` entries. The [external consumer gate](../../.github/scripts/check-external-clap.py) checks this from a separate Cargo root: it builds the pinned conformance export and verifies that each Clack crate comes from the same Chassis checkout.
+
+The development-only `clack-host` retains the exact upstream Git revision. The Chassis workspace patches its common/plugin edges so the host and adapter use the same Rust types. `deny.toml` still allowlists only the Clack repository as the git-source exception. Vendored crates are excluded from workspace membership, not from the dependency graph.
 
 ## Why Chassis does not use published 0.1.1
 
@@ -223,7 +225,7 @@ Clack remains the ABI/lifecycle/panic-containment owner, not the sample alias-va
 
 Upstream `plugin/src/plugin/logging.rs` formats/allocates for host logging or writes stderr on error. The safe `ProcessStatus` API has no nonreporting error variant. Comparing the audited pin with release commit `27ca28391b57a61bad4bb5099288a7bf9247350d` confirmed that plugin process/error handling is unchanged; upgrading alone cannot close this gap. The release's other changes (event gesture decoding, descriptor/features, GUI/extension wrappers, and host wrapper bounds) are not adopted by this fix.
 
-Common, plugin, and extensions are vendored from `c5975f9` with original source/tests and MIT/Apache license texts. Manifests replace workspace/path inheritance with explicit same-pin dependencies and upstream lint settings; package versions do not change. The original nonlogging process correction is:
+Common, plugin, and extensions are vendored from `c5975f9` with original source/tests and MIT/Apache license texts. Their manifests declare standalone metadata, local production dependencies and upstream lint settings; package versions do not change. The original nonlogging process correction is:
 
 - `extensions/wrapper.rs`: a crate-private `handle_process` uses the existing pointer/lifecycle lookup and panic containment, returning `None` without calling `plugin_log`;
 - `plugin/instance.rs`: only the process ABI callback uses that helper. Its existing `None -> CLAP_PROCESS_ERROR` mapping is unchanged.
@@ -234,7 +236,7 @@ Chassis deterministic process errors carry static messages, so dropping them doe
 
 The actual-entry partial-alias rejection regression failed before this patch with one allocation. It now measures acceptance and rejection with zero allocations/deallocations and no host-log calls. No-host-log rejection was also measured locally; the source path cannot fall back to stderr. Packaged validator/fuzz and lifecycle/panic checks are recorded in [validation](../design/validation.md).
 
-Keep this delta narrow. Remove vendored overrides only when a reviewed upstream replacement preserves nonlogging process rejection, read-only event/stream descriptor ownership and scoped lifetimes, unsafe mutable stream-field access, event provenance, native-expression layout/decoding, and MIDI wrapper layout, and passes adapter qualification.
+Keep this delta narrow. Replace the vendored sources only when a reviewed upstream replacement preserves nonlogging process rejection, read-only event/stream descriptor ownership and scoped lifetimes, unsafe mutable stream-field access, event provenance, native-expression layout/decoding, and MIDI wrapper layout, and passes adapter qualification.
 
 ## Current qualification boundary
 

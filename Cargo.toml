@@ -10,9 +10,9 @@ members = [
 exclude = ["vendor/clack/plugin", "vendor/clack/extensions", "vendor/clack/common"]
 resolver = "3"
 
+# The Git test host must share the adapter’s vendored Rust types.
 [patch."https://github.com/prokopyl/clack"]
 clack-plugin = { path = "vendor/clack/plugin" }
-clack-extensions = { path = "vendor/clack/extensions" }
 clack-common = { path = "vendor/clack/common" }
 
 [workspace.package]
@@ -23,9 +23,9 @@ repository = "https://github.com/nijaru/chassis"
 [workspace.dependencies]
 chassis-runtime = { path = "crates/chassis-runtime", version = "0.0.0" }
 chassis-clap = { path = "crates/chassis-clap", version = "0.0.0" }
-clack-plugin = { version = "0.2.0", git = "https://github.com/prokopyl/clack", rev = "c5975f9f89f0953b00768680357985d46178078a" }
+clack-plugin = { path = "vendor/clack/plugin", version = "=0.2.0" }
 clack-host = { version = "0.2.0", git = "https://github.com/prokopyl/clack", rev = "c5975f9f89f0953b00768680357985d46178078a", default-features = false, features = ["clack-plugin"] }
-clack-extensions = { version = "0.2.0", git = "https://github.com/prokopyl/clack", rev = "c5975f9f89f0953b00768680357985d46178078a", default-features = false }
+clack-extensions = { path = "vendor/clack/extensions", version = "=0.2.0", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

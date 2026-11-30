@@ -19,6 +19,18 @@ cargo build --release --workspace --locked
 
 The repository selects the stable Rust toolchain and Edition 2024. CLAP dependencies use an [audited, pinned Clack revision](docs/research/clack-pinned-adapter-audit.md).
 
+### Use Chassis from another Cargo project
+
+Pin a Chassis commit in your `Cargo.toml`. Use `chassis-runtime` for direct embedding; add `chassis-clap` at the same revision for CLAP deployment.
+
+```toml
+[dependencies]
+chassis-runtime = { git = "https://github.com/nijaru/chassis", rev = "<commit SHA>" }
+chassis-clap = { git = "https://github.com/nijaru/chassis", rev = "<same commit SHA>" }
+```
+
+The CLAP adapter uses the audited Clack sources from that checkout; consumers do not need Cargo `[patch]` entries. See the [authoring guide](docs/design/authoring-api.md) and the [conformance export](examples/clap-conformance/src/lib.rs) for entry points. The pin fixes Chassis and Clack source; keep your `Cargo.lock` for the rest of the graph. It does not promise API or state compatibility across Chassis revisions.
+
 ## Workspace
 
 | Crate | Purpose |

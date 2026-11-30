@@ -13,9 +13,9 @@ authors = ["Adrien Prokopowicz <prokopylmc@gmail.com>"]
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-clack-plugin = { version = "0.2.0", git = "https://github.com/prokopyl/clack", rev = "c5975f9f89f0953b00768680357985d46178078a", optional = true }
+clack-plugin = { path = "../plugin", version = "=0.2.0", optional = true }
 clack-host = { version = "0.2.0", git = "https://github.com/prokopyl/clack", rev = "c5975f9f89f0953b00768680357985d46178078a", optional = true, default-features = false }
-clack-common = { version = "0.2.0", git = "https://github.com/prokopyl/clack", rev = "c5975f9f89f0953b00768680357985d46178078a" }
+clack-common = { path = "../common", version = "=0.2.0" }
 clap-sys = "0.5.0"
 
 bitflags = "2.11.0"
