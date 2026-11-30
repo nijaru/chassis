@@ -132,7 +132,11 @@ def verify(args, work):
         result = work / "result.txt"
         result.unlink(missing_ok=True)
         # A fresh profile must scan four bundles before it can run the first script.
-        run_reaper(reaper, "-new", work / f"input{rate}.wav", script, timeout=90 if case == "dry" else 30)
+        try:
+            run_reaper(reaper, "-new", work / f"input{rate}.wav", script, timeout=90 if case == "dry" else 30)
+        except (subprocess.TimeoutExpired, RuntimeError) as error:
+            report = result.read_text(encoding="utf-8") if result.exists() else "Script did not report"
+            raise RuntimeError(f"{case}: {report.strip()}") from error
         report = result.read_text(encoding="utf-8") if result.exists() else "Script did not run"
         if not report.endswith("\nOK\n"):
             raise RuntimeError(f"{case}: {report}")

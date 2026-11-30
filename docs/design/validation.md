@@ -777,7 +777,7 @@ With the same nightly and sanitizer on macOS arm64, the maintained targets exerc
 | --- | --- | --- | --- |
 | Clack in-process host harness | Linux/macOS/Windows CI | [passed at `1ceb927`](https://github.com/nijaru/chassis/actions/runs/46327766754) | Native notes/expression and MIDI 1/SysEx/UMP, f32/f64 audio, buffers, event bounds, state and resource transitions, lifecycle, latency and failures |
 | Pinned `clap-validator` + reviewed generator corrections | Linux/macOS/Windows CI | [passed at `1ceb927`](https://github.com/nijaru/chassis/actions/runs/46327766745) | All four packaged fixtures validated and fuzzed; the validator does not generate UMP/SysEx coverage |
-| REAPER 7.86 | macOS arm64 | [render smoke repeated at `e6d5d60`](#reaper-786-smoke--2026-11-30) | Scan, sample-exact automation, save while playing, reopen and PDC at 48 and 96 kHz; separate processor-requested and state-load restart probes |
+| REAPER 7.86 | macOS arm64 | [render and live restart smoke at `04b09b7`](#reaper-786-smoke--2026-11-30) | Scan, sample-exact automation, save while playing, reopen, PDC at 48 and 96 kHz, and both live restart paths at 48 kHz |
 | REAPER 7.79 | macOS arm64 (M3 Max) | 2026-09-06 baseline | At 48 kHz: sample-exact square automation, state load at Trim 0.25 and 0.75, active automation save/replay, and 64-sample PDC |
 
 | Bitwig | — | not run | production-host re-entrancy confirmation remains useful when available |
@@ -786,7 +786,7 @@ REAPER 7.79 reported success from `TrackFX_SetParamNormalized` on an inactive CL
 
 ### REAPER 7.86 smoke — 2026-11-30
 
-Run the [manual smoke](../../tools/reaper-qualification/verify.py) in a logged-in macOS arm64 session with Python 3.10+, Rust and REAPER installed. Supply the name of an existing CoreAudio output device. The script builds and packages the release artifacts, uses a temporary `-cfgfile` profile and scans the temporary bundle directory. It does not install plug-ins or edit the usual REAPER profile. The active-save checks play a quiet test signal; no screen or keyboard automation is needed.
+Run the [manual smoke](../../tools/reaper-qualification/verify.py) in a logged-in macOS arm64 session with Python 3.10+, Rust and REAPER installed. Supply the name of an existing CoreAudio output device. The script builds and packages the release artifacts, uses a temporary `-cfgfile` profile and scans the temporary bundle directory. It does not install plug-ins or edit the usual REAPER profile. The active-save and live restart checks play a quiet test signal; no screen or keyboard automation is needed.
 
 ```sh
 RUSTUP_TOOLCHAIN=1.98.0 python3 tools/reaper-qualification/verify.py \
@@ -799,7 +799,9 @@ On Mac15,9 (M3 Max, macOS 26.7.3 build 25G342), REAPER 7.86/macOS-arm64 loaded t
 - **State without automation:** an edit to 0.25 during playback was saved without an envelope. The new process rendered the entire project with that gain, not the 0.5 default. The active automation and state-only saves both contained the expected canonical CHSS document with Trim 0.25, decoded using the workspace codec.
 - **PDC:** REAPER mixed the delayed and dry tracks to exactly `2*x[n]` at both 48 and 96 kHz. With PDC disabled on the wet track, the same projects rendered `x[n]+x[n-delay]`, with delay 64 and 128 samples respectively. The negative control rules out a silently bypassed or missing delay plug-in.
 
-All eight renders and both CHSS checks passed again at `6571462` and `e6d5d60`. At `6571462`, the four macOS release bundles separately passed the pinned and patched validator (zero failures or warnings) and five-second, two-worker fuzz runs. These checks cover this host/version and these fixtures; none substitutes for another. Separate renders at different rates do not exercise live restart.
+All eight renders and both CHSS checks passed again at `6571462`, `e6d5d60`, and `04b09b7`. At `04b09b7` all four macOS release bundles passed the pinned validator without failures or warnings and passed five-second, two-worker fuzz runs.
+
+The smoke now also runs two independent live cases with the [delayed probe](../../examples/clap-delayed-probe/src/lib.rs). At `04b09b7`, both went from **64 → 128 → 64** samples of reported PDC while playback advanced and the same FX slot remained enabled and online. `restart-dsp` moves the Long Delay control across its activation threshold. `restart-state` recalls two documents generated with the workspace CHSS codec, keeps the parameter at zero, and compares the host's returned CHSS byte-for-byte. That case cannot trigger the processor request by changing a parameter: an active processor retains its original custom-state selection. Removing only the corresponding restart request in each disposable control build left the edit visible but kept reported PDC at 64 for the two-second observation. Neither live case measures audio continuity, and the FX GUID does not establish native instance identity. The separate earlier probes below traced that identity.
 
 ### External CLAP build and REAPER scan — 2026-11-30
 
@@ -830,6 +832,8 @@ As a control, suppressing only the adapter's successful-state-load restart reque
 When another adapter is selected for supported deployment, render the same deterministic product state + input + automation/events through the supported formats and compare audio, state, identities, port configuration, automation timing, latency/tail, and editor-visible parameter semantics where implemented. This gate qualifies those adapters; it does not require adding VST3/AU or an editor to stabilize the initial core. Use bit-exact comparison for framework-only deterministic behavior when possible and explicit tolerances only where semantics require them.
 
 ## Release evidence
+
+The tested candidate is a pinned integration baseline. Before marking the core stable, ratify the supported Rust API and feature set, minimum compiler policy, and CHSS read/write and migration commitments separately. Same-pin recall and one successful historical migration are not promises to read all earlier pre-alpha state. Linux and Windows native validation is not a DAW support claim.
 
 A release advertised for commercial plugin use must record:
 

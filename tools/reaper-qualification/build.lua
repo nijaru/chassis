@@ -8,6 +8,7 @@ local report = assert(io.open(dir .. '/result.txt', 'w'))
 local function finish(message)
   report:write(message, '\n')
   report:close()
+  if r.GetPlayState() & 1 ~= 0 then r.OnStopButton() end
   r.Main_OnCommand(40004, 0) -- Quit this disposable instance.
 end
 local function checked(fn)
@@ -85,7 +86,6 @@ local function verify_restart(track, item)
       report:write(string.format('PDC %d at %.3fs, same enabled FX\n', pdc, position))
       step, last_position = step + 1, position
       if step > #steps then
-        r.OnStopButton()
         finish('OK')
         return
       end
@@ -176,7 +176,6 @@ checked(function()
       if position > 0.22 and position < 0.40 and r.TrackFX_GetParamNormalized(track, fx, trim) == 0.25 then
         report:write(string.format('Saved while playing at %.3fs with Trim 0.25\n', position))
         save(case)
-        r.OnStopButton()
         finish('OK')
         return
       end
