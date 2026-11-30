@@ -65,7 +65,7 @@ Owners: [authoring](design/authoring-api.md), [buffers](design/process-buffers.m
 Apply these checks to each M1–M3 slice, then consolidate across the complete supported subset in M4. Authoring usability and bounded execution costs are not postponed until final qualification.
 
 - Exercise an effect with linked channels/sidechain, an instrument, an event-only processor, and the resource-backed workload through public APIs. Include direct embedding/composition without building a graph subsystem.
-- Compare realistic channel/parameter/event workloads, including the raw alias boundary and independent trajectory cursors. Evaluate span/segment access or indexing only where the workload demonstrates an ergonomic or execution-cost problem.
+- Compare realistic channel/parameter/event workloads, including the raw alias boundary and independent trajectory cursors. The [matched M4 measurements](design/validation.md#m4-matched-performance-check--2026-11-30) trace a slowdown in both direct runtime and CLAP to the timed-trajectory change. Profile plain and event-free cursor evaluation first. Evaluate span/segment access or indexing only if the evidence points to a problem those changes solve.
 - Add a small helper where it removes repeated DSP plumbing without hiding costs. Kernels such as ramps or meters do not need a component schema; a filter/oscillator/FFT catalog, graph DSL, macros, and an umbrella crate are not completion gates.
 - Remove superseded paths, tests and documentation as interfaces change. Pre-alpha compatibility shims are unnecessary.
 
@@ -75,7 +75,7 @@ M4 consolidates milestone evidence and completes the [core stability gates](road
 
 - run current Rust/dependency gates and focused allocation, concurrency, failure and unsafe-boundary checks;
 - after adapter changes, rebuild/package all exported fixtures and run the pinned validator plus bounded fuzz;
-- refresh real-host automation, save/reopen, active save, restart and PDC for the supported baseline; historical REAPER evidence does not qualify changed artifacts;
+- rerun the [REAPER smoke](design/validation.md#reaper-786-smoke--2026-11-30) after relevant changes. It covers automation, save/reopen, active save and PDC. Still qualify a plug-in-requested restart that changes latency in a real host; the in-process restart test does not close that gate;
 - record representative performance with exact workloads and conditions, without turning microbenchmarks into cross-framework or production guarantees;
 - review compatibility fixtures, supported capabilities/platforms, compiler policy and the separate API/state-format commitments before any stability claim.
 

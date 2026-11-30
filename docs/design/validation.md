@@ -585,7 +585,7 @@ The resulting `ComponentSchema` / `InstanceRuntime` ownership shape is considere
 2. Loom atomic models;
 3. actual-entry CLAP host tests that pause DSP before endpoint publication: scalar save sees both old or both new endpoints, and a complete custom-state load saves its accepted replacement without contamination by old DSP completion.
 
-The dated REAPER active-save scenario below is production-host evidence for that baseline. Refresh it against changed artifacts; it is distinct from the current in-process semantic evidence.
+The [REAPER smoke](#reaper-786-smoke--2026-11-30) saves a real project during playback and checks its saved state and reopened audio. It complements the in-process publication interleavings; it does not force a save at a specific point in a callback.
 
 ## Realtime allocation and performance
 
@@ -626,6 +626,25 @@ At 64 events with shared evaluation, the focused 128-frame CLAP p50 ranges were 
 The actionable result is to share effective controls when linked channels use the same trajectories. At 128 frames/64 events, this reduced full `f32` CLAP time by about 1.7× for stereo and 5.3× for eight channels versus independent bundles. Cloning a cursor does not share its mixed-event scan or value evaluation. Independent traversals still need independent cursors; these measurements do not select a universal DSP traversal order or justify a new indexing/span API.
 
 CLAP-minus-runtime time includes raw pointer/alias mapping, event normalization and publication, not an isolated alias-classifier cost. Classification remains bounded O(writable channels × descriptors), quadratic for growing matched I/O; the eight-channel case is not an arbitrary-scale guarantee. These local results establish neither cross-framework superiority, a callback deadline, denormal performance, nor production-host behavior.
+
+### M4 matched performance check — 2026-11-30
+
+Rebuilt `8c683fe8` and `1ceb927` with the same Rust 1.98.0 (LLVM 22.1.8), thin LTO, 16 codegen units, incremental compilation off, and no custom Rust flags. Mac15,9 / M3 Max, macOS 26.7.3 (25G342), AC power, no REAPER or concurrent builds during timing. The benchmark and equivalence tests are unchanged between revisions; all 228 path/workload checks passed on both. Four serial runs used the order old, current, current, old. Absolute cross-run p50 differences had medians of 1.46% (old) and 1.79% (current), and p95s of 11.35% and 5.36%. These are repeat differences, not callback-tail measurements.
+
+128-frame stereo + stereo-sidechain results, **µs/callback**. Each range spans the two precisions and two runs' batch-average p50s:
+
+| Events | Evaluation | Direct runtime: old → current | CLAP: old → current |
+| --- | --- | --- | --- |
+| 0 | Shared | 1.495–1.618 → 2.634–2.865 | 1.595–1.656 → 2.734–2.964 |
+| 0 | Independent | 2.688–2.775 → 5.065–5.478 | 2.757–2.848 → 5.157–5.579 |
+| 12 | Shared | 2.142–2.246 → 2.898–3.086 | 2.370–2.418 → 3.163–3.354 |
+| 12 | Independent | 3.838–3.985 → 5.424–5.886 | 4.068–4.199 → 5.695–6.113 |
+| 64 | Shared | 2.461–2.687 → 3.199–3.316 | 3.214–3.357 → 3.955–4.148 |
+| 64 | Independent | 4.638–4.902 → 6.059–6.392 | 5.292–5.611 → 6.833–7.228 |
+
+Across matched cases, the median ratio of current to old mean p50 was **0.98× bare DSP, 1.42× direct runtime, and 1.37× CLAP**. At 128 frames and 64 events, sharing controls reduced current f32 CLAP time by 43% on stereo and 81% on eight main channels. Current stereo shared CLAP with 64 events took 2.000–2.071 µs at 32 frames and 12.566–13.280 µs at 512 frames.
+
+Single runs on the same compiler narrowed the change to `ddea6d9` (timed normalized trajectories). At 128 frames, stereo f32, no events, direct-runtime p50 went from **1.475 / 2.611 µs** (shared / independent, scalar-provenance revision `5f8febd`) to **2.684 / 5.143 µs**. The benchmark only uses plain events and modulation, so paying this cost does not require a normalized event. Profile the common cursor path before changing the adapter, the alias classifier or the author-facing API; the revision comparison does not identify the responsible function.
 
 **Superseded no-op baseline:** on 2026-09-03, Mac15,9 / M3 Max / arm64, macOS 26.6.2, rustc 1.98.0 (88d9e12ae 2026-08-18), the former stereo + sidechain no-op harness reported 49–53 ns without events and 477–499 ns with 64 events; two runs' medians agreed within roughly 4%. That workload and raw-alias boundary differ from the current implementation. Those numbers cannot establish current control/DSP costs or support the former conclusion that there was no material cost to optimize.
 
@@ -686,10 +705,7 @@ Implemented semantics:
 
 The deliberate delayed probe reports 64 samples at 48 kHz and its stereo impulse emerges exactly at sample 64.
 
-The recorded REAPER baseline below establishes sample-exact PDC alignment for its delayed-probe artifact. Remaining current/support claims require:
-
-- refreshing that real-host observation/alignment after relevant artifact changes;
-- production product restart/reactivation behavior when configuration changes required latency.
+The [REAPER smoke](#reaper-786-smoke--2026-11-30) checks sample-exact PDC with the exported probe at 48 and 96 kHz, including uncompensated controls. The real-host response to a plug-in-requested restart that changes latency remains open.
 
 Additional-format parity is a gate for a selected adapter, not a prerequisite for the initial core; see [cross-format qualification](#cross-format-differential-gate).
 
@@ -705,12 +721,31 @@ Retain golden fixtures for every released schema. The current CHSS v1 envelope r
 
 | Host / harness | Platform | Status | Evidence |
 | --- | --- | --- | --- |
-| Clack in-process host harness | Linux/macOS/Windows CI | passed at `88c884b`; same revision macOS local | native notes/expression, MIDI 1/SysEx and opaque MIDI 2/UMP, mixed input/shared output order, per-message port capabilities, voice feedback, payload ownership and backpressure, zero-audio dispatch, accepted/rejected callback allocation, f32/f64 audio, complete state/resource transitions, lifecycle, latency/tail/bypass, re-entrancy, panic containment |
-| `clap-validator` 0.4.1 + reviewed generator corrections | Linux/macOS/Windows CI | passed at `88c884b`; same revision macOS local | conformance 35 pass / 0 fail / 9 skip; delayed probe 21 / 0 / 23; note probe 37 / 0 / 7; MIDI probe 34 / 0 / 10; all four bounded fuzz runs; no generated UMP/SysEx coverage |
-| REAPER 7.79 | macOS arm64 (M3 Max, 48 kHz) | 2026-09-06 baseline | 2026-09-06 headless `-renderproject` qualification: scan + instantiate (FX browser, 5 params enumerated), square `trim` automation render sample-exact against the deterministic reference (value changes land at exact sample offsets 24000/36000), injected-CHSS state load render sample-exact (trim 0.25/0.75; blobs byte-identical to a REAPER-saved blob at 0.5 and validated by the real `StateDocument` decoder), project save while the transport rolled through automation with coherent base state (trim=0.5, not torn) and sample-exact automation replay after reload, no-FX baseline render bit-identical to the source fixture, and PDC alignment: a wet track carrying the exported 64-sample delayed probe (`examples/clap-delayed-probe`) mixes against a dry track as exactly `2*x[i]` for all 48,000 frames — REAPER honored the CLAP latency extension and aligned the delayed DSP sample-exact. Host-quirk recorded: `TrackFX_SetParamNormalized` on an inactive CLAP reports success but delivers no change; the differential shows FabFilter Pro-Q 4 (CLAP) behaving identically while ReaEQ (VST) applies immediately, so this is REAPER's inactive-CLAP delivery behavior, not an adapter defect — the automation path (process events) is sample-exact. |
+| Clack in-process host harness | Linux/macOS/Windows CI | [passed at `1ceb927`](https://github.com/nijaru/chassis/actions/runs/46327766754) | Native notes/expression and MIDI 1/SysEx/UMP, f32/f64 audio, buffers, event bounds, state and resource transitions, lifecycle, latency and failures |
+| Pinned `clap-validator` + reviewed generator corrections | Linux/macOS/Windows CI | [passed at `1ceb927`](https://github.com/nijaru/chassis/actions/runs/46327766745) | All four packaged fixtures validated and fuzzed; the validator does not generate UMP/SysEx coverage |
+| REAPER 7.86 | macOS arm64 | [passed at `1ceb927`](#reaper-786-smoke--2026-11-30) | Scan and instantiate, sample-exact automation, save while playing, reopen, and PDC at 48 and 96 kHz |
+| REAPER 7.79 | macOS arm64 (M3 Max) | 2026-09-06 baseline | At 48 kHz: sample-exact square automation, state load at Trim 0.25 and 0.75, active automation save/replay, and 64-sample PDC |
+
 | Bitwig | — | not run | production-host re-entrancy confirmation remains useful when available |
 
-When a production DAW is available, refresh current-head scan/save-reopen/automation/PDC evidence rather than treating the headless harnesses as equivalent.
+REAPER 7.79 reported success from `TrackFX_SetParamNormalized` on an inactive CLAP without delivering a change. FabFilter Pro-Q 4 (CLAP) behaved the same way; ReaEQ (VST) applied immediately. The current test edits only while playing and uses native envelopes for automation.
+
+### REAPER 7.86 smoke — 2026-11-30
+
+Run the [manual smoke](../../tools/reaper-qualification/verify.py) in a logged-in macOS arm64 session with Python 3.10+, Rust and REAPER installed. Supply the name of an existing CoreAudio output device. The script builds and packages the release artifacts, uses a temporary `-cfgfile` profile and scans the temporary bundle directory. It does not install plug-ins or edit the usual REAPER profile. The active-save checks play a quiet test signal; no screen or keyboard automation is needed.
+
+```sh
+RUSTUP_TOOLCHAIN=1.98.0 python3 tools/reaper-qualification/verify.py \
+  --output-device 'MacBook Pro Speakers'
+```
+
+On Mac15,9 (M3 Max, macOS 26.7.3 build 25G342), REAPER 7.86/macOS-arm64 loaded the release artifacts from `1ceb9277dccf96f9696ed3c9045b596a1e14aaff`, built with Rust 1.98.0. All eight stereo float renders matched every sample:
+
+- **Dry and automated:** the no-FX render matched the input. Trim started at 0.25 and changed to 0.75 and 0.5 at exactly frames 24,000 and 36,000 of a 48 kHz render. A project saved while that envelope was playing produced the same audio after reopening in a new process.
+- **State without automation:** an edit to 0.25 during playback was saved without an envelope. The new process rendered the entire project with that gain, not the 0.5 default. The active automation and state-only saves both contained the expected canonical CHSS document with Trim 0.25, decoded using the workspace codec.
+- **PDC:** REAPER mixed the delayed and dry tracks to exactly `2*x[n]` at both 48 and 96 kHz. With PDC disabled on the wet track, the same projects rendered `x[n]+x[n-delay]`, with delay 64 and 128 samples respectively. The negative control rules out a silently bypassed or missing delay plug-in.
+
+These checks cover this host/version and these fixtures. Separate renders at different rates are not proof that REAPER honors a plug-in-requested live restart; the existing `host_restart.rs` exercises that protocol only in-process. Refresh the smoke after relevant artifact changes instead of treating the automated Rust and format gates as substitutes.
 
 ## Cross-format differential gate
 
