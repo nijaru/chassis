@@ -75,7 +75,7 @@ M4 consolidates milestone evidence and completes the [core stability gates](road
 
 - run current Rust/dependency gates and focused allocation, concurrency, failure and unsafe-boundary checks;
 - after adapter changes, rebuild/package all exported fixtures and run the pinned validator plus bounded fuzz;
-- rerun the [REAPER smoke](design/validation.md#reaper-786-smoke--2026-11-30) after relevant changes. Keep the [processor-requested latency restart](design/validation.md#reaper-requested-restart--2026-11-30) separate from in-process state-load restart. Neither proves gapless live audio;
+- rerun the [REAPER smoke](design/validation.md#reaper-786-smoke--2026-11-30) after relevant changes. Keep [processor-requested](design/validation.md#reaper-requested-restart--2026-11-30) and [state-load-triggered](design/validation.md#reaper-state-load-restart--2026-11-30) latency restart separate from one another and from in-process state/publication races. Neither proves gapless live audio;
 - record representative performance with exact workloads and conditions, without turning microbenchmarks into cross-framework or production guarantees;
 - review compatibility fixtures, supported capabilities/platforms, compiler policy and the separate API/state-format commitments before any stability claim.
 

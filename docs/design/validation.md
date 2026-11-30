@@ -747,7 +747,7 @@ The run reported **11,855,231 inputs in 91 seconds** without a crash or assertio
 | --- | --- | --- | --- |
 | Clack in-process host harness | Linux/macOS/Windows CI | [passed at `1ceb927`](https://github.com/nijaru/chassis/actions/runs/46327766754) | Native notes/expression and MIDI 1/SysEx/UMP, f32/f64 audio, buffers, event bounds, state and resource transitions, lifecycle, latency and failures |
 | Pinned `clap-validator` + reviewed generator corrections | Linux/macOS/Windows CI | [passed at `1ceb927`](https://github.com/nijaru/chassis/actions/runs/46327766745) | All four packaged fixtures validated and fuzzed; the validator does not generate UMP/SysEx coverage |
-| REAPER 7.86 | macOS arm64 | [passed at `1ceb927`](#reaper-786-smoke--2026-11-30) | Scan and instantiate, sample-exact automation, save while playing, reopen, and PDC at 48 and 96 kHz |
+| REAPER 7.86 | macOS arm64 | [render smoke repeated at `e6d5d60`](#reaper-786-smoke--2026-11-30) | Scan, sample-exact automation, save while playing, reopen and PDC at 48 and 96 kHz; separate processor-requested and state-load restart probes |
 | REAPER 7.79 | macOS arm64 (M3 Max) | 2026-09-06 baseline | At 48 kHz: sample-exact square automation, state load at Trim 0.25 and 0.75, active automation save/replay, and 64-sample PDC |
 
 | Bitwig | — | not run | production-host re-entrancy confirmation remains useful when available |
@@ -769,7 +769,7 @@ On Mac15,9 (M3 Max, macOS 26.7.3 build 25G342), REAPER 7.86/macOS-arm64 loaded t
 - **State without automation:** an edit to 0.25 during playback was saved without an envelope. The new process rendered the entire project with that gain, not the 0.5 default. The active automation and state-only saves both contained the expected canonical CHSS document with Trim 0.25, decoded using the workspace codec.
 - **PDC:** REAPER mixed the delayed and dry tracks to exactly `2*x[n]` at both 48 and 96 kHz. With PDC disabled on the wet track, the same projects rendered `x[n]+x[n-delay]`, with delay 64 and 128 samples respectively. The negative control rules out a silently bypassed or missing delay plug-in.
 
-All eight renders and both CHSS checks passed again at `6571462`. Independently, the four macOS release bundles passed the pinned and patched validator (zero failures or warnings) and separate five-second, two-worker fuzz runs. These checks cover this host/version and these fixtures; none substitutes for another. Separate renders at different rates do not exercise live restart.
+All eight renders and both CHSS checks passed again at `6571462` and `e6d5d60`. At `6571462`, the four macOS release bundles separately passed the pinned and patched validator (zero failures or warnings) and five-second, two-worker fuzz runs. These checks cover this host/version and these fixtures; none substitutes for another. Separate renders at different rates do not exercise live restart.
 
 ### REAPER requested restart — 2026-11-30
 
@@ -777,7 +777,15 @@ On the same REAPER 7.86/macOS arm64 setup, a disposable CLAP built from `6571462
 
 With the transport playing at 48 kHz, two ReaScript parameter edits took REAPER's `TrackFX_GetNamedConfigParm` result for `pdc` from **64 → 128 → 64**. Each preceding activation was destroyed after detecting the change; each replacement used the same instance identity. The script did not stop playback or toggle the FX offline. In the control build, suppressing `Processor::restart_requested()` left the edit visible and the change detected in DSP, but REAPER stayed at 64 samples and did not reactivate, even after the script stopped transport.
 
-This qualifies the processor-requested transition on that REAPER build. It does not measure the live audio around the transition, prove a gapless restart, or qualify state-load-triggered restart in a DAW. State-load restart is still covered in-process.
+This qualifies the processor-requested transition on that REAPER build. It does not measure live audio around the transition or prove a gapless restart. State-load restart has its own probe below.
+
+### REAPER state-load restart — 2026-11-30
+
+A disposable variant of the delayed probe, built from `e6d5d60` with Rust 1.98.0, selected 64 or 128 samples at activation from the CHSS Boolean `state/long-delay`. The component did not implement a DSP restart request. Only activation and processor destruction logged the retained component definition's identity and delay.
+
+In an isolated REAPER 7.86/macOS arm64 profile at 48 kHz, ReaScript used `TrackFX_SetNamedConfigParm` with `clap_chunk` to load base64-encoded CHSS documents for the same component and schema, first `true`, then `false`. Both loads and both observations occurred while playback was running and the playhead kept advancing. `TrackFX_GetNamedConfigParm` reported PDC **64 → 128 → 64** and returned the corresponding saved CHSS bytes. The trace showed each preceding processor destroyed before reactivation on the same component definition. The script did not stop transport or toggle the FX offline between loads.
+
+As a control, suppressing only the adapter's successful-state-load restart request left the newly loaded `true` state saveable, but PDC stayed at 64 and the processor was not reactivated during the one-second observation. The control separates state acceptance from host restart. The probe does not measure audio continuity through the transition or qualify other hosts or preset-loading paths.
 
 ## Cross-format differential gate
 
