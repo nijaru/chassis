@@ -292,23 +292,53 @@ The current heterogeneous schema/runtime fixtures did not expose a need for more
 
 ## Build and package a CLAP plug-in
 
-Start with a separate Cargo project and pin both Chassis crates to the same commit as shown in the [README](../../README.md#use-chassis-from-another-cargo-project). Use the [conformance export](../../examples/clap-conformance/src/lib.rs) from that commit as a starting point. Give your component and export their own stable identities. Add to the consumer manifest:
+To build the example outside the Chassis workspace, copy the [export's `src/`](../../examples/clap-conformance/src) and the [DSP crate's `dsp/src/` and `dsp/examples/`](../../examples/clap-conformance/dsp) from one commit into a separate directory. Use independent manifests instead of copying the workspace-inherited ones. Replace `<commit SHA>` with that full commit hash in both files.
+
+`dsp/Cargo.toml`:
 
 ```toml
-[lib]
-crate-type = ["cdylib"]
+[package]
+name = "chassis-conformance-dsp"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+chassis-runtime = { git = "https://github.com/nijaru/chassis", rev = "<commit SHA>" }
 ```
 
-Generate the consumer’s `Cargo.lock` with `cargo generate-lockfile` once and keep it. Build on the target platform with the host's architecture. For a crate named `my-effect`, stage the macOS bundle with Python 3.10 or newer:
+`Cargo.toml`:
+
+```toml
+[package]
+name = "my-effect"
+version = "0.0.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+chassis-clap = { git = "https://github.com/nijaru/chassis", rev = "<commit SHA>" }
+chassis-conformance-dsp = { path = "dsp" }
+```
+
+To run the direct DSP example without CLAP, generate its lockfile and run from that Cargo root:
+
+```sh
+cargo generate-lockfile --manifest-path dsp/Cargo.toml
+cargo run --release --locked --manifest-path dsp/Cargo.toml --example embed
+```
+
+For the plug-in, run `cargo generate-lockfile` from the outer directory. Keep both lockfiles if you build both roots. Build for the DAW host's OS and architecture. From the outer directory, stage the macOS bundle with the packager from your pinned Chassis checkout and Python 3.10 or newer:
 
 ```sh
 cargo build --release --locked
 python3 /path/to/chassis/tools/package-clap.py \
   target/release/libmy_effect.dylib target/release/MyEffect.clap \
-  --bundle-id com.example.my-effect --name "My Effect" --version 0.0.0
+  --bundle-id org.nijaru.chassis.conformance --name "Chassis Conformance" --version 0.0.0
 ```
 
-On Linux use `target/release/libmy_effect.so`. On Windows use `target/release/my_effect.dll` and invoke Python as `python` if needed. The packager wraps the native macOS executable in a bundle; on Linux and Windows it stages a single file named `.clap`. It does not install, sign, or notarize anything. Use a staging path, not a bundle your DAW currently has loaded.
+On Linux use `target/release/libmy_effect.so`. On Windows use `target/release/my_effect.dll` and invoke Python as `python` if needed. The packager wraps the native macOS executable in a bundle; on Linux and Windows it stages a single file named `.clap`. It does not install, sign, or notarize anything. Use a staging path, not a bundle your DAW currently has loaded. When adapting the example into a product, give its component schema and CLAP descriptor their own stable identities; use the descriptor's CLAP ID for `--bundle-id`.
 
 Run `clap-validator validate target/release/MyEffect.clap`, then scan a copy in the intended DAW. A successful build or validator run cannot substitute for that scan and a render/save/reopen check.
 

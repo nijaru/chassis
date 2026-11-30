@@ -100,6 +100,8 @@ RUSTUP_TOOLCHAIN=1.98.0 python3 .github/scripts/check-external-clap.py \
 
 The baseline's runtime writes state after a timed edit. HEAD must compile the baseline's unchanged consumer sources, restore those bytes in a fresh instance, and render the recalled gain exactly. The unchanged CLAP export must also package and validate against HEAD. This checks the direct-runtime restore across pins and the CLAP authoring API; it does not check an old DAW session or substitute for the separate historical component migration test. The baseline is chosen for each review, not fixed as a supported pre-alpha version. The same-revision CI check still runs without `--baseline`.
 
+The first rehearsal restored `7c48cd7` output at `7fd9e96` from a clean Cargo home using the public Git URL. On macOS arm64, the unchanged export passed 35 validator tests with zero failures or warnings. Both pins have the same production runtime and adapter; this qualifies the distribution route and rehearsal, not a changed SDK. A disposable candidate that changed the CHSS envelope version and removed v1 admission failed with `UnsupportedEnvelopeVersion(1)`. Separately, locked all-feature/all-target workspace checks passed on macOS arm64 with Rust 1.95.0 and 1.99.0. The CI baseline remains 1.98.0; those builds are not MSRV or platform support claims.
+
 Hosted workflows and local results are separate evidence. Before publication, hosted jobs were rejected and local checks supplied the interim record. Consult the actual workflow run for the revision under review before claiming Linux/macOS/Windows coverage. The dated validator, host, and benchmark results below are baselines, not automatic qualification of later commits.
 
 ### Prepared-resource shutdown and M3 exit — 2026-11-30
