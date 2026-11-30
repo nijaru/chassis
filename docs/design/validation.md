@@ -739,7 +739,11 @@ The [actual-entry regression](../../crates/chassis-clap/tests/host_state_policy.
 
 On macOS arm64, a disposable AddressSanitizer/libFuzzer target exercised the decoder at `62a8404` with Rust nightly `6c709eb42`, `cargo-fuzz` 0.13.2, and `libfuzzer-sys` 0.4.12. The corpus started with the historical fixture and a mixed-type document covering all seven tags, UTF-8, out-of-order keys, and negative zero. Each input used both default and smaller limits (256 total bytes, 20-byte component ID, 8 entries, 24-byte keys, 128-byte payloads). When decoding succeeded, the target checked size accounting, re-encoding under the same limits, and canonical round trips. A success under the smaller limits also had to agree with the default decoder.
 
-The run reported **11,855,231 inputs in 91 seconds** without a crash or assertion failure (90-second budget, seed `20261130`, maximum generated input 8 KiB). This does not exercise near-default 1 MiB input sizes or substitute for sustained fuzzing or a migration/limits policy.
+The run reported **11,855,231 inputs in 91 seconds** without a crash or assertion failure (90-second budget, seed `20261130`, maximum generated input 8 KiB). It did not exercise near-default 1 MiB input sizes.
+
+The maintained [decoder fuzz workspace](../../tools/chss-fuzz/README.md) adds a `near_limit` target. Each compact recipe starts from a valid document exactly at the default total limit, then mutates metadata or payload bytes and can truncate or extend the input by up to 256 bytes. The oracle checks canonical round trips for accepted documents and requires `TotalSizeTooLarge` for any over-limit input. In a disposable build that skipped the size check at 1 MiB plus one byte, the oracle caught the resulting wrong error.
+
+With the same nightly and sanitizer on macOS arm64, the maintained targets exercised the codec at `8783e88`: `decode` ran **22,229,269 inputs** (maximum 8 KiB; seeded with the historical fixture) and `near_limit` ran **378,479 recipes** (maximum 128 recipe bytes; started from an empty corpus). Both ran for 181 seconds with seed `20261201`, a five-second per-case timeout and a 1,024 MiB fuzzer RSS limit. Neither found a crash or assertion failure. These are bounded regression runs, not a per-decode memory measurement, sustained fuzzing across platforms, or a compatibility policy.
 
 ## Host matrix
 

@@ -1,0 +1,29 @@
+[package]
+name = "chassis-chss-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+chassis-runtime = { path = "../../crates/chassis-runtime", version = "=0.0.0" }
+libfuzzer-sys = "=0.4.12"
+
+[[bin]]
+name = "decode"
+path = "fuzz_targets/decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "near_limit"
+path = "fuzz_targets/near_limit.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

@@ -207,7 +207,7 @@ Qualified core evidence includes:
 
 Before declaring CHSS envelope v1 stable:
 
-- establish repeatable, sustained fuzzing beyond the deterministic corpus and the bounded decoder smoke;
+- use the [repeatable decoder fuzz targets](../../tools/chss-fuzz/README.md) for sustained campaigns beyond the bounded runs recorded so far;
 - qualify active state-save/load races through deployment publication semantics;
 - test short/partial adapter stream reads and writes;
 - round-trip the same semantic fixtures through the selected supported deployment boundaries; add cross-format comparisons if another adapter is selected;

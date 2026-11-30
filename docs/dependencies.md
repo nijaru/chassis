@@ -106,6 +106,8 @@ Clack still owns CLAP ABI lifecycle, descriptor borrowing, and panic containment
 
 CLAP qualification uses the exact validator revision in `.github/workflows/clap-conformance.yml`, with MIT-licensed global-modulation, native-expression range, and MIDI 2-only port-selection generator corrections under `vendor/clap-validator`. Their source deltas, regressions, isolated build, and refresh trigger are owned by [validation](design/validation.md#validator-source-and-local-fix). This is a development tool, not a new runtime dependency or part of distributed plugin artifacts; the Chassis lockfile and Clack pin are unchanged.
 
+[CHSS decoder fuzzing](../tools/chss-fuzz/README.md) uses an isolated tooling workspace and lockfile. It pins `libfuzzer-sys` 0.4.12 (`(MIT OR Apache-2.0) AND NCSA`); its transitive dependencies offer permissive licenses. None links into the runtime or distributed artifacts.
+
 ## AAX exception
 
 `clap-wrapper` is MIT, but AAX has separate Avid SDK/PACE requirements. The AAX SDK is available under GPLv3 or Avid's commercial SDK agreement. Proprietary AAX products therefore need appropriate Avid commercial terms independently of the Chassis commercial license.
