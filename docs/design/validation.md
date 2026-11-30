@@ -40,6 +40,12 @@ At `7bd6f9b`, the actual-entry CLAP test observes one definition, one schema cap
 
 On macOS arm64 with Rust 1.98.0: 398 all-feature workspace tests, strict Clippy and API docs, dependency checks, the native prepared-resource shutdown probe, and native validation and five-second fuzzing of all four CLAP fixtures passed. Separate Cargo roots built that exact revision: the runtime-only example rendered and restored state, and the external CLAP bundle passed 35 validator tests with zero failures or warnings. All 228 useful-DSP equivalence preflights passed against `fc90fa7`. The timing repeats varied more than the between-revision medians (p95 repeat differences above 100%); this run does not establish a throughput change. Final checks were headless; it does not refresh the REAPER evidence.
 
+### Reusing a DSP library across deployments — 2026-11-30
+
+At `8437d0c`, the conformance DSP lives in a runtime-only crate. The separately compiled CLAP export supplies a local `ClapExport` and constructs the foreign component without implementing or forwarding `Component`. Independent Cargo roots resolved the exact Git pin: the direct client had no CLAP or other runtime dependencies, rendered timed trim, and restored it in a fresh instance; the CLAP client packaged with the reviewed Clack source and passed 35 validator tests with no failures or warnings. The actual-entry test passes canonical state from direct embedding to CLAP, changes trim at frame 4, and restores the host's saved bytes in a fresh direct runtime. Both renders check the gain sample by sample.
+
+On macOS arm64, the 396 default-run all-feature workspace tests, strict Clippy and API docs, dependency checks, and all four release packages' pinned validator and five-second fuzz passes succeeded. The focused REAPER 7.86 active-save case reopened with canonical CHSS and a bit-exact 48,000-frame render; the other render and live-restart cases were not repeated. This is same-revision interoperability, not an upgrade guarantee.
+
 ## Automated headless gates
 
 ### Rust CI
@@ -72,7 +78,7 @@ On Linux, macOS, and Windows:
 2. package the platform-native `.clap` forms;
 3. build `clap-validator` from pinned revision `b2f1d9b79b1d264a5747f46707d72b1aa40a02ef`;
 4. run the validator on all four artifacts;
-5. build the conformance effect in a separate Cargo root, verify the audited Clack resolution, then package and validate that external artifact;
+5. render and reopen the conformance DSP in a runtime-only Cargo root; then build its CLAP export from a separate Cargo root, verify the audited Clack resolution, and package and validate that external artifact;
 6. run a bounded five-second two-worker fuzz pass on each in-workspace artifact.
 
 The recorded validator baseline is **35 passed, 0 failed, 9 intentional skips** for the conformance artifact. The matrix is configured in CI; successful revision-scoped runs and local checks below establish actual coverage. The exported delayed probe (`examples/clap-delayed-probe`) validates at **21 passed, 0 failed, 23 intentional skips** — the skips are parameter/state cases the no-parameter latency probe does not declare — and passes the same bounded fuzz after flushing subnormal delay-line output to zero (initially caught by the fuzzer as subnormal pass-through).
