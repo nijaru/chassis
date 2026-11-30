@@ -419,6 +419,11 @@ impl<'a> ParameterEvents<'a> {
             point_value: initial,
             point_coordinate: None,
             mapping: None,
+            constant_until: if self.events.is_empty() {
+                self.frame_count
+            } else {
+                0
+            },
             last_query_offset: None,
         })
     }
@@ -447,6 +452,8 @@ pub struct FloatParameterCursor<'events> {
     point_value: f64,
     point_coordinate: Option<f64>,
     mapping: Option<&'events ParameterDescriptor>,
+    // Exclusive end of a known constant interval; zero if a scan or ramp is needed.
+    constant_until: u32,
     last_query_offset: Option<u32>,
 }
 
@@ -463,9 +470,17 @@ impl FloatParameterCursor<'_> {
     /// mapping/source anchors, and invalid mapped interiors or endpoints.
     /// Direct users must admit the complete event batch against the store before
     /// DSP; cursor checks do not replace whole-batch admission.
+    #[inline]
     pub fn value_at(&mut self, offset: u32) -> Result<f64, ParameterCursorError> {
         validate_query(self.frame_count, self.last_query_offset, offset)?;
+        if offset < self.constant_until {
+            self.last_query_offset = Some(offset);
+            return Ok(self.point_value);
+        }
+        self.advance(offset)
+    }
 
+    fn advance(&mut self, offset: u32) -> Result<f64, ParameterCursorError> {
         let mut index = self.next_event;
         while index < self.events.len() {
             let event = &self.events[index];
@@ -476,6 +491,8 @@ impl FloatParameterCursor<'_> {
             if event.offset > offset {
                 break;
             }
+            // Do not reuse the old hold interval if applying points fails.
+            self.constant_until = 0;
             self.apply_point(index, event)?;
             index += 1;
         }
@@ -485,6 +502,7 @@ impl FloatParameterCursor<'_> {
         // Consumption stops at the next point in this cursor's own family;
         // intervening modulation/other parameters have already been skipped.
         let Some(event) = self.events.get(index) else {
+            self.constant_until = self.frame_count;
             return Ok(self.point_value);
         };
         let (start, end, mapping) = match event.change {
@@ -498,7 +516,10 @@ impl FloatParameterCursor<'_> {
                     .ok_or(ParameterCursorError::MissingSourceCoordinate)?;
                 (start, value, Some(mapping))
             }
-            _ => return Ok(self.point_value),
+            _ => {
+                self.constant_until = event.offset;
+                return Ok(self.point_value);
+            }
         };
         let span = f64::from(event.offset - self.point_offset);
         let progress = f64::from(offset - self.point_offset) / span;
@@ -998,6 +1019,43 @@ mod tests {
             Err(ParameterCursorError::NonMonotonicQuery {
                 previous: 3,
                 actual: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn held_float_queries_keep_order_and_consume_the_next_step() {
+        let points = [
+            ParameterEvent::modulation(2, GAIN, 0.25),
+            ParameterEvent::set(4, GAIN, ParameterEventValue::Float(0.5)),
+            ParameterEvent::set(4, GAIN, ParameterEventValue::Float(0.25)),
+        ];
+        let events = ParameterEvents::new(&points, 8, 3).unwrap();
+        let mut cursor = events.float_cursor(GAIN, 1.0).unwrap();
+
+        assert_eq!(cursor.value_at(0), Ok(1.0));
+        assert_eq!(cursor.value_at(3), Ok(1.0));
+        assert_eq!(
+            cursor.value_at(2),
+            Err(ParameterCursorError::NonMonotonicQuery {
+                previous: 3,
+                actual: 2
+            })
+        );
+        assert_eq!(cursor.value_at(4), Ok(0.25));
+        assert_eq!(cursor.value_at(7), Ok(0.25));
+        assert_eq!(
+            cursor.value_at(8),
+            Err(ParameterCursorError::OffsetOutOfRange {
+                offset: 8,
+                frame_count: 8
+            })
+        );
+        assert_eq!(
+            cursor.value_at(6),
+            Err(ParameterCursorError::NonMonotonicQuery {
+                previous: 7,
+                actual: 6
             })
         );
     }
