@@ -29,7 +29,7 @@ Lightweight utilities / reviewed dependencies
 
 The upper layers are extension boundaries, not a promise to implement them. These are logical responsibilities, not a prescribed crate graph. The current production packages are `chassis-runtime` and `chassis-clap`; [package boundaries](design/crate-boundaries.md) explains the actual split. New boundaries require dependency, safety, platform, optionality, or independent-use pressure.
 
-The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. If another format is selected later, compare a reviewed wrapper with a native adapter against the supported semantics and lifecycle. A wrapper target is not supported merely because it builds; source-contract probes can test core assumptions before another adapter exists.
+The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. CLAP is the first integration baseline, not the end of desktop plug-in deployment. [VST3 is the next qualification target](roadmap.md#phase-2--cross-platform-plug-in-deployment). Compare a reviewed wrapper with a native adapter against the shared semantics and lifecycle. A wrapper target is not supported merely because it builds; a focused probe can test core assumptions before either route is adopted.
 
 Keep format, toolkit, device, codec, and OS concepts at their integration boundaries. Do not wrap a dependency merely to hide its name; wrap where Chassis must own stronger semantic or lifecycle guarantees.
 

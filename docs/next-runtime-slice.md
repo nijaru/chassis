@@ -82,6 +82,6 @@ The exit target is an SDK downstream developers can ship against, not merely a t
 - run the [SDK upgrade rehearsal](design/validation.md#sdk-upgrade-rehearsal) independently of same-revision restore. For the first supported revision, retain the unmodified consumer and component-state fixtures for future candidates. Do not turn pre-alpha revisions into promised baselines;
 - review Rust API and state-format commitments separately. Approving a baseline, version, publication, or commercial terms is a separate decision.
 
-Only then select a narrow extension from the roadmap. Do not start editor rendering, devices/standalone, a graph scheduler, hosting, media pipelines, or another production format as a substitute for closing these gates. Existing CLAP integration feedback continues throughout core work.
+A bounded VST3 probe can inform core design before compatibility decisions. The [next deployment target](roadmap.md#phase-2--cross-platform-plug-in-deployment) is VST3 alongside CLAP, but production deployment work does not replace the core gates. Do not start editor rendering, devices/standalone, a graph scheduler, hosting, or media pipelines as a substitute for closing them.
 
 No product migration, version milestone, publication, or deployment is implied by this plan.

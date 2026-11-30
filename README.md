@@ -4,7 +4,7 @@ Chassis is a Rust DSP framework for building audio software.
 
 The initial target is a complete, correct, and stable DSP execution core: buffers, timed controls/events, state, lifecycle, resources, and realtime/control communication. The same format-independent runtime serves effects, instruments, event processors, direct Rust embedding, and sequential offline processing. CLAP is the first deployment and qualification boundary, not the definition of a component.
 
-The initial scope is a DSP runtime, not a general application framework. Devices, graphs, hosting, editors, and media pipelines are possible later extensions, each with a separate maintenance decision after the core is stable. Applications own their algorithms, documents, workflows, and visual design. Audio visualization can consume core observations without making Chassis a graphics or video framework.
+The long-term goal is a practical Rust alternative to JUCE for desktop plug-ins, not full JUCE parity. CLAP is the first implemented format; [VST3 is the next deployment target](docs/roadmap.md#phase-2--cross-platform-plug-in-deployment). The initial scope is a DSP runtime, not a general application framework. Devices, graphs, hosting, editors, and media pipelines are possible later extensions, each with a separate maintenance decision after the core is stable. Applications own their algorithms, documents, workflows, and visual design. Audio visualization can consume core observations without making Chassis a graphics or video framework.
 
 **Pre-alpha / work in progress.** The crates are unpublished, and the public APIs and CHSS state format are not stable. Pre-alpha APIs may be replaced aggressively when doing so produces a simpler, safer, more general design.
 

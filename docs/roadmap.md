@@ -97,11 +97,13 @@ Complete these before expanding into higher layers or declaring the initial core
 
 Completeness is relative to this declared boundary, not every future audio capability. Existing implementations and old tests do not freeze weak interfaces: replace them and migrate all callers while pre-alpha. A contract-level decision remains open until implementation and relevant checks support it.
 
-## Phase 2 — review a narrow extension after core stability
+## Phase 2 — cross-platform plug-in deployment
 
-Choose the next useful layer only after M4 and Phase 1's gates are met. Do not start a parallel application-framework expansion to avoid unfinished core work. The existing CLAP boundary continues to supply integration feedback throughout Phase 1.
+The longer-term goal is a practical Rust alternative to JUCE for building and shipping desktop plug-ins, not parity with every JUCE module. CLAP remains maintained, but CLAP alone does not meet that goal. First qualify VST3 alongside CLAP so authors can ship the same DSP to DAWs that do not load CLAP. Windows and macOS are essential to that deployment target; include Linux where the format and selected hosts can be qualified. Record support by format, OS, architecture, and host rather than calling a successful build cross-platform support.
 
-Possible candidates are a standalone device path, an editor adapter, an additional plugin format, or serial graph composition. Select one from user value, its dependency/safety boundary, and the maintenance cost; qualification must include its lifecycle and failure cases. A complete GUI, standalone product, graph scheduler, or second format is not an initial-core gate.
+Start with a bounded VST3 probe using the same conformance component. Compare a reviewed CLAP-to-VST3 wrapper with a native projection against actual host behavior: automation timing, layouts and sidechain, state save/reopen, latency changes, and lifecycle failures. Use discrepancies to challenge the core before freezing it, without requiring a production VST3 adapter to finish M4. Select and maintain a route only after reviewing dependencies, redistribution terms, packaging and validator results, and representative real DAW workflows. Keep format-specific limitations outside the shared DSP contract and document unsupported projections explicitly.
+
+Editor attachment and reusable integration with an external toolkit matter for shipping plug-ins with custom interfaces; a Chassis-owned GUI toolkit does not. Evaluate that separately from initial headless VST3 qualification. Audio Unit, standalone/device support, and other extensions follow specific host or product needs. Do not expand the application framework to avoid finishing the core or qualifying the selected plug-in formats.
 
 ## Possible directions, not maintenance commitments
 
@@ -109,7 +111,7 @@ Possible candidates are a standalone device path, an editor adapter, an addition
 | --- | --- |
 | More DSP utilities or reviewed FFT/resampling/convolution integration | Which reusable numerical contract is needed, why an existing library is insufficient on its own, and who maintains the integration |
 | Editor/toolkit integration and audio visualization | Supported attachment/threading/teardown and observation needs; core gestures do not require a window system, widget library, or renderer |
-| VST3 / Audio Unit | Wrapper versus native adapter, semantic parity, target hosts, packaging and sustained conformance effort |
+| Audio Unit | Which macOS host workflows justify support beyond CLAP and VST3; wrapper versus native adapter, signing and distribution, and sustained host qualification |
 | Audio/MIDI devices and standalone bootstrap | Supported backends/platforms, actual configuration and clock mapping, loss/recovery and xruns |
 | Graph execution and PDC | A separate composition/scheduling contract, topology and latency publication, cycle policy, processor-history preservation, and measured execution cost |
 | Plugin hosting | Discovery/crash handling, lifecycle/editor/state integration, third-party failure boundaries and isolation policy |
