@@ -151,7 +151,7 @@ fn activate(runtime: &mut InstanceRuntime<Lookup>, definition: &BoundComponent<D
         .unwrap();
 }
 fn runtime(definition: &BoundComponent<Definition>) -> InstanceRuntime<Lookup> {
-    let mut runtime = InstanceRuntime::for_component(definition).unwrap();
+    let mut runtime = definition.instantiate();
     activate(&mut runtime, definition);
     runtime
 }

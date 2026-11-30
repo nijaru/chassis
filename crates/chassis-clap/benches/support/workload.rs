@@ -709,7 +709,7 @@ impl<S: Sample, const N: usize, const SC: usize, const INDEPENDENT: bool>
 {
     fn new(path: Path, frames: u32, count: u32, inplace: bool) -> Self {
         let component = BoundComponent::new(Effect::<N, SC, INDEPENDENT>).unwrap();
-        let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+        let mut runtime = component.instantiate();
         let ports = Ports::new(runtime.schema());
         let backend = match path {
             Path::Bare => Backend::Bare(Controls::default()),

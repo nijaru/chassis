@@ -145,7 +145,7 @@ impl Process<f64> for LinkedProcessor {
 
 fn active() -> (InstanceRuntime<LinkedProcessor>, Ports) {
     let component = chassis_runtime::runtime::BoundComponent::new(LinkedEffect).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .activate(
             &component,

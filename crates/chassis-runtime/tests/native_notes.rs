@@ -268,7 +268,7 @@ fn active(probe: &Probe, attempts: u32) -> InstanceRuntime<ProbeProcessor> {
 }
 
 fn activate(probe: &BoundComponent<Probe>, attempts: u32) -> InstanceRuntime<ProbeProcessor> {
-    let mut runtime = InstanceRuntime::for_component(probe).unwrap();
+    let mut runtime = probe.instantiate();
     runtime
         .activate(probe, config(attempts), AudioIoConfiguration::new(&[]))
         .unwrap();

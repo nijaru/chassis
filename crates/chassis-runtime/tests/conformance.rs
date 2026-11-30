@@ -187,7 +187,7 @@ fn process_config(minimum: Option<u32>, maximum: u32) -> ProcessConfig {
 }
 
 fn runtime(component: &BoundComponent<ConformanceEffect>) -> InstanceRuntime<ConformanceProcessor> {
-    InstanceRuntime::for_component(component).expect("component schema is valid")
+    component.instantiate()
 }
 
 fn activate_runtime(
@@ -374,9 +374,11 @@ fn invalid_parameter_schema_never_reaches_product_activation() {
 
     assert!(matches!(
         component,
-        Err(chassis_runtime::schema::ComponentSchemaError::Parameters(
-            chassis_runtime::parameters::ParameterStoreError::InvalidDefinition(
-                chassis_runtime::parameters::ParameterDefinitionError::DuplicateParameter(_)
+        Err(chassis_runtime::runtime::ComponentBindError::Schema(
+            chassis_runtime::schema::ComponentSchemaError::Parameters(
+                chassis_runtime::parameters::ParameterStoreError::InvalidDefinition(
+                    chassis_runtime::parameters::ParameterDefinitionError::DuplicateParameter(_)
+                )
             )
         ))
     ));

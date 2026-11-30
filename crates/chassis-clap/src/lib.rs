@@ -42,7 +42,6 @@ use chassis_runtime::{
     events::NoteEvents,
     process::{ProcessConfig, ProcessContext, ProcessMode},
     runtime::{BoundComponent, Component, InstanceRuntime, Process as ChassisProcess, Processor},
-    schema::ComponentSchema,
     state::StateLimits,
 };
 use clack_extensions::{
@@ -118,7 +117,7 @@ pub trait ClapComponent: Component + Default + 'static {
     /// Stable CLAP parameter IDs keyed by canonical Chassis parameter key.
     ///
     /// The mapping must contain exactly one entry for every parameter in the
-    /// component [`ComponentSchema`]. Float, integer, boolean, and
+    /// component [`ComponentSchema`](chassis_runtime::schema::ComponentSchema). Float, integer, boolean, and
     /// choice descriptors are projected; choices use their stepped plain index
     /// for CLAP while Chassis retains stable semantic option identity in state.
     const CLAP_PARAMETER_IDS: &'static [(&'static str, u32)] = &[];
@@ -289,7 +288,6 @@ impl RenderState {
 /// synchronizes scalars while that resource epoch matches. It never adopts large
 /// replacement payloads on the callback.
 pub struct ChassisShared {
-    schema: Arc<ComponentSchema>,
     parameters: Arc<ClapStateProjection>,
     notes: Arc<ClapEventPorts>,
     render: Arc<RenderState>,
@@ -316,7 +314,6 @@ impl ChassisShared {
 /// Main-thread owner of the format-independent Chassis component definition.
 pub struct ChassisMainThread<'host, C, D = NoController> {
     component: BoundComponent<C>,
-    schema: Arc<ComponentSchema>,
     audio: ClapAudioConfiguration,
     notes: Arc<ClapEventPorts>,
     shared: Arc<ClapStateProjection>,
@@ -406,17 +403,12 @@ fn projected_runtime<C: Component>(
     shared: &ChassisShared,
 ) -> Result<(InstanceRuntime<C::Processor>, u64), PluginError> {
     shared.parameters.check_healthy().map_err(sync_error)?;
-    let mut runtime = InstanceRuntime::for_component(component).map_err(PluginError::from)?;
-    let identity = shared
-        .schema
-        .state_identity()
-        .ok_or(PluginError::Message("CLAP state identity is unavailable"))?;
-    let (document, custom_generation) = shared
+    let (custom, custom_generation) = shared
         .parameters
-        .state_document(identity)
+        .activation_custom()
         .map_err(|error| state_error(&error))?;
-    runtime
-        .apply_state(component, &document)
+    let mut runtime = component
+        .instantiate_with_custom(custom)
         .map_err(PluginError::from)?;
     let mut controls = vec![ControlSnapshot::plain(0.0); shared.parameters.bindings().len()];
     if shared
@@ -447,13 +439,8 @@ where
     C: ClapComponent,
     D: ClapController<C>,
 {
-    let runtime = InstanceRuntime::for_component(component).map_err(PluginError::from)?;
-    let schema = runtime.schema().clone();
-    let Some(identity) = schema.state_identity() else {
-        return Err(PluginError::Message(
-            "CLAP state projection requires semantic component state identity",
-        ));
-    };
+    let schema = component.schema();
+
     let notes =
         ClapEventPorts::new(schema.event_ports(), C::CLAP_NOTE_PORTS).map_err(PluginError::from)?;
     if notes.has_input_dialect(chassis_runtime::events::EventDialect::Notes)
@@ -501,9 +488,11 @@ where
     let parameters = ClapStateProjection::new(schema.parameters(), C::CLAP_PARAMETER_IDS)
         .map_err(PluginError::from)?
         .with_input_event_bound(C::CLAP_MAX_INPUT_EVENTS);
-    let defaults = runtime.state_document().map_err(PluginError::from)?;
+    let defaults = parameters
+        .prepare_state(component.defaults())
+        .map_err(|error| state_error(&error))?;
     parameters
-        .apply_state(&defaults, identity)
+        .publish_state(defaults)
         .map_err(|error| state_error(&error))?;
     let outbox = if D::MAX_PENDING_NOTIFICATIONS == 0 {
         None
@@ -514,7 +503,6 @@ where
         )?))
     };
     Ok(ChassisShared {
-        schema: Arc::new(schema),
         parameters: Arc::new(parameters),
         notes: Arc::new(notes),
         render: Arc::new(RenderState::default()),
@@ -534,9 +522,10 @@ where
     C: ClapComponent,
     D: ClapController<C>,
 {
-    let mut audio = ClapAudioConfiguration::new(shared.schema.audio_ports(), C::CLAP_AUDIO_PORTS)
+    let schema = component.schema();
+    let mut audio = ClapAudioConfiguration::new(schema.audio_ports(), C::CLAP_AUDIO_PORTS)
         .map_err(PluginError::from)?;
-    if !shared.schema.audio_io_policy().accepts(audio.audio_io()) {
+    if !schema.audio_io_policy().accepts(audio.audio_io()) {
         return Err(PluginError::Message(
             "CLAP audio mapping is unsupported by the component audio I/O policy",
         ));
@@ -548,7 +537,7 @@ where
         .outbox
         .as_ref()
         .map(|_| {
-            ControllerState::<D>::new::<C>(component.definition(), shared.schema.parameters().len())
+            ControllerState::<D>::new::<C>(component.definition(), schema.parameters().len())
                 .map(RefCell::new)
         })
         .transpose()?;
@@ -558,7 +547,6 @@ where
         .and_then(|_| host.get_extension::<HostParams>());
     let main_thread = ChassisMainThread {
         component,
-        schema: Arc::clone(&shared.schema),
         audio,
         notes: Arc::clone(&shared.notes),
         shared: Arc::clone(&shared.parameters),
@@ -871,7 +859,8 @@ where
 {
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
         let identity = self
-            .schema
+            .component
+            .schema()
             .state_identity()
             .ok_or(PluginError::Message("CLAP state identity is unavailable"))?;
         let encoded = self
@@ -905,19 +894,13 @@ where
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let limits = StateLimits::default();
             let encoded = read_bounded_state(input, limits.max_total_bytes)?;
-            let mut candidate =
-                InstanceRuntime::for_component(&self.component).map_err(PluginError::from)?;
-            candidate
-                .apply_state_bytes(&self.component, &encoded, limits)
+            let candidate = self
+                .component
+                .decode_state(&encoded, limits)
                 .map_err(PluginError::from)?;
-            let document = candidate.state_document().map_err(PluginError::from)?;
-            let identity = self
-                .schema
-                .state_identity()
-                .ok_or(PluginError::Message("CLAP state identity is unavailable"))?;
             let prepared = self
                 .shared
-                .prepare_state(&document, identity)
+                .prepare_state(&candidate)
                 .map_err(|error| state_error(&error))?;
             // Stream, component and projection preparation are finished. Block
             // host offers only across the canonical state/gesture commit.
@@ -1426,7 +1409,13 @@ mod tests {
     impl<const COUNT: u32> Component for UmpOnly<COUNT> {
         type Processor = Self;
         type ActivationError = core::convert::Infallible;
-        fn schema(&self) -> Result<ComponentSchema, chassis_runtime::schema::ComponentSchemaError> {
+        fn schema(
+            &self,
+        ) -> Result<
+            chassis_runtime::schema::ComponentSchema,
+            chassis_runtime::schema::ComponentSchemaError,
+        > {
+            use chassis_runtime::schema::ComponentSchema;
             use chassis_runtime::{
                 audio::{AudioIoConfigurationSpec, AudioIoPolicy},
                 events::{EventDialect, EventPortDescriptor, EventPortDirection, EventPortKey},

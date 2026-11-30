@@ -9,7 +9,7 @@ use chassis_runtime::{
         MAIN_INPUT,
     },
     process::{ActivationConfig, ProcessConfig},
-    runtime::{ActivateError, BoundComponent, Component, InstanceRuntime, Processor},
+    runtime::{ActivateError, BoundComponent, Component, Processor},
     schema::{ComponentId, ComponentSchema, StateSchemaVersion},
 };
 
@@ -89,8 +89,7 @@ fn runtime_owns_complete_schema_and_dense_audio_lookup() {
         identity: "org.nijaru.schema-runtime",
     })
     .unwrap();
-    let runtime = InstanceRuntime::<ProbeProcessor>::for_component(&component)
-        .expect("component schema is valid");
+    let runtime = component.instantiate();
 
     let identity = runtime
         .schema()
@@ -153,7 +152,7 @@ fn policy_enumeration_order_is_not_semantic_schema_drift() {
     let component = BoundComponent::new(PolicyProbe { reverse: false }).unwrap();
     let reversed = BoundComponent::new(PolicyProbe { reverse: true }).unwrap();
     assert_eq!(component.schema(), reversed.schema());
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .activate(&component, process_config(), DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
@@ -175,8 +174,7 @@ fn activation_rejects_a_different_audio_definition() {
         identity: "org.nijaru.schema-runtime",
     })
     .unwrap();
-    let mut runtime = InstanceRuntime::<ProbeProcessor>::for_component(&original)
-        .expect("original schema is valid");
+    let mut runtime = original.instantiate();
 
     assert!(matches!(
         runtime.activate(&changed, process_config(), AudioIoConfiguration::new(&[])),
@@ -196,8 +194,7 @@ fn activation_rejects_a_different_state_definition() {
         identity: "org.nijaru.other-runtime",
     })
     .unwrap();
-    let mut runtime = InstanceRuntime::<ProbeProcessor>::for_component(&original)
-        .expect("original schema is valid");
+    let mut runtime = original.instantiate();
 
     assert!(matches!(
         runtime.activate(&changed, process_config(), DEFAULT_EFFECT_CONFIGURATION),

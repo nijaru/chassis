@@ -60,7 +60,7 @@ The ownership split is the durable contract; exact convenience API spelling rema
 
 The runnable [stereo gain example](../../crates/chassis-runtime/examples/embedded_gain.rs) defines a component, resolves dense port and parameter identities, activates stereo I/O, and processes caller-owned buffers with a gain step at frame 2. It then restores the saved parameter into a fresh instance before activation. It uses only the public `chassis-runtime` API; no device, host, or CLAP adapter is involved.
 
-Bind the definition with `BoundComponent::new` before constructing a runtime. `InstanceRuntime::for_component(&bound)` validates complete defaults. Use the same binding for activation and complete or prepared-state loads. It can create multiple runtimes; an independent binding with an equal schema cannot take its place. Only the runtime and active processor need to move to audio. Set up ports and handle state off audio; pass borrowed event and buffer views into each block.
+`BoundComponent::new` captures the schema and validates complete defaults once. Use `bound.instantiate()` to create an inactive runtime. Use the same binding for activation and complete or prepared-state loads. It can create multiple runtimes; an independent binding with an equal schema cannot take its place. Only the runtime and active processor need to move to audio. Set up ports and handle state off audio; pass borrowed event and buffer views into each block.
 
 ## Component schema authority
 

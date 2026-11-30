@@ -10,7 +10,7 @@ Component
   constructs one coherent ComponentSchema
 
 BoundComponent<C>
-  owns the control-side definition and shares its immutable schema generation
+  owns the control-side definition, immutable schema, and admitted defaults
 
 ComponentSchema
   semantic state identity/version when identified
@@ -73,20 +73,19 @@ The preferred format-independent path is:
 
 ```rust,ignore
 let bound = BoundComponent::new(component)?;
-let mut runtime = InstanceRuntime::for_component(&bound)?;
+let mut runtime = bound.instantiate();
 runtime.activate(&bound, process_config, requested_audio_io)?;
 ```
 
-`BoundComponent::new` captures the component's schema once. `InstanceRuntime::for_component` shares that snapshot, derives parameter defaults from its descriptors, validates/canonicalizes `Component::default_custom_state()`, and calls `Component::validate_custom_state()` on those entries. Identity-free components follow the same admission without a fabricated persistence ID. The default component policy rejects custom fields; products supporting them validate required/unknown fields and relationships among custom fields. Descriptor-valid parameter combinations remain independently valid with every admitted custom state; [state validity](parameters-state.md#state-validity-closure) owns that contract.
+`BoundComponent::new` captures the component schema and admits the complete defaults once. It derives the base store from the schema's parameter descriptors, canonicalizes `Component::default_custom_state()`, and calls `Component::validate_custom_state()`. This also applies to identity-free components. `instantiate()` creates an independent inactive runtime from these defaults without invoking product policy again. Stores share the validated immutable descriptors and their lookup; current values and endpoint scratch are independent. [State validity](parameters-state.md#state-validity-closure) owns the rule that every descriptor-valid parameter combination remains valid with every admitted custom state.
 
 Activation then:
 
 1. checks that the supplied binding owns the runtime's captured schema allocation, not merely an equal schema;
-2. revalidates custom state through `Component::validate_custom_state()`;
-3. validates and resolves the proposed structural I/O configuration against that schema and checks its whole-I/O policy;
-4. prepares channel-validation scratch and constructs `ActivationConfig` from the resolved configuration and captured schema;
-5. calls `Component::activate(config, parameters, custom_state)`;
-6. snapshots latency and tail, then publishes the active child and its accepted configuration together.
+2. validates and resolves the proposed structural I/O configuration against that schema and checks its whole-I/O policy;
+3. prepares channel-validation scratch and constructs `ActivationConfig` from the resolved configuration and captured schema;
+4. calls `Component::activate(config, parameters, custom_state)` with already admitted state;
+5. snapshots latency and tail, then publishes the active child and its accepted configuration together.
 
 Preparation may fail for operational resource/configuration reasons, not to reject an otherwise admitted semantic parameter/custom combination. A failed activation never publishes a partial active child. Executable negative-space coverage verifies failure leaves the runtime inactive, preserves durable state, and permits later successful activation.
 
@@ -206,7 +205,7 @@ A direct embedding may pass a [prepared persisted replacement](runtime-services.
 
 Persistent/authoring identity is `ParameterKey`; realtime identity is schema-local `ParameterIndex`.
 
-CLAP host lifetimes split durable shared/main-thread desired state from the active audio processor. The adapter owns one complete parameter/custom-state projection and admits a coherent snapshot through component policy into a fresh `InstanceRuntime` on activation. This is deployment plumbing, not a second core state authority.
+CLAP host lifetimes split durable shared/main-thread desired state from the active audio processor. The adapter owns the desired parameter/custom-state projection. Activation seeds a fresh runtime with the already admitted immutable custom payload and synchronizes controls for the matching epoch. It neither builds a state document nor calls custom policy again. This is deployment plumbing, not a second core state authority.
 
 The bridge composes targeted local plain/coordinate pairs and complete-state replacements with versioned per-parameter ingress under independently serialized source sequences. Per-cell revision selection and the custom-resource epoch form one coherent view: later replacements supersede earlier ingress, while later flush sets remain visible without another audio callback. A local scalar edit does not overwrite unrelated ingress or advance the full-load cutoff. Coordinates remain transient. Custom payload ownership stays behind a control-only mutex; callbacks read only fixed-width metadata and never adopt or reclaim payloads. Realtime publication is nonblocking and snapshots have a fixed retry bound. Non-realtime query/save/activation capture that same completed view; no source gate spans a foreign callback. Terminal publication faults prevent processing/reactivation, and interrupted writes cannot become saveable completed state.
 
@@ -214,7 +213,7 @@ A separate bounded scalar projection retains global modulation across CLAP runti
 
 CLAP projects completed pairs only for parameters touched by base events, rather than replaying automation or publishing unrelated parameters. Publication uses the generation actually synchronized before processing, so newer control/state publication defeats stale completion. The private runtime remains the consumed DSP replica until next-block synchronization; no forward mapping occurs after DSP/tail completion. A changed custom epoch gates parameter synchronization and automation until deactivation; desired replacements remain saveable while old resources continue. An already-running old-generation block may finish and establish the frozen local baseline, but cannot overwrite the replacement. Snapshot contention withholds trajectories for that block without permanently latching the gate. [Parameters/state](parameters-state.md#complete-clap-state-publication) owns the full concurrency contract.
 
-CLAP load runs component-owned migrations/complete validation before publishing a candidate. Shared creation and complete loads enforce the deployment's [save-capacity admission](state-format.md#adapter-behavior). During plugin init, one main-thread definition supplies the shared defaults and is then retained for load and activation. The shared projection never owns the product definition. Unsupported event dialects or unrepresentable port mappings still fail explicitly.
+CLAP load decodes and admits state directly through `BoundComponent::decode_state`. The adapter projects the result into native scalar values and retains the admitted custom payload without cloning its entries. No temporary instance or document round trip is needed. Shared creation and complete loads enforce the deployment's [save-capacity admission](state-format.md#adapter-behavior). During plugin init, one main-thread definition supplies the shared defaults and is then retained for load and activation. The shared projection never owns the product definition. Unsupported event dialects or unrepresentable port mappings still fail explicitly.
 
 The optional [CLAP controller](parameters-state.md#bounded-clap-product-controls) and its single value-free gesture owner/outbox live with the instance, not the active runtime. Main-thread admission reserves closure capacity; process/flush drains are bounded and retain refused output. A prepared non-realtime load registers and waits for one in-flight output offer at commit while new audio offers defer. A same-thread offer suspended on the target instance or borrowed controller metadata rejects reentrant load before I/O. No source gate spans foreign calls. Main-thread wake/flush requests occur after mutable metadata borrows are released. Controller panic and terminal publication faults disable the driver and settle reserved Ends, including empty-queue/live-gesture faults; no damaged controller is resumed.
 

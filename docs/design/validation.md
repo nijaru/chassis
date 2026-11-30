@@ -786,6 +786,8 @@ REAPER 7.79 reported success from `TrackFX_SetParamNormalized` on an inactive CL
 
 ### REAPER 7.86 smoke — 2026-11-30
 
+For window-free testing, use the Rust host fixtures (including `cargo test -p chassis-clap --locked --test host_restart --test host_state_policy`) and the pinned CLI validator. They exercise the actual CLAP entry but do not replace DAW qualification. The REAPER harness launches the GUI app from the CLI; `-noactivate` and `-nosplash` do not make it headless. Run it in a session where the windows will not interrupt active work.
+
 Run the [manual smoke](../../tools/reaper-qualification/verify.py) in a logged-in macOS arm64 session with Python 3.10+, Rust and REAPER installed. Supply the name of an existing CoreAudio output device. The script builds and packages the release artifacts, uses a temporary `-cfgfile` profile and scans the temporary bundle directory. It does not install plug-ins or edit the usual REAPER profile. The active-save and live restart checks play a quiet test signal; no screen or keyboard automation is needed.
 
 ```sh

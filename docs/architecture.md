@@ -38,7 +38,7 @@ Keep format, toolkit, device, codec, and OS concepts at their integration bounda
 | Owner | Authority |
 | --- | --- |
 | `Component` | Immutable schema, custom-state defaults/validation, state migrations, and activation factory |
-| `BoundComponent<C>` | Control-side definition and its one immutable schema generation |
+| `BoundComponent<C>` | Control-side definition, one immutable schema, and complete state admission |
 | `ComponentSchema` | Audio/event/parameter metadata, whole-audio-I/O policy, semantic state identity, stable-to-dense lookup |
 | `InstanceRuntime<P>` | Validated schema generation, durable parameter/custom state, held external modulation, accepted activation, lifecycle coordination |
 | `Processor` | Exclusive active DSP history and prepared resources |

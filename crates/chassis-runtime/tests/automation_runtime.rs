@@ -136,7 +136,7 @@ fn mixed_modulation_preserves_base_ramps_and_instance_lifetime_signal() {
     let component = BoundComponent::new(Effect).unwrap();
     let config =
         ProcessConfig::new(48_000.0, NonZeroU32::new(1), NonZeroU32::new(4).unwrap(), 8).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .activate(&component, config, DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
@@ -180,7 +180,7 @@ fn mixed_modulation_preserves_base_ramps_and_instance_lifetime_signal() {
     );
     assert_eq!(runtime.modulation(index), Some(10.0));
     assert_eq!(runtime.encode_state(StateLimits::default()).unwrap(), saved);
-    let mut reopened = InstanceRuntime::for_component(&component).unwrap();
+    let mut reopened = component.instantiate();
     reopened
         .apply_state_bytes(&component, &saved, StateLimits::default())
         .unwrap();
@@ -211,7 +211,7 @@ fn invalid_batch_cannot_partially_retain_valid_endpoints() {
     let component = BoundComponent::new(Effect).unwrap();
     let config =
         ProcessConfig::new(48_000.0, NonZeroU32::new(1), NonZeroU32::new(4).unwrap(), 8).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .activate(&component, config, DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
@@ -290,7 +290,7 @@ fn completed_automation_carries_into_next_block_state_and_reactivation() {
     let component = BoundComponent::new(Effect).unwrap();
     let config =
         ProcessConfig::new(48_000.0, NonZeroU32::new(1), NonZeroU32::new(4).unwrap(), 8).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .activate(&component, config, DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();

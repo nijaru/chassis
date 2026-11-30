@@ -316,7 +316,7 @@ impl ParameterStore {
             index,
             initial,
             stored.source_coordinate,
-            &self.descriptors[position],
+            &self.descriptors()[position],
         )
     }
 
@@ -389,7 +389,7 @@ impl ParameterStore {
         let position = self.mapping_position(index)?;
         match self.values[position].source_coordinate {
             Some(coordinate) => Ok(coordinate),
-            None => self.descriptors[position]
+            None => self.descriptors()[position]
                 .value_to_normalized(&self.values[position].value)
                 .map_err(ParameterMappingError::Mapping),
         }
@@ -399,7 +399,7 @@ impl ParameterStore {
         let position = usize::try_from(index.get())
             .map_err(|_| ParameterMappingError::UnknownParameter(index))?;
         let descriptor = self
-            .descriptors
+            .descriptors()
             .get(position)
             .ok_or(ParameterMappingError::UnknownParameter(index))?;
         if descriptor.mapping.is_none() {
@@ -417,7 +417,7 @@ impl ParameterStore {
         position: usize,
         normalized: f64,
     ) -> Result<(), ParameterControlError> {
-        let plain = self.descriptors[position].mapped_float(normalized)?;
+        let plain = self.descriptors()[position].mapped_float(normalized)?;
         self.values[position] = StoredParameterValue {
             value: ParameterValue::Float(plain),
             choice_index: None,

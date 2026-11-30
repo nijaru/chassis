@@ -8,7 +8,7 @@ use chassis_runtime::{
     },
     process::ActivationConfig,
     runtime::{
-        BoundComponent, Component, InstanceRuntime, Processor, StateExportError, StateLoadError,
+        BoundComponent, Component, Processor, StateExportError, StateLoadError,
         StateValidationError,
     },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
@@ -58,7 +58,7 @@ impl Component for Definition {
 #[test]
 fn complete_round_trip_preserves_plain_values_and_stable_choice_identity() {
     let definition = BoundComponent::new(Definition { reversed: false }).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&definition).unwrap();
+    let mut runtime = definition.instantiate();
     for (key, value) in [
         ("gain", ParameterValue::Float(0.75)),
         ("quality", ParameterValue::Integer(4)),
@@ -81,7 +81,7 @@ fn complete_round_trip_preserves_plain_values_and_stable_choice_identity() {
             .all(|entry| entry.parameter_key().is_some())
     );
     let reversed = BoundComponent::new(Definition { reversed: true }).unwrap();
-    let mut restored = InstanceRuntime::for_component(&reversed).unwrap();
+    let mut restored = reversed.instantiate();
     restored
         .apply_state_bytes(&reversed, &bytes, StateLimits::default())
         .unwrap();
@@ -131,7 +131,7 @@ fn candidate(
 #[test]
 fn validation_errors_are_specific_and_failed_candidates_never_publish() {
     let definition = BoundComponent::new(Definition { reversed: false }).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&definition).unwrap();
+    let mut runtime = definition.instantiate();
     let before = runtime.state_document().unwrap();
     let id = "test.state-api";
     let cases = [
@@ -214,7 +214,7 @@ fn validation_errors_are_specific_and_failed_candidates_never_publish() {
 #[test]
 fn byte_load_and_export_expose_the_failed_phase_and_source() {
     let definition = BoundComponent::new(Definition { reversed: false }).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&definition).unwrap();
+    let mut runtime = definition.instantiate();
     let decode = runtime
         .apply_state_bytes(&definition, b"bad!", StateLimits::default())
         .unwrap_err();

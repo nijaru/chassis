@@ -8,8 +8,7 @@ use crate::{
     prepared::{PreparationError, PreparationTicket},
     process::{ProcessBufferSource, ProcessContext},
     runtime::{
-        BoundComponent, InstanceProcessError, Process, StateValidationError,
-        semantic_state::StateCandidate,
+        BoundComponent, InstanceProcessError, Process, StateValidationError, ValidatedState,
     },
     state::{StateDocument, StateEntry},
 };
@@ -71,7 +70,7 @@ type Compatibility<R> = dyn Fn(&[StateEntry], &R) -> bool + Send;
 #[must_use]
 pub struct StatePreparation<R> {
     ticket: PreparationTicket,
-    candidate: StateCandidate,
+    candidate: ValidatedState,
     compatible: Box<Compatibility<R>>,
 }
 
@@ -79,7 +78,7 @@ impl<R> StatePreparation<R> {
     /// The validated custom entries the prepared resource must represent.
     #[must_use]
     pub fn custom_state(&self) -> &[StateEntry] {
-        &self.candidate.custom
+        self.candidate.custom_state().entries()
     }
 
     /// Pair the candidate with a compatible resource, off the callback. This
@@ -89,7 +88,7 @@ impl<R> StatePreparation<R> {
     /// Returns the object if it does not match the candidate or the activation
     /// cannot use it. This consumes the preparation request in either case.
     pub fn complete(self, resource: Box<R>) -> Result<PreparedState<R>, Box<R>> {
-        if !(self.compatible)(&self.candidate.custom, &resource) {
+        if !(self.compatible)(self.candidate.custom_state().entries(), &resource) {
             return Err(resource);
         }
         Ok(PreparedState {
@@ -106,7 +105,7 @@ impl<R> StatePreparation<R> {
 #[must_use]
 pub struct PreparedState<R> {
     ticket: Option<PreparationTicket>,
-    candidate: StateCandidate,
+    candidate: ValidatedState,
     resource: Box<R>,
 }
 

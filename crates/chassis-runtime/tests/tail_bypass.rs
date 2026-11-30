@@ -170,7 +170,7 @@ fn config() -> ProcessConfig {
     ProcessConfig::new(48_000.0, NonZeroU32::new(1), NonZeroU32::new(8).unwrap(), 8).unwrap()
 }
 fn active(effect: &BoundComponent<Echo>) -> InstanceRuntime<EchoProcessor> {
-    let mut runtime = InstanceRuntime::for_component(effect).unwrap();
+    let mut runtime = effect.instantiate();
     runtime
         .activate(effect, config(), DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
@@ -317,7 +317,7 @@ fn product_bypass_preserves_dry_latency_and_existing_wet_tail() {
     );
     runtime.deactivate().unwrap();
     assert_eq!(runtime.active_tail(), None);
-    let mut reopened = InstanceRuntime::for_component(&effect).unwrap();
+    let mut reopened = effect.instantiate();
     reopened
         .apply_state_bytes(&effect, &saved, StateLimits::default())
         .unwrap();

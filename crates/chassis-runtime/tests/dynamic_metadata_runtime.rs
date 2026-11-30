@@ -151,8 +151,7 @@ fn assert_samples(actual: &[f32], expected: f32) {
 #[test]
 fn runtime_owned_metadata_resolves_to_dense_process_identities() {
     let component = BoundComponent::new(HostedComponent::discovered()).unwrap();
-    let mut runtime: InstanceRuntime<HostedProcessor> =
-        InstanceRuntime::for_component(&component).expect("runtime-owned schema is valid");
+    let mut runtime: InstanceRuntime<HostedProcessor> = component.instantiate();
 
     assert_eq!(runtime.audio_ports()[0].key.as_str(), "hosted.audio.out");
     assert_eq!(runtime.audio_ports()[0].name.as_ref(), "Discovered Output");

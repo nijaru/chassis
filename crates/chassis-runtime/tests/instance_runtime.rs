@@ -159,8 +159,7 @@ fn process_config() -> ProcessConfig {
 fn parameters_survive_deactivation_and_reactivation() {
     let metrics = Arc::new(Metrics::default());
     let component = BoundComponent::new(Effect::new(Arc::clone(&metrics))).unwrap();
-    let mut runtime: InstanceRuntime<EffectProcessor> =
-        InstanceRuntime::for_component(&component).expect("instance schema is valid");
+    let mut runtime: InstanceRuntime<EffectProcessor> = component.instantiate();
     runtime
         .parameters_mut()
         .set("gain", ParameterValue::Float(1.5))
@@ -196,8 +195,7 @@ fn parameters_survive_deactivation_and_reactivation() {
 fn activation_owns_a_dynamic_audio_configuration() {
     let metrics = Arc::new(Metrics::default());
     let component = BoundComponent::new(Effect::new(metrics)).unwrap();
-    let mut runtime: InstanceRuntime<EffectProcessor> =
-        InstanceRuntime::for_component(&component).expect("instance schema is valid");
+    let mut runtime: InstanceRuntime<EffectProcessor> = component.instantiate();
 
     {
         let ports = vec![
@@ -223,8 +221,7 @@ fn activation_owns_a_dynamic_audio_configuration() {
 fn process_uses_durable_base_state() {
     let metrics = Arc::new(Metrics::default());
     let component = BoundComponent::new(Effect::new(metrics)).unwrap();
-    let mut runtime: InstanceRuntime<EffectProcessor> =
-        InstanceRuntime::for_component(&component).expect("instance schema is valid");
+    let mut runtime: InstanceRuntime<EffectProcessor> = component.instantiate();
     runtime
         .parameters_mut()
         .set("gain", ParameterValue::Float(0.5))
@@ -259,8 +256,7 @@ fn process_uses_durable_base_state() {
 fn process_source_accepts_noncontiguous_channel_storage() {
     let metrics = Arc::new(Metrics::default());
     let component = BoundComponent::new(Effect::new(metrics)).unwrap();
-    let mut runtime: InstanceRuntime<EffectProcessor> =
-        InstanceRuntime::for_component(&component).expect("instance schema is valid");
+    let mut runtime: InstanceRuntime<EffectProcessor> = component.instantiate();
     runtime
         .parameters_mut()
         .set("gain", ParameterValue::Float(0.5))

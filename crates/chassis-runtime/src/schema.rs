@@ -5,8 +5,7 @@
 //! process-time code uses dense indices derived from a validated schema.
 
 use core::fmt;
-use std::string::String;
-use std::vec::Vec;
+use std::{string::String, sync::Arc, vec::Vec};
 
 use crate::{
     audio::{
@@ -18,7 +17,9 @@ use crate::{
         EventPortDescriptor, EventPortIndex, EventPortKey, EventPortSchemaError, event_port_index,
         validate_event_port_schema,
     },
-    parameters::{ParameterDescriptor, ParameterStore, ParameterStoreError},
+    parameters::{
+        ParameterDescriptor, ParameterLimits, ParameterSchema, ParameterStore, ParameterStoreError,
+    },
 };
 
 /// Stable semantic identity for one Chassis component's persistent state.
@@ -172,7 +173,7 @@ pub struct ComponentSchema {
     audio_ports: Vec<AudioPortDescriptor>,
     audio_io_policy: AudioIoPolicy,
     event_ports: Vec<EventPortDescriptor>,
-    parameters: Vec<ParameterDescriptor>,
+    parameters: Arc<ParameterSchema>,
 }
 
 impl ComponentSchema {
@@ -269,14 +270,15 @@ impl ComponentSchema {
             .validate_for_ports(&audio_ports)
             .map_err(ComponentSchemaError::AudioIoPolicy)?;
         validate_event_port_schema(&event_ports).map_err(ComponentSchemaError::EventPorts)?;
-        ParameterStore::new(&parameters).map_err(ComponentSchemaError::Parameters)?;
+        let parameters = ParameterSchema::new(parameters, ParameterLimits::default())
+            .map_err(ComponentSchemaError::Parameters)?;
 
         Ok(Self {
             state_identity,
             audio_ports,
             audio_io_policy,
             event_ports,
-            parameters,
+            parameters: Arc::new(parameters),
         })
     }
 
@@ -307,7 +309,11 @@ impl ComponentSchema {
     /// Return the immutable parameter schema.
     #[must_use]
     pub fn parameters(&self) -> &[ParameterDescriptor] {
-        &self.parameters
+        self.parameters.descriptors()
+    }
+
+    pub(crate) fn default_parameters(&self) -> ParameterStore {
+        ParameterStore::from_schema(Arc::clone(&self.parameters))
     }
 
     /// Resolve a stable audio-port key to its dense schema-local index.

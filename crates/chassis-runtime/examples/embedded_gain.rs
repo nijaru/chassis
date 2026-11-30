@@ -93,7 +93,7 @@ fn render(
 fn main() -> Result<(), Box<dyn Error>> {
     let component = BoundComponent::new(Gain)?;
     let config = ProcessConfig::new(48_000.0, None, NonZeroU32::new(FRAMES).unwrap(), MAX_EVENTS)?;
-    let mut runtime = InstanceRuntime::for_component(&component)?;
+    let mut runtime = component.instantiate();
     let ports = (
         runtime.schema().audio_port_index(&MAIN_INPUT).unwrap(),
         runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap(),
@@ -116,7 +116,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let limits = StateLimits::default();
     let saved = runtime.encode_state(limits)?;
     runtime.deactivate()?;
-    let mut reopened = InstanceRuntime::for_component(&component)?;
+    let mut reopened = component.instantiate();
     reopened.apply_state_bytes(&component, &saved, limits)?;
     reopened.activate(&component, config, DEFAULT_EFFECT_CONFIGURATION)?;
     let mut samples = input;

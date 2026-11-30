@@ -96,7 +96,7 @@ fn active_runtime() -> (Arc<AtomicU32>, InstanceRuntime<ProbeProcessor>) {
         process_calls: Arc::clone(&process_calls),
     })
     .unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).expect("schema is valid");
+    let mut runtime = component.instantiate();
     runtime
         .activate(&component, process_config(), DEFAULT_EFFECT_CONFIGURATION)
         .expect("activation succeeds");

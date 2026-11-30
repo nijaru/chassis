@@ -54,7 +54,7 @@ Implemented details include:
 - explicit `ComponentSchema::stereo_effect_with_state(...)` for conventional effects with semantic persistent identity;
 - `ComponentSchema`, `ComponentId`, `StateIdentity`, and `StateSchemaVersion`;
 - one immutable schema snapshot owned by `InstanceRuntime`;
-- `InstanceRuntime::for_component` as the sole public construction path, validating component-owned custom/parameter defaults together; schema-only construction cannot bypass state policy;
+- `BoundComponent` as the constructor for runtimes: it admits defaults together and rejects a custom payload admitted by a different binding;
 - activation rejection for audio/event/parameter/state-identity and audio-I/O-policy drift;
 - explicit bypass role as immutable parameter metadata, with Boolean-only/unique schema admission rather than name inference;
 - runtime-owned semantic state identity/version for complete save/load/migration APIs, with runtime explicit-ID compatibility shims removed;
@@ -185,7 +185,7 @@ The current instrument, multi-output, layout-switching, and dynamic-metadata pro
 
 ## Runtime construction
 
-`BoundComponent::new` captures one validated schema. `InstanceRuntime::for_component` shares it, derives descriptor-owned parameter defaults, canonicalizes custom defaults, and applies the bound definition's complete-state policy. Identity-free construction still validates defaults. There is no public schema-only constructor bypassing that policy.
+`BoundComponent::new` captures one validated schema, derives descriptor-owned parameter defaults and admits the custom payload. `instantiate()` creates independent values and scratch from these admitted defaults without rebuilding the immutable descriptors or lookup. Identity-free construction still validates custom defaults. A schema alone cannot construct a runtime.
 
 Do not reintroduce constructor families whose differences only reflect the historical order features were implemented.
 

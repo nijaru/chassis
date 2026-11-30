@@ -10,7 +10,7 @@ use std::{string::String, vec::Vec};
 const MAGIC: &[u8; 4] = b"CHSS";
 const ENVELOPE_VERSION: u16 = 1;
 const RESERVED_FLAGS: u8 = 0;
-const PARAMETER_NAMESPACE: &str = "parameter/";
+pub(crate) const PARAMETER_NAMESPACE: &str = "parameter/";
 
 /// A typed value that can be persisted in a [`StateDocument`].
 #[derive(Debug, Clone, PartialEq)]
@@ -44,7 +44,7 @@ impl StateValue {
         }
     }
 
-    fn payload_len(&self) -> usize {
+    pub(crate) fn payload_len(&self) -> usize {
         match self {
             Self::Boolean(_) => 1,
             Self::Signed(_) | Self::Unsigned(_) | Self::Float(_) => 8,
@@ -254,52 +254,14 @@ impl StateDocument {
     /// Returns an error when limits or wire lengths are not representable,
     /// or checked size calculations exceed a configured bound.
     pub fn encoded_len_with_limits(&self, limits: StateLimits) -> Result<usize, StateEncodeError> {
-        validate_limits(limits)?;
-        validate_component_id(&self.component_id, limits)?;
-        if self.entries.len() > limits.max_entries as usize {
-            return Err(StateEncodeError::EntryCountTooLarge {
-                actual: self.entries.len(),
-                maximum: limits.max_entries,
-            });
-        }
-
-        let mut total = HEADER_LEN
-            .checked_add(self.component_id.len())
-            .ok_or(StateEncodeError::SizeOverflow)?;
-        for entry in &self.entries {
-            if entry.key.len() > limits.max_key_bytes {
-                return Err(StateEncodeError::KeyTooLarge {
-                    actual: entry.key.len(),
-                    maximum: limits.max_key_bytes,
-                });
-            }
-            if entry.key.len() > u16::MAX as usize {
-                return Err(StateEncodeError::KeyLengthUnrepresentable(entry.key.len()));
-            }
-            let payload_len = entry.value.payload_len();
-            if payload_len > limits.max_payload_bytes {
-                return Err(StateEncodeError::PayloadTooLarge {
-                    actual: payload_len,
-                    maximum: limits.max_payload_bytes,
-                });
-            }
-            if payload_len > u32::MAX as usize {
-                return Err(StateEncodeError::PayloadLengthUnrepresentable(payload_len));
-            }
-            total = total
-                .checked_add(ENTRY_HEADER_LEN)
-                .and_then(|size| size.checked_add(entry.key.len()))
-                .and_then(|size| size.checked_add(payload_len))
-                .ok_or(StateEncodeError::SizeOverflow)?;
-        }
-        if total > limits.max_total_bytes {
-            return Err(StateEncodeError::TotalSizeTooLarge {
-                actual: total,
-                maximum: limits.max_total_bytes,
-            });
-        }
-
-        Ok(total)
+        encoded_size(
+            &self.component_id,
+            self.entries.len(),
+            self.entries
+                .iter()
+                .map(|entry| (entry.key.len(), entry.value.payload_len())),
+            limits,
+        )
     }
 
     /// Encode deterministically under explicit bounds.
@@ -763,6 +725,58 @@ fn payload_array(payload: &[u8], value_type: u8) -> Result<[u8; 8], StateDecodeE
             actual: payload.len(),
             expected: 8,
         })
+}
+
+/// One wire-size policy for actual entries and a schema's maximum footprint.
+pub(crate) fn encoded_size(
+    component_id: &str,
+    count: usize,
+    entries: impl Iterator<Item = (usize, usize)>,
+    limits: StateLimits,
+) -> Result<usize, StateEncodeError> {
+    validate_limits(limits)?;
+    validate_component_id(component_id, limits)?;
+    if count > limits.max_entries as usize {
+        return Err(StateEncodeError::EntryCountTooLarge {
+            actual: count,
+            maximum: limits.max_entries,
+        });
+    }
+    let mut total = HEADER_LEN
+        .checked_add(component_id.len())
+        .ok_or(StateEncodeError::SizeOverflow)?;
+    for (key_len, payload_len) in entries {
+        if key_len > limits.max_key_bytes {
+            return Err(StateEncodeError::KeyTooLarge {
+                actual: key_len,
+                maximum: limits.max_key_bytes,
+            });
+        }
+        if key_len > u16::MAX as usize {
+            return Err(StateEncodeError::KeyLengthUnrepresentable(key_len));
+        }
+        if payload_len > limits.max_payload_bytes {
+            return Err(StateEncodeError::PayloadTooLarge {
+                actual: payload_len,
+                maximum: limits.max_payload_bytes,
+            });
+        }
+        if payload_len > u32::MAX as usize {
+            return Err(StateEncodeError::PayloadLengthUnrepresentable(payload_len));
+        }
+        total = total
+            .checked_add(ENTRY_HEADER_LEN)
+            .and_then(|size| size.checked_add(key_len))
+            .and_then(|size| size.checked_add(payload_len))
+            .ok_or(StateEncodeError::SizeOverflow)?;
+    }
+    if total > limits.max_total_bytes {
+        return Err(StateEncodeError::TotalSizeTooLarge {
+            actual: total,
+            maximum: limits.max_total_bytes,
+        });
+    }
+    Ok(total)
 }
 
 fn validate_component_id(component_id: &str, limits: StateLimits) -> Result<(), StateEncodeError> {

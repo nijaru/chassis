@@ -23,7 +23,7 @@ use super::{
 const INDEX: ParameterIndex = ParameterIndex::new(0);
 
 fn runtime(component: &BoundComponent<TableComponent>) -> InstanceRuntime<TableProcessor> {
-    let mut runtime = InstanceRuntime::for_component(component).unwrap();
+    let mut runtime = component.instantiate();
     activate(&mut runtime, component);
     runtime
 }

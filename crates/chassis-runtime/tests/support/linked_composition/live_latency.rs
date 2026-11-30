@@ -99,7 +99,7 @@ impl<'a> MergePlan<'a> {
         control: thread::ThreadId,
     ) -> Box<Self> {
         let effect = BoundComponent::new(Delay(latency)).unwrap();
-        let mut wet = InstanceRuntime::for_component(&effect).unwrap();
+        let mut wet = effect.instantiate();
         wet.activate(
             &effect,
             ProcessConfig::new(48_000.0, None, NonZeroU32::new(FRAMES).unwrap(), 0).unwrap(),

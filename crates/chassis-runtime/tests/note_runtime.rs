@@ -120,8 +120,7 @@ fn zero_audio_processor_receives_bounded_semantic_note_events() {
         observed_note_ons: Arc::clone(&observed_note_ons),
     })
     .unwrap();
-    let mut runtime: InstanceRuntime<NoteProbeProcessor> =
-        InstanceRuntime::for_component(&component).expect("note probe schema is valid");
+    let mut runtime: InstanceRuntime<NoteProbeProcessor> = component.instantiate();
     let note_port = runtime
         .event_port_index(&NOTE_INPUT)
         .expect("stable note port resolves to a dense runtime index");

@@ -107,8 +107,7 @@ fn processor_publishes_meter_snapshot_without_owning_display_state() {
         telemetry: Arc::clone(&telemetry),
     })
     .unwrap();
-    let mut runtime: InstanceRuntime<MeterProcessor> =
-        InstanceRuntime::for_component(&component).expect("meter schema is valid");
+    let mut runtime: InstanceRuntime<MeterProcessor> = component.instantiate();
     runtime
         .activate(&component, process_config(), DEFAULT_EFFECT_CONFIGURATION)
         .expect("meter activation succeeds");

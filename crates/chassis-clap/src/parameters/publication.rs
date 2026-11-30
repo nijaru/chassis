@@ -424,6 +424,11 @@ impl StatePublication {
         None
     }
 
+    /// Caller holds the custom payload lock, excluding every epoch writer.
+    pub(super) fn custom_generation(&self) -> u64 {
+        self.custom_generation.load(Ordering::Relaxed)
+    }
+
     pub(super) fn snapshot_control_into(
         &self,
         output: &mut [f64],
@@ -751,7 +756,7 @@ mod tests {
         document
             .insert(StateEntry::new("state/bytes", StateValue::Bytes(vec![7])))
             .unwrap();
-        state.apply_state(&document, &identity).unwrap();
+        state.load_test_state(&document, &identity).unwrap();
         state
             .publication
             .revision
@@ -764,7 +769,7 @@ mod tests {
         replacement
             .insert(StateEntry::new("state/bytes", StateValue::Bytes(vec![9])))
             .unwrap();
-        assert!(state.apply_state(&replacement, &identity).is_err());
+        assert!(state.load_test_state(&replacement, &identity).is_err());
         assert_eq!(state.state_document(&identity).unwrap(), before);
     }
 
@@ -1024,7 +1029,6 @@ mod tests {
                 ClapStateProjection::new(schema.parameters(), &[("gain", 1)]).unwrap(),
             ),
             notes: Arc::new(ClapEventPorts::new(schema.event_ports(), &[]).unwrap()),
-            schema: Arc::new(schema),
             render: Arc::new(RenderState::default()),
             tail: AtomicU32::new(0),
             tail_notification_pending: AtomicBool::new(false),

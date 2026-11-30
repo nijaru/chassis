@@ -107,7 +107,7 @@ impl ParameterStore {
             .index(key)
             .ok_or_else(|| ParameterStoreError::UnknownParameter(key.to_owned()))?;
         let descriptor =
-            &self.descriptors[usize::try_from(index.get()).expect("resolved index fits usize")];
+            &self.descriptors()[usize::try_from(index.get()).expect("resolved index fits usize")];
         let actual = descriptor.kind().value_type();
         if actual != expected {
             return Err(ParameterStoreError::WrongParameterType {

@@ -177,8 +177,7 @@ fn assert_samples(actual: &[f32], expected: &[f32]) {
 #[test]
 fn reactivation_changes_layout_resources_and_rejects_unsupported_combinations() {
     let component = BoundComponent::new(LayoutEffect).unwrap();
-    let mut runtime: InstanceRuntime<LayoutProcessor> =
-        InstanceRuntime::for_component(&component).expect("layout effect schema is valid");
+    let mut runtime: InstanceRuntime<LayoutProcessor> = component.instantiate();
     let main_input = runtime
         .audio_port_index(&MAIN_INPUT)
         .expect("main input has a dense runtime index");

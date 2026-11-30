@@ -3,20 +3,122 @@
 use super::{BoundComponent, Component, FrozenControls, InstanceRuntime, Processor};
 use crate::{
     parameters::{
-        ChoiceId, ParameterStore, ParameterStoreError, ParameterValue, ParameterValueError,
+        ChoiceId, ParameterKind, ParameterStore, ParameterStoreError, ParameterValue,
+        ParameterValueError,
     },
+    schema::ComponentSchema,
     state::{
-        StateDecodeError, StateDocument, StateDocumentError, StateEncodeError, StateEntry,
-        StateLimits, StateMigrationError, StateValue,
+        PARAMETER_NAMESPACE, StateDecodeError, StateDocument, StateDocumentError, StateEncodeError,
+        StateEntry, StateLimits, StateMigrationError, StateValue, encoded_size,
     },
 };
 use core::fmt;
 use std::sync::Arc;
 
-/// Canonical, validated complete replacement; owns its endpoint scratch too.
-pub(super) struct StateCandidate {
+/// Complete semantic state admitted by one bound definition.
+///
+/// The schema generation and contents cannot be changed by the recipient.
+/// This is a control-thread value, not a serialized document or active DSP.
+#[must_use]
+pub struct ValidatedState {
     pub(super) parameters: ParameterStore,
-    pub(super) custom: Vec<StateEntry>,
+    pub(super) custom: ValidatedCustomState,
+}
+
+/// Immutable component-owned payload admitted by a particular bound definition.
+/// Clone on control threads only. Installing it with prepared resources moves
+/// the handle without changing its reference count on the callback.
+#[derive(Clone)]
+pub struct ValidatedCustomState {
+    pub(super) schema: Arc<ComponentSchema>,
+    entries: Arc<[StateEntry]>,
+}
+
+impl ValidatedCustomState {
+    /// Complete, canonical payload entries.
+    #[must_use]
+    pub fn entries(&self) -> &[StateEntry] {
+        &self.entries
+    }
+}
+
+impl ValidatedState {
+    /// Immutable schema for these values.
+    #[must_use]
+    pub fn schema(&self) -> &ComponentSchema {
+        &self.custom.schema
+    }
+
+    /// Complete, typed base controls in schema order.
+    #[must_use]
+    pub const fn parameters(&self) -> &ParameterStore {
+        &self.parameters
+    }
+
+    /// Borrow the admitted component-owned payload independently of scalar controls.
+    #[must_use]
+    pub const fn custom_state(&self) -> &ValidatedCustomState {
+        &self.custom
+    }
+
+    /// Require that this custom state stays saveable with every independently valid base value.
+    ///
+    /// Checks the same wire bounds as the encoder, reserving the longest declared
+    /// UTF-8 choice ID for each parameter. No document or payload is copied.
+    ///
+    /// # Errors
+    /// Rejects a missing persistence identity or a schema/custom state footprint
+    /// that exceeds the CHSS limits.
+    ///
+    /// # Panics
+    /// Only if an internal schema invariant is broken (an empty choice domain).
+    pub fn check_wire_budget(&self, limits: StateLimits) -> Result<(), StateExportError> {
+        let identity = self
+            .schema()
+            .state_identity()
+            .ok_or(StateExportError::MissingStateIdentity)?;
+        let params = self.schema().parameters();
+        let parameters = params.iter().map(|p| {
+            let payload_len = match p.kind() {
+                ParameterKind::Boolean { .. } => 1,
+                ParameterKind::Float { .. } | ParameterKind::Integer { .. } => 8,
+                ParameterKind::Choice { options, .. } => options
+                    .iter()
+                    .map(|option| option.id().as_str().len())
+                    .max()
+                    .expect("validated choice domain is nonempty"),
+            };
+            (
+                PARAMETER_NAMESPACE.len() + p.key().as_str().len(),
+                payload_len,
+            )
+        });
+        let custom = self
+            .custom
+            .entries()
+            .iter()
+            .map(|entry| (entry.key().len(), entry.value().payload_len()));
+        let count = params
+            .len()
+            .checked_add(self.custom.entries().len())
+            .ok_or(StateExportError::Encode(StateEncodeError::SizeOverflow))?;
+        encoded_size(
+            identity.component().as_str(),
+            count,
+            parameters.chain(custom),
+            limits,
+        )
+        .map_err(StateExportError::Encode)?;
+        Ok(())
+    }
+
+    /// Build a canonical document without running component policy again.
+    ///
+    /// # Errors
+    /// Returns an error if the component has no persistence identity or document construction fails.
+    pub fn state_document(&self) -> Result<StateDocument, StateExportError> {
+        state_document(self.schema(), &self.parameters, self.custom.entries())
+    }
 }
 
 /// Non-realtime component validation or migration failure.
@@ -224,29 +326,7 @@ impl<P: Processor> InstanceRuntime<P> {
     ///
     /// Returns [`StateExportError`] for missing identity or document failure.
     pub fn state_document(&self) -> Result<StateDocument, StateExportError> {
-        let identity = self
-            .schema
-            .state_identity()
-            .ok_or(StateExportError::MissingStateIdentity)?;
-        let mut document = StateDocument::new(
-            identity.component().as_str(),
-            identity.schema_version().get(),
-        )
-        .map_err(StateExportError::Document)?;
-        for (descriptor, value) in self.parameters.iter() {
-            document
-                .insert(StateEntry::parameter(
-                    descriptor.key().as_str(),
-                    state_value(value),
-                ))
-                .map_err(StateExportError::Document)?;
-        }
-        for entry in &self.custom_state {
-            document
-                .insert(entry.clone())
-                .map_err(StateExportError::Document)?;
-        }
-        Ok(document)
+        state_document(self.schema(), &self.parameters, self.custom_state.entries())
     }
 
     /// Encode complete durable state under explicit bounds.
@@ -259,13 +339,15 @@ impl<P: Processor> InstanceRuntime<P> {
             .encode_with_limits(limits)
             .map_err(StateExportError::Encode)
     }
+}
 
+impl<C: Component> BoundComponent<C> {
     fn parameter_state_candidate(
         &self,
         document: &StateDocument,
     ) -> Result<ParameterStore, StateValidationError> {
         let identity = self
-            .schema
+            .schema()
             .state_identity()
             .ok_or(StateValidationError::MissingStateIdentity)?;
         check_identity(document, identity.component().as_str())?;
@@ -275,8 +357,7 @@ impl<P: Processor> InstanceRuntime<P> {
                 actual: document.schema_version(),
             });
         }
-        let mut candidate = ParameterStore::new(self.schema.parameters())
-            .map_err(StateValidationError::InvalidParameters)?;
+        let mut candidate = self.defaults.parameters.clone();
         let mut actual = 0;
         for entry in document.entries() {
             let Some(key) = entry.parameter_key() else {
@@ -299,22 +380,21 @@ impl<P: Processor> InstanceRuntime<P> {
             })?;
             actual += 1;
         }
-        let expected = self.schema.parameters().len();
+        let expected = self.schema().parameters().len();
         if actual != expected {
             return Err(StateValidationError::IncompleteParameterState { expected, actual });
         }
         Ok(candidate)
     }
 
-    pub(super) fn state_candidate<C>(
+    /// Admit a complete current-schema document without creating or modifying a runtime.
+    ///
+    /// # Errors
+    /// Rejects the wrong identity, version, invalid/missing values or invalid component state.
+    pub fn admit_state(
         &self,
-        component: &BoundComponent<C>,
         document: &StateDocument,
-    ) -> Result<StateCandidate, StateValidationError>
-    where
-        C: Component<Processor = P>,
-    {
-        self.check_component(component)?;
+    ) -> Result<ValidatedState, StateValidationError> {
         let parameters = self.parameter_state_candidate(document)?;
         let mut custom: Vec<_> = document
             .entries()
@@ -323,11 +403,56 @@ impl<P: Processor> InstanceRuntime<P> {
             .cloned()
             .collect();
         custom.sort_unstable_by(|left, right| left.key().as_bytes().cmp(right.key().as_bytes()));
-        component
-            .definition()
+        self.definition()
             .validate_custom_state(&custom)
             .map_err(StateValidationError::Product)?;
-        Ok(StateCandidate { parameters, custom })
+        Ok(ValidatedState {
+            parameters,
+            custom: ValidatedCustomState {
+                schema: Arc::clone(&self.defaults.custom.schema),
+                entries: custom.into(),
+            },
+        })
+    }
+
+    /// Decode and migrate a bounded document, then admit its complete state without a runtime.
+    ///
+    /// # Errors
+    /// Reports the failed phase. Migrations never see another component's document.
+    pub fn decode_state(
+        &self,
+        bytes: &[u8],
+        limits: StateLimits,
+    ) -> Result<ValidatedState, StateLoadError> {
+        let identity = self
+            .schema()
+            .state_identity()
+            .ok_or(StateLoadError::Validation(
+                StateValidationError::MissingStateIdentity,
+            ))?;
+        let document =
+            StateDocument::decode_with_limits(bytes, limits).map_err(StateLoadError::Decode)?;
+        check_identity(&document, identity.component().as_str())
+            .map_err(StateLoadError::Validation)?;
+        let document = document
+            .migrate_to(
+                identity.schema_version().get(),
+                self.definition().state_migrations(),
+            )
+            .map_err(StateLoadError::Migration)?;
+        self.admit_state(&document)
+            .map_err(StateLoadError::Validation)
+    }
+}
+
+impl<P: Processor> InstanceRuntime<P> {
+    pub(super) fn state_candidate<C: Component<Processor = P>>(
+        &self,
+        component: &BoundComponent<C>,
+        document: &StateDocument,
+    ) -> Result<ValidatedState, StateValidationError> {
+        self.check_component(component)?;
+        component.admit_state(document)
     }
 
     /// Replace complete state after framework and component validation.
@@ -349,14 +474,23 @@ impl<P: Processor> InstanceRuntime<P> {
     where
         C: Component<Processor = P>,
     {
-        let StateCandidate {
+        let candidate = self.state_candidate(component, document)?;
+        self.install_state(candidate);
+        Ok(())
+    }
+
+    fn install_state(&mut self, candidate: ValidatedState) {
+        let ValidatedState {
             parameters: candidate_parameters,
             custom: candidate_custom,
-        } = self.state_candidate(component, document)?;
+            ..
+        } = candidate;
         if let Some(active) = &mut self.active {
             // Even an identical accepted load invalidates unfinished resource work.
             active.invalidate_preparation();
-            if active.frozen_controls.is_none() && self.custom_state != candidate_custom {
+            if active.frozen_controls.is_none()
+                && self.custom_state.entries() != candidate_custom.entries()
+            {
                 #[cfg(feature = "shared-preparation")]
                 active.close_preparation();
                 // Snapshot the consumed signal off-thread and move the first
@@ -376,7 +510,6 @@ impl<P: Processor> InstanceRuntime<P> {
         if let Some(protocol) = &mut self.gesture_protocol {
             protocol.invalidate_changes();
         }
-        Ok(())
     }
 
     /// Decode, migrate, validate, and publish complete semantic state.
@@ -396,40 +529,28 @@ impl<P: Processor> InstanceRuntime<P> {
     {
         self.check_component(component)
             .map_err(StateLoadError::Validation)?;
-        let identity = self
-            .schema
-            .state_identity()
-            .ok_or(StateLoadError::Validation(
-                StateValidationError::MissingStateIdentity,
-            ))?;
-        let document =
-            StateDocument::decode_with_limits(bytes, limits).map_err(StateLoadError::Decode)?;
-        check_identity(&document, identity.component().as_str())
-            .map_err(StateLoadError::Validation)?;
-        let document = document
-            .migrate_to(
-                identity.schema_version().get(),
-                component.definition().state_migrations(),
-            )
-            .map_err(StateLoadError::Migration)?;
-        self.apply_state(component, &document)
-            .map_err(StateLoadError::Validation)
+        let candidate = component.decode_state(bytes, limits)?;
+        self.install_state(candidate);
+        Ok(())
     }
 
     fn check_component<C>(&self, component: &BoundComponent<C>) -> Result<(), StateValidationError>
     where
         C: Component<Processor = P>,
     {
-        if !Arc::ptr_eq(&self.schema, &component.schema) {
+        if !Arc::ptr_eq(&self.custom_state.schema, &component.defaults.custom.schema) {
             return Err(StateValidationError::ComponentBindingMismatch);
         }
         Ok(())
     }
+}
 
-    pub(super) fn initialize_state<C>(&mut self, component: &C) -> Result<(), StateValidationError>
-    where
-        C: Component<Processor = P>,
-    {
+impl ValidatedState {
+    pub(super) fn defaults(
+        component: &impl Component,
+        schema: Arc<ComponentSchema>,
+    ) -> Result<Self, StateValidationError> {
+        let parameters = schema.default_parameters();
         let mut custom = component.default_custom_state();
         for entry in &custom {
             entry
@@ -452,9 +573,43 @@ impl<P: Processor> InstanceRuntime<P> {
         component
             .validate_custom_state(&custom)
             .map_err(StateValidationError::Product)?;
-        self.custom_state = custom;
-        Ok(())
+        Ok(Self {
+            parameters,
+            custom: ValidatedCustomState {
+                schema,
+                entries: custom.into(),
+            },
+        })
     }
+}
+
+fn state_document(
+    schema: &ComponentSchema,
+    parameters: &ParameterStore,
+    custom: &[StateEntry],
+) -> Result<StateDocument, StateExportError> {
+    let identity = schema
+        .state_identity()
+        .ok_or(StateExportError::MissingStateIdentity)?;
+    let mut document = StateDocument::new(
+        identity.component().as_str(),
+        identity.schema_version().get(),
+    )
+    .map_err(StateExportError::Document)?;
+    for (descriptor, value) in parameters.iter() {
+        document
+            .insert(StateEntry::parameter(
+                descriptor.key().as_str(),
+                state_value(value),
+            ))
+            .map_err(StateExportError::Document)?;
+    }
+    for entry in custom {
+        document
+            .insert(entry.clone())
+            .map_err(StateExportError::Document)?;
+    }
+    Ok(document)
 }
 
 fn check_identity(document: &StateDocument, expected: &str) -> Result<(), StateValidationError> {

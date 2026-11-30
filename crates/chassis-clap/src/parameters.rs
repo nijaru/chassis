@@ -7,7 +7,8 @@ use chassis_runtime::{
         ChoiceId, ChoiceIndex, ChoiceOption, ParameterControlError, ParameterDescriptor,
         ParameterIndex, ParameterKind, ParameterStore, ParameterValue, ParameterValuesMut,
     },
-    state::{StateEntry, StateValue},
+    runtime::ValidatedCustomState,
+    state::StateValue,
 };
 use clack_plugin::{
     events::{
@@ -213,40 +214,6 @@ impl ClapParameterBinding {
             ParameterEventValue::Choice(value) => f64::from(value.get()),
         })
     }
-
-    fn state_plain_value(&self, value: &StateValue) -> Option<f64> {
-        match (self.descriptor.kind(), value) {
-            (ParameterKind::Float { .. }, StateValue::Float(value)) if value.is_finite() => {
-                Some(*value)
-            }
-            (
-                ParameterKind::Integer {
-                    minimum, maximum, ..
-                },
-                StateValue::Signed(value),
-            ) if (*minimum..=*maximum).contains(value) => {
-                let plain = integer_to_plain(*value);
-                (integer_from_plain(plain) == Some(*value)).then_some(plain)
-            }
-            (ParameterKind::Boolean { .. }, StateValue::Boolean(value)) => {
-                Some(f64::from(u8::from(*value)))
-            }
-            (ParameterKind::Choice { .. }, StateValue::Choice(value)) => self.choice_plain(value),
-            _ => None,
-        }
-        .filter(|value| self.process_value(*value).is_some())
-    }
-
-    fn choice_plain(&self, value: &str) -> Option<f64> {
-        let ParameterKind::Choice { options, .. } = self.descriptor.kind() else {
-            return None;
-        };
-        options
-            .iter()
-            .position(|option| option.id().as_str() == value)
-            .and_then(|position| u32::try_from(position).ok())
-            .map(f64::from)
-    }
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -301,8 +268,9 @@ pub(crate) struct ClapStateProjection {
     key_lookup: Vec<usize>,
     publication: StatePublication,
     pub(crate) modulation: modulation::ModulationProjection,
+    // The initial state is installed before the adapter is exposed to the host.
     // Only setup/state callers acquire this lock; callbacks see an atomic epoch.
-    custom: Mutex<Vec<StateEntry>>,
+    custom: Mutex<Option<ValidatedCustomState>>,
     maximum_input_events: u32,
 }
 
@@ -405,7 +373,7 @@ impl ClapStateProjection {
             id_lookup,
             key_lookup,
             publication: StatePublication::new(&initial_values),
-            custom: Mutex::new(Vec::new()),
+            custom: Mutex::new(None),
             maximum_input_events: 1024,
         })
     }
@@ -1077,11 +1045,6 @@ mod tests {
         for binding in [integer, boolean] {
             assert!(binding.process_value(0.25).is_none());
             assert!(binding.state_value(0.25).is_none());
-            assert!(
-                binding
-                    .state_plain_value(&StateValue::Float(0.25))
-                    .is_none()
-            );
         }
     }
 
@@ -1333,10 +1296,7 @@ mod tests {
             .insert(StateEntry::new("parameter/gain", StateValue::Float(2.0)))
             .expect("entry is structurally valid");
 
-        assert!(matches!(
-            state.apply_state(&document, &state_identity()),
-            Err(StateProjectionError::InvalidValue)
-        ));
+        assert!(state.load_test_state(&document, &state_identity()).is_err());
         assert!((state.value_control(0).unwrap() - 0.75).abs() <= f64::EPSILON);
     }
 
@@ -1351,13 +1311,7 @@ mod tests {
             .insert(StateEntry::new("parameter/gain", StateValue::Float(0.75)))
             .expect("entry is structurally valid");
 
-        assert!(matches!(
-            state.apply_state(&document, &state_identity()),
-            Err(StateProjectionError::IncompleteParameterState {
-                expected: 3,
-                actual: 1
-            })
-        ));
+        assert!(state.load_test_state(&document, &state_identity()).is_err());
         assert!((state.value_control(0).unwrap() - 0.5).abs() <= f64::EPSILON);
     }
 
@@ -1381,7 +1335,7 @@ mod tests {
                 StateValue::Signed(123),
             ))
             .unwrap();
-        state.apply_state(&document, &state_identity()).unwrap();
+        state.load_test_state(&document, &state_identity()).unwrap();
         let (saved, custom_epoch) = state.state_document(&state_identity()).unwrap();
         assert_eq!(saved, document);
         assert!(custom_epoch > initial_epoch);
@@ -1401,7 +1355,7 @@ mod tests {
             state.state_document(&state_identity()).unwrap().1,
             custom_epoch
         );
-        state.apply_state(&initial, &state_identity()).unwrap();
+        state.load_test_state(&initial, &state_identity()).unwrap();
         assert!(state.state_document(&state_identity()).unwrap().1 > custom_epoch);
     }
 
@@ -1421,7 +1375,7 @@ mod tests {
                     StateValue::Signed(invalid),
                 ))
                 .expect("entry is structurally valid");
-            assert!(state.apply_state(&document, &state_identity()).is_err());
+            assert!(state.load_test_state(&document, &state_identity()).is_err());
             assert_eq!(state.value_control(0).unwrap().to_bits(), 0.0_f64.to_bits());
         }
     }
@@ -1444,7 +1398,7 @@ mod tests {
             ClapStateProjection::new(&descriptors, &[("gain", 1), ("steps", 2), ("bypass", 3)])
                 .expect("parameter mapping is valid");
         restored
-            .apply_state(&document, &state_identity())
+            .load_test_state(&document, &state_identity())
             .expect("state applies");
         assert!((restored.value_control(0).unwrap() - 0.75).abs() <= f64::EPSILON);
         assert!((restored.value_control(2).unwrap() - 1.0).abs() <= f64::EPSILON);
@@ -1569,7 +1523,7 @@ mod tests {
         let restored = ClapStateProjection::new(&descriptors, &[("gain", 1), ("mode", 2)])
             .expect("parameter mapping is valid");
         restored
-            .apply_state(&document, &state_identity())
+            .load_test_state(&document, &state_identity())
             .expect("state applies");
         assert!((restored.value_control(1).unwrap() - 2.0).abs() <= f64::EPSILON);
 
@@ -1584,10 +1538,11 @@ mod tests {
                 StateValue::Choice("mystery".to_owned()),
             ))
             .expect("entry is structurally valid");
-        assert!(matches!(
-            restored.apply_state(&corrupt, &state_identity()),
-            Err(StateProjectionError::InvalidValue)
-        ));
+        assert!(
+            restored
+                .load_test_state(&corrupt, &state_identity())
+                .is_err()
+        );
         assert!((restored.value_control(1).unwrap() - 2.0).abs() <= f64::EPSILON);
     }
 }

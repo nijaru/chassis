@@ -13,8 +13,8 @@ use chassis_runtime::{
     parameters::{ChoiceIndex, ParameterIndex, ParameterStore, ParameterValue},
     process::{ActivationConfig, ProcessConfig, ProcessContext, ProcessMode},
     runtime::{
-        ActivateError, BoundComponent, Component, ComponentStateError, InstanceRuntime,
-        InstanceRuntimeError, StateLoadError, StateValidationError,
+        ActivateError, BoundComponent, Component, ComponentBindError, ComponentStateError,
+        InstanceRuntime, StateLoadError, StateValidationError,
     },
     state::{StateDocument, StateEntry, StateLimits, StateValue},
 };
@@ -77,7 +77,7 @@ fn activate(
 fn direct_control_state_roundtrips_and_reactivates() {
     for active_before_edit in [false, true] {
         let component = BoundComponent::new(TableComponent::default()).unwrap();
-        let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+        let mut runtime = component.instantiate();
         if active_before_edit {
             activate(&mut runtime, &component);
         }
@@ -87,7 +87,7 @@ fn direct_control_state_roundtrips_and_reactivates() {
             .unwrap();
         let expected = runtime.state_document().unwrap();
         let encoded = runtime.encode_state(StateLimits::default()).unwrap();
-        let mut reopened = InstanceRuntime::for_component(&component).unwrap();
+        let mut reopened = component.instantiate();
         reopened
             .apply_state_bytes(&component, &encoded, StateLimits::default())
             .expect("an accepted control value must remain reloadable");
@@ -113,7 +113,7 @@ fn direct_control_state_roundtrips_and_reactivates() {
 #[test]
 fn automated_control_state_roundtrips_and_reactivates() {
     let component = BoundComponent::new(TableComponent::default()).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     activate(&mut runtime, &component);
     assert_eq!(
         render(
@@ -135,7 +135,7 @@ fn automated_control_state_roundtrips_and_reactivates() {
     assert!(!runtime.restart_requested());
     let expected = runtime.state_document().unwrap();
     let encoded = runtime.encode_state(StateLimits::default()).unwrap();
-    let mut reopened = InstanceRuntime::for_component(&component).unwrap();
+    let mut reopened = component.instantiate();
     reopened
         .apply_state_bytes(&component, &encoded, StateLimits::default())
         .expect("successful automation must preserve reloadable state");
@@ -158,7 +158,7 @@ fn automated_control_state_roundtrips_and_reactivates() {
 fn pending_resources_freeze_consumed_modulation_but_keep_desired_signal() {
     let component = BoundComponent::new(TableComponent::default()).unwrap();
     let index = ParameterIndex::new(0);
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     activate(&mut runtime, &component);
     runtime
         .apply_state(&component, &document(0.0, &[3, 5]))
@@ -198,7 +198,7 @@ fn pending_resources_freeze_consumed_modulation_but_keep_desired_signal() {
         render(&mut runtime, &[]).unwrap().map(f64::to_bits),
         [5.0; 4].map(f64::to_bits)
     );
-    let mut reopened = InstanceRuntime::for_component(&component).unwrap();
+    let mut reopened = component.instantiate();
     reopened
         .apply_state_bytes(&component, &saved, StateLimits::default())
         .unwrap();
@@ -216,7 +216,7 @@ fn defaults_are_complete_validated_and_do_not_require_persistence_identity() {
         ..TableComponent::default()
     })
     .unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     assert_eq!(runtime.custom_state(), component.definition().defaults);
     activate(&mut runtime, &component);
     assert_eq!(
@@ -235,14 +235,12 @@ fn defaults_are_complete_validated_and_do_not_require_persistence_identity() {
         vec![StateEntry::new("", StateValue::Boolean(false))],
         vec![StateEntry::new("state/table", StateValue::Float(f64::NAN))],
     ] {
-        let component = BoundComponent::new(TableComponent {
-            defaults,
-            ..TableComponent::default()
-        })
-        .unwrap();
         assert!(matches!(
-            InstanceRuntime::for_component(&component),
-            Err(InstanceRuntimeError::InvalidState(_))
+            BoundComponent::new(TableComponent {
+                defaults,
+                ..TableComponent::default()
+            }),
+            Err(ComponentBindError::Defaults(_))
         ));
     }
 }
@@ -250,7 +248,7 @@ fn defaults_are_complete_validated_and_do_not_require_persistence_identity() {
 #[test]
 fn complete_replacement_and_component_rejection_are_failure_atomic() {
     let component = BoundComponent::new(TableComponent::default()).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     activate(&mut runtime, &component);
     let before = runtime.state_document().unwrap();
     let mut partial = StateDocument::new("test.resource-table", 2).unwrap();
@@ -276,7 +274,7 @@ fn complete_replacement_and_component_rejection_are_failure_atomic() {
 #[test]
 fn pending_complete_generation_never_retargets_old_resources_or_accepts_old_endpoints() {
     let component = BoundComponent::new(TableComponent::default()).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     activate(&mut runtime, &component);
     runtime
         .apply_state(&component, &document(0.25, &[2, 4]))
@@ -346,7 +344,7 @@ fn pending_complete_generation_never_retargets_old_resources_or_accepts_old_endp
     assert_eq!(runtime.state_document().unwrap(), replacement);
 
     let saved = runtime.encode_state(StateLimits::default()).unwrap();
-    let mut reopened = InstanceRuntime::for_component(&component).unwrap();
+    let mut reopened = component.instantiate();
     reopened
         .apply_state_bytes(&component, &saved, StateLimits::default())
         .unwrap();
@@ -367,7 +365,7 @@ fn pending_complete_generation_never_retargets_old_resources_or_accepts_old_endp
 #[test]
 fn pending_callbacks_still_validate_original_parameter_events() {
     let component = BoundComponent::new(TableComponent::default()).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     activate(&mut runtime, &component);
     runtime
         .apply_state(&component, &document(1.0, &[3, 7]))
@@ -394,7 +392,7 @@ fn pending_callbacks_still_validate_original_parameter_events() {
 #[test]
 fn component_migrations_and_schema_admission_are_not_loader_policies() {
     let component = BoundComponent::new(TableComponent::default()).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     let current = document(1.0, &[3, 7]);
     let mut legacy = StateDocument::new("test.resource-table", 1).unwrap();
     for entry in current.entries() {
@@ -439,14 +437,15 @@ fn component_migrations_and_schema_admission_are_not_loader_policies() {
 #[test]
 fn alternate_policy_with_identical_schema_cannot_substitute_for_binding() {
     let component = BoundComponent::new(TableComponent::default()).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     let before = runtime.state_document().unwrap();
     let alternate = BoundComponent::new(ScalarOnly).unwrap();
     assert_eq!(component.schema(), alternate.schema());
-    let alternate_state = InstanceRuntime::for_component(&alternate)
-        .unwrap()
-        .state_document()
-        .unwrap();
+    let alternate_state = alternate.defaults().state_document().unwrap();
+    assert!(matches!(
+        component.instantiate_with_custom(alternate.defaults().custom_state().clone()),
+        Err(StateValidationError::ComponentBindingMismatch)
+    ));
     assert!(matches!(
         runtime.apply_state(&alternate, &alternate_state),
         Err(StateValidationError::ComponentBindingMismatch)
@@ -471,6 +470,25 @@ fn alternate_policy_with_identical_schema_cannot_substitute_for_binding() {
     assert_eq!(
         render(&mut runtime, &[]).unwrap().map(f64::to_bits),
         [2.0_f64.to_bits(); 4]
+    );
+}
+
+#[test]
+fn admitted_custom_payload_can_seed_a_runtime_without_importing_saved_controls() {
+    let component = BoundComponent::new(TableComponent::default()).unwrap();
+    let admitted = component.admit_state(&document(1.0, &[7, 9])).unwrap();
+    let mut runtime = component
+        .instantiate_with_custom(admitted.custom_state().clone())
+        .unwrap();
+    assert_eq!(runtime.custom_state(), admitted.custom_state().entries());
+    assert_ne!(
+        runtime.parameters().get("index"),
+        admitted.parameters().get("index")
+    );
+    activate(&mut runtime, &component);
+    assert_eq!(
+        render(&mut runtime, &[]).unwrap().map(f64::to_bits),
+        [7.0_f64.to_bits(); 4]
     );
 }
 
@@ -500,7 +518,7 @@ impl Component for ScalarOnly {
 #[test]
 fn parameter_only_policy_rejects_custom_state_instead_of_silently_ignoring_it() {
     let component = BoundComponent::new(ScalarOnly).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .activate(&component, config(), DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();

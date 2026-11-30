@@ -238,7 +238,7 @@ fn repeated_post_activation_process_calls_do_not_allocate_or_deallocate() {
 
 fn typed_automation_callbacks_do_not_allocate_or_reclaim() {
     let component = BoundComponent::new(Effect).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).expect("runtime schema is valid");
+    let mut runtime = component.instantiate();
     runtime
         .activate(&component, process_config(), DEFAULT_EFFECT_CONFIGURATION)
         .expect("activation succeeds");
@@ -347,7 +347,7 @@ where
     S: Copy + From<f32> + std::ops::Mul<Output = S> + PartialEq + std::fmt::Debug,
 {
     let component = BoundComponent::new(Effect).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .activate(&component, process_config(), DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
@@ -434,7 +434,7 @@ fn pending_resource_callbacks_do_not_allocate_or_reclaim() {
     // A retained parameter snapshot owns allocations and choice IDs. Neither
     // frozen callbacks nor ignored automation may reclaim it or touch pending state.
     let component = BoundComponent::new(resource_state::TableComponent::default()).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .activate(&component, process_config(), DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
@@ -577,7 +577,7 @@ impl EventSink for CountingEventSink {
 
 fn mixed_event_callbacks_do_not_allocate_or_reclaim() {
     let component = BoundComponent::new(EventEcho).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .activate(
             &component,

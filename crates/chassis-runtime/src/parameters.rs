@@ -1208,14 +1208,75 @@ impl StoredParameterValue {
 /// The schema is owned immutably and values are kept aligned with it. This
 /// store holds durable values. Borrowed automation is validated before DSP;
 /// the instance runtime retains its completed endpoints after successful processing.
+#[derive(Clone)]
 pub struct ParameterStore {
-    descriptors: Vec<ParameterDescriptor>,
+    schema: Arc<ParameterSchema>,
     values: Vec<StoredParameterValue>,
-    lookup: Vec<usize>,
     // Derived admission scratch, never a DSP baseline or independently writable
     // semantic store. Only normalized batches clear/use it; plain batches keep
     // their existing path. Completion cannot call a user mapper after DSP/tail.
     prepared_endpoints: Vec<Option<PreparedEndpoint>>,
+}
+
+/// Validated immutable portion shared by a component and its stores.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ParameterSchema {
+    descriptors: Vec<ParameterDescriptor>,
+    lookup: Vec<usize>,
+}
+
+impl ParameterSchema {
+    pub(crate) fn descriptors(&self) -> &[ParameterDescriptor] {
+        &self.descriptors
+    }
+
+    pub(crate) fn new(
+        descriptors: Vec<ParameterDescriptor>,
+        limits: ParameterLimits,
+    ) -> Result<Self, ParameterStoreError> {
+        if descriptors.len() > limits.max_parameters as usize {
+            return Err(ParameterStoreError::SchemaTooLarge {
+                actual: descriptors.len(),
+                maximum: limits.max_parameters,
+            });
+        }
+        let mut bypass_seen = false;
+        for descriptor in &descriptors {
+            descriptor
+                .validate()
+                .map_err(ParameterStoreError::InvalidDefinition)?;
+            if let ParameterKind::Choice { options, .. } = descriptor.kind()
+                && options.len() > limits.max_choices_per_parameter as usize
+            {
+                return Err(ParameterStoreError::ChoicesTooLarge {
+                    parameter: descriptor.key().clone(),
+                    actual: options.len(),
+                    maximum: limits.max_choices_per_parameter,
+                });
+            }
+            if descriptor.is_bypass() && core::mem::replace(&mut bypass_seen, true) {
+                return Err(ParameterStoreError::InvalidDefinition(
+                    ParameterDefinitionError::DuplicateBypass(descriptor.key().clone()),
+                ));
+            }
+        }
+        let mut lookup: Vec<_> = (0..descriptors.len()).collect();
+        lookup.sort_unstable_by(|left, right| {
+            descriptors[*left].key().cmp(descriptors[*right].key())
+        });
+        for pair in lookup.windows(2) {
+            let key = descriptors[pair[0]].key();
+            if key == descriptors[pair[1]].key() {
+                return Err(ParameterStoreError::InvalidDefinition(
+                    ParameterDefinitionError::DuplicateParameter(key.clone()),
+                ));
+            }
+        }
+        Ok(Self {
+            descriptors,
+            lookup,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1351,61 +1412,30 @@ impl ParameterStore {
                 maximum: limits.max_parameters,
             });
         }
-        for descriptor in descriptors {
-            descriptor
-                .validate()
-                .map_err(ParameterStoreError::InvalidDefinition)?;
-            if let ParameterKind::Choice { options, .. } = descriptor.kind()
-                && options.len() > limits.max_choices_per_parameter as usize
-            {
-                return Err(ParameterStoreError::ChoicesTooLarge {
-                    parameter: descriptor.key().clone(),
-                    actual: options.len(),
-                    maximum: limits.max_choices_per_parameter,
-                });
-            }
-        }
-        let mut bypass_seen = false;
-        for (index, descriptor) in descriptors.iter().enumerate() {
-            if descriptor.is_bypass() {
-                if bypass_seen {
-                    return Err(ParameterStoreError::InvalidDefinition(
-                        ParameterDefinitionError::DuplicateBypass(descriptor.key().clone()),
-                    ));
-                }
-                bypass_seen = true;
-            }
-            if descriptors[..index]
-                .iter()
-                .any(|previous| previous.key() == descriptor.key())
-            {
-                return Err(ParameterStoreError::InvalidDefinition(
-                    ParameterDefinitionError::DuplicateParameter(descriptor.key().clone()),
-                ));
-            }
-        }
-        let descriptors = descriptors.to_vec();
-        let values = descriptors
+        Ok(Self::from_schema(Arc::new(ParameterSchema::new(
+            descriptors.to_vec(),
+            limits,
+        )?)))
+    }
+
+    pub(crate) fn from_schema(schema: Arc<ParameterSchema>) -> Self {
+        let values = schema
+            .descriptors
             .iter()
             .map(ParameterDescriptor::stored_default)
             .collect();
-        let mut lookup: Vec<_> = (0..descriptors.len()).collect();
-        lookup.sort_unstable_by(|left, right| {
-            descriptors[*left].key().cmp(descriptors[*right].key())
-        });
-        let prepared_endpoints = vec![None; descriptors.len()];
-        Ok(Self {
-            descriptors,
+        let prepared_endpoints = vec![None; schema.descriptors.len()];
+        Self {
+            schema,
             values,
-            lookup,
             prepared_endpoints,
-        })
+        }
     }
 
     /// Return the immutable parameter schema.
     #[must_use]
     pub fn descriptors(&self) -> &[ParameterDescriptor] {
-        &self.descriptors
+        &self.schema.descriptors
     }
 
     /// Resolve a stable key to its dense schema-local runtime index.
@@ -1420,7 +1450,7 @@ impl ParameterStore {
     #[must_use]
     pub fn descriptor(&self, index: ParameterIndex) -> Option<&ParameterDescriptor> {
         let position = usize::try_from(index.get()).ok()?;
-        self.descriptors.get(position)
+        self.schema.descriptors.get(position)
     }
 
     /// Return the current value at one dense schema-local index.
@@ -1465,7 +1495,7 @@ impl ParameterStore {
         let index = self
             .position_for_key(key)
             .ok_or_else(|| ParameterStoreError::UnknownParameter(key.to_owned()))?;
-        let value = self.descriptors[index]
+        let value = self.schema.descriptors[index]
             .canonical_value(value)
             .map_err(|error| ParameterStoreError::InvalidValue {
                 parameter: key.to_owned(),
@@ -1493,6 +1523,7 @@ impl ParameterStore {
         let position = usize::try_from(index.get())
             .map_err(|_| ParameterStoreError::UnknownParameterIndex(index))?;
         let descriptor = self
+            .schema
             .descriptors
             .get(position)
             .ok_or(ParameterStoreError::UnknownParameterIndex(index))?;
@@ -1522,6 +1553,7 @@ impl ParameterStore {
         let position = usize::try_from(index.get())
             .map_err(|_| ParameterEventValueError::UnknownParameter(index))?;
         let descriptor = self
+            .schema
             .descriptors
             .get(position)
             .ok_or(ParameterEventValueError::UnknownParameter(index))?;
@@ -1534,14 +1566,15 @@ impl ParameterStore {
 
     /// Restore all values to their validated defaults.
     pub fn reset(&mut self) {
-        for (value, descriptor) in self.values.iter_mut().zip(self.descriptors.iter()) {
+        for (value, descriptor) in self.values.iter_mut().zip(self.schema.descriptors.iter()) {
             *value = descriptor.stored_default();
         }
     }
 
     /// Iterate over descriptors and current values in declaration order.
     pub fn iter(&self) -> impl Iterator<Item = (&ParameterDescriptor, &ParameterValue)> {
-        self.descriptors
+        self.schema
+            .descriptors
             .iter()
             .zip(self.values.iter().map(|stored| &stored.value))
     }
@@ -1568,9 +1601,9 @@ impl ParameterStore {
         for (event_index, event) in events.iter().enumerate() {
             let position = usize::try_from(event.parameter().get())
                 .ok()
-                .filter(|&position| position < self.descriptors.len())
+                .filter(|&position| position < self.schema.descriptors.len())
                 .ok_or(ParameterAutomationError::UnknownParameter { index: event_index })?;
-            let descriptor = &self.descriptors[position];
+            let descriptor = &self.schema.descriptors[position];
             let (value, coordinate) = match event.change() {
                 ParameterEventChange::Set(value) => (value, None),
                 ParameterEventChange::Linear { value } => (ParameterEventValue::Float(value), None),
@@ -1639,8 +1672,8 @@ impl ParameterStore {
                 if let Some(endpoint) = self.prepared_endpoints[position]
                     && endpoint.event_index == event_index
                 {
-                    let mut value =
-                        self.descriptors[position].value_from_validated_event(endpoint.value);
+                    let mut value = self.schema.descriptors[position]
+                        .value_from_validated_event(endpoint.value);
                     value.source_coordinate = endpoint.coordinate;
                     self.values[position] = value;
                 }
@@ -1659,15 +1692,17 @@ impl ParameterStore {
                     unreachable!("normalized batches complete from prepared endpoints");
                 }
             };
-            self.values[position] = self.descriptors[position].value_from_validated_event(value);
+            self.values[position] =
+                self.schema.descriptors[position].value_from_validated_event(value);
         }
     }
 
     fn position_for_key(&self, key: &str) -> Option<usize> {
-        self.lookup
-            .binary_search_by(|index| self.descriptors[*index].key().as_str().cmp(key))
+        self.schema
+            .lookup
+            .binary_search_by(|index| self.schema.descriptors[*index].key().as_str().cmp(key))
             .ok()
-            .map(|position| self.lookup[position])
+            .map(|position| self.schema.lookup[position])
     }
 }
 

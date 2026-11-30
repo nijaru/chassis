@@ -4,7 +4,7 @@ use std::convert::Infallible;
 
 use chassis_runtime::{
     parameters::{ParameterDescriptor, ParameterValue},
-    runtime::{BoundComponent, Component, InstanceRuntime, Processor},
+    runtime::{BoundComponent, Component, Processor},
     schema::{ComponentId, ComponentSchema, StateSchemaVersion},
     state::{StateDecodeError, StateDocument, StateEntry, StateLimits, StateValue},
 };
@@ -144,7 +144,7 @@ impl Component for NoopComponent {
 #[test]
 fn every_truncated_runtime_load_is_failure_atomic() {
     let component = BoundComponent::new(NoopComponent).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .parameters_mut()
         .set("gain", ParameterValue::Float(1.5))

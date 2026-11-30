@@ -7,7 +7,7 @@ use chassis_runtime::{
         ParameterDescriptor, ParameterKind, ParameterStore, ParameterValue,
     },
     process::{ActivationConfig, ProcessConfig},
-    runtime::{BoundComponent, Component, InstanceRuntime, Processor},
+    runtime::{BoundComponent, Component, Processor},
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::StateEntry,
 };
@@ -58,7 +58,7 @@ fn prepared_mapping_and_text_policy_preserve_plain_state() {
             .is_err()
     );
     let component = BoundComponent::new(Definition(1)).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .parameters_mut()
         .set("trim", ParameterValue::Float(0.25))
@@ -314,7 +314,7 @@ fn runtime_requires_original_binding_for_reactivation() {
     )
     .unwrap();
     let component = BoundComponent::new(Definition(1)).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .activate(&component, config, DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();

@@ -5,8 +5,8 @@ use chassis_runtime::{
     parameters::{ChoiceOption, ParameterDescriptor, ParameterStore},
     process::{ActivationConfig, ProcessBlock},
     runtime::{
-        BoundComponent, Component, ComponentStateError, InstanceRuntime, Process, Processor,
-        StateLoadError, StateValidationError,
+        BoundComponent, Component, ComponentStateError, Process, Processor, StateLoadError,
+        StateValidationError,
     },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::{
@@ -30,6 +30,8 @@ const HISTORICAL_STATE: &[u8] =
 
 static DEFAULT_COUNT: AtomicUsize = AtomicUsize::new(0);
 static SCHEMA_COUNT: AtomicUsize = AtomicUsize::new(0);
+static CUSTOM_DEFAULTS_COUNT: AtomicUsize = AtomicUsize::new(0);
+static VALIDATION_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 struct PolicyProbe<const KIND: u8> {
     custom: Rc<bool>, // Deliberately main-thread-only; the DSP is still Send.
@@ -84,6 +86,9 @@ impl<const KIND: u8> Component for PolicyProbe<KIND> {
         )
     }
     fn default_custom_state(&self) -> Vec<StateEntry> {
+        if KIND == 2 {
+            CUSTOM_DEFAULTS_COUNT.fetch_add(1, Ordering::Relaxed);
+        }
         if KIND == 4 {
             vec![StateEntry::new(
                 format!(
@@ -99,6 +104,9 @@ impl<const KIND: u8> Component for PolicyProbe<KIND> {
         }
     }
     fn validate_custom_state(&self, custom: &[StateEntry]) -> Result<(), ComponentStateError> {
+        if KIND == 2 {
+            VALIDATION_COUNT.fetch_add(1, Ordering::Relaxed);
+        }
         let valid_custom = if KIND == 4 {
             matches!(custom, [entry] if entry.key().starts_with("oversized/") && entry.value() == &StateValue::Boolean(true))
         } else if *self.custom {
@@ -270,7 +278,7 @@ fn unselected_choice_ids_must_fit_the_complete_save_budget() {
     assert_eq!(StateLimits::default().max_total_bytes, LIMIT);
     assert_eq!(StateLimits::default().max_payload_bytes, LIMIT);
     let component = BoundComponent::new(BudgetProbe::<false, { LIMIT + 1 }>).unwrap();
-    let core = InstanceRuntime::for_component(&component).unwrap();
+    let core = component.instantiate();
     assert!(
         core.encode_state(StateLimits::default()).is_ok(),
         "the short default fits"
@@ -363,7 +371,7 @@ fn migrated_custom_state_must_fit_the_save_budget() {
     // Decode, migration, and custom policy admit the semantic candidate; only
     // its deployment save capacity is invalid.
     let component = BoundComponent::new(BudgetProbe::<false, 32>).unwrap();
-    let mut core = chassis_runtime::runtime::InstanceRuntime::for_component(&component).unwrap();
+    let mut core = component.instantiate();
     core.apply_state_bytes(&component, &legacy, StateLimits::default())
         .unwrap();
     assert!(matches!(
@@ -529,7 +537,7 @@ impl RejectedState {
 fn historical_state_migrates_identically_through_runtime_and_clap() {
     let limits = StateLimits::default();
     let component = BoundComponent::new(PolicyProbe::<0>::default()).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .apply_state_bytes(&component, HISTORICAL_STATE, limits)
         .unwrap();
@@ -626,6 +634,8 @@ fn custom_policy_rejection_leaves_both_state_domains_unchanged() {
 fn one_main_thread_definition_owns_defaults_load_and_reactivation() {
     DEFAULT_COUNT.store(0, Ordering::Relaxed);
     SCHEMA_COUNT.store(0, Ordering::Relaxed);
+    CUSTOM_DEFAULTS_COUNT.store(0, Ordering::Relaxed);
+    VALIDATION_COUNT.store(0, Ordering::Relaxed);
     let entry = entry::<2>();
     assert_eq!(DEFAULT_COUNT.load(Ordering::Relaxed), 0);
     let mut plugin = instance(&entry).unwrap();
@@ -655,13 +665,14 @@ fn one_main_thread_definition_owns_defaults_load_and_reactivation() {
     plugin.deactivate(processor);
     assert_eq!(DEFAULT_COUNT.load(Ordering::Relaxed), 1);
     assert_eq!(SCHEMA_COUNT.load(Ordering::Relaxed), 1);
+    assert_eq!(CUSTOM_DEFAULTS_COUNT.load(Ordering::Relaxed), 1);
+    assert_eq!(VALIDATION_COUNT.load(Ordering::Relaxed), 2); // Init and explicit load; not activation.
 }
 
 #[test]
 fn defaults_outside_the_deployment_wire_budget_are_rejected() {
     // Core policy accepts this definition; CLAP must not instantiate a state it
     // cannot save/reopen through its bounded stream.
-    let component = BoundComponent::new(PolicyProbe::<4>::default()).unwrap();
-    assert!(InstanceRuntime::for_component(&component).is_ok());
+    assert!(BoundComponent::new(PolicyProbe::<4>::default()).is_ok());
     assert!(instance(&entry::<4>()).is_err());
 }

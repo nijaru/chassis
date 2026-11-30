@@ -307,9 +307,9 @@ fn pair(store: &ParameterStore) -> (u64, Option<u64>) {
 
 #[test]
 fn normalized_scalar_provenance_is_exact_and_not_a_canonical_inverse() {
-    let mut runtime =
-        InstanceRuntime::for_component(&BoundComponent::new(Definition::default()).unwrap())
-            .unwrap();
+    let mut runtime = BoundComponent::new(Definition::default())
+        .unwrap()
+        .instantiate();
     assert_eq!(
         runtime.parameters().normalized_coordinate(GAIN).unwrap(),
         None
@@ -402,7 +402,7 @@ fn normalized_mutation_and_state_rejection_are_failure_atomic() {
         ..Definition::default()
     })
     .unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .parameters_mut()
         .set_normalized_index(GAIN, 0.5)
@@ -464,7 +464,7 @@ fn normalized_mutation_and_state_rejection_are_failure_atomic() {
 #[test]
 fn completion_invalidates_only_successful_plain_endpoints() {
     let component = BoundComponent::new(Definition::default()).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .parameters_mut()
         .set_normalized_index(GAIN, 0.5)
@@ -519,7 +519,7 @@ fn completion_invalidates_only_successful_plain_endpoints() {
             ..Definition::default()
         })
         .unwrap();
-        let mut failed = InstanceRuntime::for_component(&component).unwrap();
+        let mut failed = component.instantiate();
         failed
             .parameters_mut()
             .set_normalized_index(GAIN, 0.5)
@@ -551,7 +551,7 @@ fn completion_invalidates_only_successful_plain_endpoints() {
 #[test]
 fn loads_clear_desired_provenance_but_frozen_resources_keep_the_first_pair() {
     let component = BoundComponent::new(Definition::default()).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .parameters_mut()
         .set_normalized_index(GAIN, 0.5)
@@ -625,7 +625,7 @@ fn loads_clear_desired_provenance_but_frozen_resources_keep_the_first_pair() {
 #[test]
 fn mapping_configuration_equality_is_semantic_not_pointer_identity() {
     let component = BoundComponent::new(Definition::default()).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     runtime
         .parameters_mut()
         .set_normalized_index(GAIN, 0.5)
@@ -698,7 +698,7 @@ fn reject_invalid_controls(runtime: &mut InstanceRuntime<Dsp>, broken: &mut Para
 
 pub(super) fn qualify() {
     let component = BoundComponent::new(Definition::default()).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     activate(&mut runtime, &component);
     let mut broken = ParameterStore::new(
         Definition {

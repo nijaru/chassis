@@ -20,10 +20,7 @@ use crate::{
         NoteEventPortError,
     },
     midi::MidiEventPortError,
-    parameters::{
-        ParameterEventValueError, ParameterIndex, ParameterStore, ParameterStoreError,
-        ParameterValuesMut,
-    },
+    parameters::{ParameterEventValueError, ParameterIndex, ParameterStore, ParameterValuesMut},
     process::{
         ActivationConfig, ChannelBufferSlice, ProcessBlock, ProcessBlockError, ProcessBufferSource,
         ProcessConfig, ProcessContext,
@@ -41,10 +38,10 @@ pub use preparation::{
 };
 pub use semantic_state::{
     ComponentStateError, StateExportError, StateLoadError, StateValidationError,
+    ValidatedCustomState, ValidatedState,
 };
 
 use audio_buffers::AudioBufferValidation;
-use semantic_state::StateCandidate;
 
 /// Immutable product definition/factory for one Chassis component type.
 ///
@@ -81,7 +78,8 @@ pub trait Component {
     ///
     /// Check required/unknown fields and relationships among custom fields.
     /// The policy must depend only on this candidate and the immutable component
-    /// definition. Defaults, complete loads, and reactivation are checked.
+    /// definition. Defaults and complete replacement candidates are checked at
+    /// admission; activation only consumes state already admitted by this definition.
     /// The default rejects all nonempty custom state.
     ///
     /// Parameters are independently editable: every combination of descriptor-
@@ -294,17 +292,58 @@ impl std::error::Error for ProcessError {
 /// The active runtime retains the schema, not the definition or a borrow of it.
 pub struct BoundComponent<C> {
     definition: C,
-    schema: Arc<ComponentSchema>,
+    defaults: ValidatedState,
 }
 
 impl<C: Component> BoundComponent<C> {
-    /// Capture the immutable schema before creating any instances (off audio).
+    /// Capture the immutable schema and admit complete defaults once, off audio.
     ///
     /// # Errors
-    /// Returns the component's schema error without creating a binding.
-    pub fn new(definition: C) -> Result<Self, ComponentSchemaError> {
-        let schema = Arc::new(definition.schema()?);
-        Ok(Self { definition, schema })
+    /// Rejects an invalid schema or invalid defaults without creating a binding.
+    pub fn new(definition: C) -> Result<Self, ComponentBindError> {
+        let schema = Arc::new(definition.schema().map_err(ComponentBindError::Schema)?);
+        let defaults =
+            ValidatedState::defaults(&definition, schema).map_err(ComponentBindError::Defaults)?;
+        Ok(Self {
+            definition,
+            defaults,
+        })
+    }
+
+    /// Borrow the complete defaults admitted at binding.
+    pub const fn defaults(&self) -> &ValidatedState {
+        &self.defaults
+    }
+
+    /// Create an independent inactive runtime from the validated defaults, off audio.
+    #[must_use]
+    pub fn instantiate(&self) -> InstanceRuntime<C::Processor> {
+        self.runtime_with(self.defaults.custom.clone())
+    }
+
+    /// Create an inactive runtime with an admitted custom payload and descriptor
+    /// base defaults. A deployment can then seed its own coherent control snapshot.
+    ///
+    /// # Errors
+    /// The custom payload must have been admitted by this exact binding.
+    pub fn instantiate_with_custom(
+        &self,
+        custom: ValidatedCustomState,
+    ) -> Result<InstanceRuntime<C::Processor>, StateValidationError> {
+        if !Arc::ptr_eq(&self.defaults.custom.schema, &custom.schema) {
+            return Err(StateValidationError::ComponentBindingMismatch);
+        }
+        Ok(self.runtime_with(custom))
+    }
+
+    fn runtime_with(&self, custom_state: ValidatedCustomState) -> InstanceRuntime<C::Processor> {
+        InstanceRuntime {
+            parameters: self.defaults.parameters.clone(),
+            custom_state,
+            modulation: vec![0.0; self.schema().parameters().len()],
+            gesture_protocol: None,
+            active: None,
+        }
     }
 
     /// Borrow the product's definition, for example to initialize a controller.
@@ -316,33 +355,33 @@ impl<C: Component> BoundComponent<C> {
     /// Borrow the frozen generation shared by this definition and its runtimes.
     #[must_use]
     pub fn schema(&self) -> &ComponentSchema {
-        &self.schema
+        self.defaults.schema()
     }
 }
 
-/// Failure while constructing a durable [`InstanceRuntime`].
+/// Failure while binding a definition and its complete defaults.
 #[derive(Debug)]
-pub enum InstanceRuntimeError {
-    /// The immutable parameter store could not be constructed.
-    InvalidParameters(ParameterStoreError),
-    /// Default complete state failed framework or component validation.
-    InvalidState(StateValidationError),
+pub enum ComponentBindError {
+    /// The immutable schema is invalid.
+    Schema(ComponentSchemaError),
+    /// Complete defaults failed framework or component validation.
+    Defaults(StateValidationError),
 }
 
-impl fmt::Display for InstanceRuntimeError {
+impl fmt::Display for ComponentBindError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidParameters(error) => write!(formatter, "invalid parameters: {error}"),
-            Self::InvalidState(error) => error.fmt(formatter),
+            Self::Schema(error) => write!(formatter, "invalid component schema: {error}"),
+            Self::Defaults(error) => write!(formatter, "invalid component defaults: {error}"),
         }
     }
 }
 
-impl std::error::Error for InstanceRuntimeError {
+impl std::error::Error for ComponentBindError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::InvalidParameters(error) => Some(error),
-            Self::InvalidState(error) => Some(error),
+            Self::Schema(error) => Some(error),
+            Self::Defaults(error) => Some(error),
         }
     }
 }
@@ -360,8 +399,6 @@ pub enum ActivateError<E> {
     UnsupportedAudioIo,
     /// The accepted channel topology could not be represented or its validation scratch allocated.
     AudioChannelCapacity,
-    /// Complete state no longer satisfies component policy after control edits.
-    InvalidState(ComponentStateError),
     /// Product activation failed after the framework configuration was validated.
     Product(E),
 }
@@ -383,7 +420,6 @@ where
             Self::AudioChannelCapacity => {
                 formatter.write_str("could not prepare audio channel validation capacity")
             }
-            Self::InvalidState(error) => write!(formatter, "invalid activation state: {error}"),
             Self::Product(error) => write!(formatter, "product activation failed: {error}"),
         }
     }
@@ -400,7 +436,6 @@ where
             | Self::UnsupportedAudioIo
             | Self::AudioChannelCapacity => None,
             Self::InvalidAudioIo(error) => Some(error),
-            Self::InvalidState(error) => Some(error),
             Self::Product(error) => Some(error),
         }
     }
@@ -526,10 +561,9 @@ pub struct InstanceRuntime<P>
 where
     P: Processor,
 {
-    schema: Arc<ComponentSchema>,
     parameters: ParameterStore,
     modulation: Vec<f64>,
-    custom_state: Vec<StateEntry>,
+    custom_state: ValidatedCustomState,
     gesture_protocol: Option<GestureProtocol>,
     active: Option<ActiveRuntime<P>>,
 }
@@ -547,34 +581,6 @@ impl<P> InstanceRuntime<P>
 where
     P: Processor,
 {
-    /// Construct one inactive runtime from a bound component (off audio).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InstanceRuntimeError`] if parameter or custom defaults cannot
-    /// be admitted. Persistence identity is not required for construction.
-    pub fn for_component<C>(component: &BoundComponent<C>) -> Result<Self, InstanceRuntimeError>
-    where
-        C: Component<Processor = P>,
-    {
-        let schema = Arc::clone(&component.schema);
-        let parameters = ParameterStore::new(schema.parameters())
-            .map_err(InstanceRuntimeError::InvalidParameters)?;
-        let modulation = vec![0.0; schema.parameters().len()];
-        let mut runtime = Self {
-            modulation,
-            schema,
-            parameters,
-            custom_state: Vec::new(),
-            gesture_protocol: None,
-            active: None,
-        };
-        runtime
-            .initialize_state(component.definition())
-            .map_err(InstanceRuntimeError::InvalidState)?;
-        Ok(runtime)
-    }
-
     /// Return the desired held global amount, independently of durable base state.
     ///
     /// Amounts survive reset, reactivation, and state load, but are never saved.
@@ -614,31 +620,31 @@ where
     /// Return the immutable validated component schema owned by this instance.
     #[must_use]
     pub fn schema(&self) -> &ComponentSchema {
-        &self.schema
+        &self.custom_state.schema
     }
 
     /// Return the immutable validated audio-port schema.
     #[must_use]
     pub fn audio_ports(&self) -> &[AudioPortDescriptor] {
-        self.schema.audio_ports()
+        self.schema().audio_ports()
     }
 
     /// Resolve a stable audio-port key to its dense schema-local index.
     #[must_use]
     pub fn audio_port_index(&self, key: &AudioPortKey) -> Option<AudioPortIndex> {
-        self.schema.audio_port_index(key)
+        self.schema().audio_port_index(key)
     }
 
     /// Return the immutable validated event-port schema.
     #[must_use]
     pub fn event_ports(&self) -> &[EventPortDescriptor] {
-        self.schema.event_ports()
+        self.schema().event_ports()
     }
 
     /// Resolve a stable event-port key to the schema-local dense index.
     #[must_use]
     pub fn event_port_index(&self, key: &EventPortKey) -> Option<EventPortIndex> {
-        self.schema.event_port_index(key)
+        self.schema().event_port_index(key)
     }
 
     /// Return durable desired base/control values.
@@ -666,7 +672,7 @@ where
     /// The returned view cannot replace the immutable schema:
     ///
     /// ```compile_fail
-    /// use chassis_runtime::{parameters::ParameterStore, runtime::{BoundComponent, Component, InstanceRuntime, Processor}};
+    /// use chassis_runtime::{parameters::ParameterStore, runtime::{BoundComponent, Component, Processor}};
     /// struct Dsp;
     /// impl Processor for Dsp {}
     /// struct Definition;
@@ -679,7 +685,7 @@ where
     ///     fn activate(&self, _: &chassis_runtime::process::ActivationConfig<'_>, _: &ParameterStore, _: &[chassis_runtime::state::StateEntry]) -> Result<Dsp, Self::ActivationError> { Ok(Dsp) }
     /// }
     /// let definition = BoundComponent::new(Definition).unwrap();
-    /// let mut runtime = InstanceRuntime::<Dsp>::for_component(&definition).unwrap();
+    /// let mut runtime = definition.instantiate();
     /// *runtime.parameters_mut() = ParameterStore::new(&[]).unwrap();
     /// ```
     pub fn parameters_mut(&mut self) -> ParameterValuesMut<'_> {
@@ -693,9 +699,9 @@ where
     /// are not delivered; the embedding owns ordered delivery outside this borrow.
     /// Unused controls add no queue, callback scan or observation work.
     pub fn controls(&mut self) -> ParameterControls<'_> {
-        let protocol = self
-            .gesture_protocol
-            .get_or_insert_with(|| GestureProtocol::new(self.schema.parameters().len()));
+        let protocol = self.gesture_protocol.get_or_insert_with(|| {
+            GestureProtocol::new(self.custom_state.schema.parameters().len())
+        });
         ParameterControls::new(&mut self.parameters, protocol)
     }
 
@@ -720,7 +726,7 @@ where
     /// candidate parameter/custom generation before publishing either half.
     #[must_use]
     pub fn custom_state(&self) -> &[StateEntry] {
-        &self.custom_state
+        self.custom_state.entries()
     }
 
     /// Return whether the instance currently owns an active processor.
@@ -734,7 +740,7 @@ where
     pub fn active_config(&self) -> Option<ActivationConfig<'_>> {
         self.active
             .as_ref()
-            .map(|active| active.config(&self.schema))
+            .map(|active| active.config(self.schema()))
     }
 
     /// Return the activation-owned dense audio configuration when active.
@@ -787,8 +793,7 @@ where
     /// [`ActivateError::ComponentBindingMismatch`] if given a different definition
     /// binding, [`ActivateError::InvalidAudioIo`] for malformed configuration,
     /// [`ActivateError::AudioChannelCapacity`] if topology validation scratch
-    /// cannot be prepared, [`ActivateError::InvalidState`] when component custom
-    /// policy fails, or [`ActivateError::Product`] when product preparation fails.
+    /// cannot be prepared, or [`ActivateError::Product`] when product preparation fails.
     pub fn activate<C>(
         &mut self,
         component: &BoundComponent<C>,
@@ -802,18 +807,15 @@ where
             return Err(ActivateError::AlreadyActive);
         }
 
-        if !Arc::ptr_eq(&self.schema, &component.schema) {
+        if !Arc::ptr_eq(&self.custom_state.schema, &component.defaults.custom.schema) {
             return Err(ActivateError::ComponentBindingMismatch);
         }
         let component = component.definition();
-        component
-            .validate_custom_state(&self.custom_state)
-            .map_err(ActivateError::InvalidState)?;
 
         let resolved_audio = audio_io
-            .resolve(self.schema.audio_ports())
+            .resolve(self.schema().audio_ports())
             .map_err(ActivateError::InvalidAudioIo)?;
-        if !self.schema.audio_io_policy().accepts(audio_io) {
+        if !self.schema().audio_io_policy().accepts(audio_io) {
             return Err(ActivateError::UnsupportedAudioIo);
         }
         let audio_buffers = AudioBufferValidation::new(&resolved_audio)
@@ -822,10 +824,10 @@ where
         let config = ActivationConfig::new(
             process,
             AudioIoConfiguration::new(&audio_ports),
-            &self.schema,
+            self.schema(),
         );
         let processor = component
-            .activate(&config, &self.parameters, &self.custom_state)
+            .activate(&config, &self.parameters, self.custom_state.entries())
             .map_err(ActivateError::Product)?;
         let latency = processor.latency();
         let tail = processor.tail();
@@ -951,14 +953,13 @@ where
         context: ProcessContext<'_>,
         source: &'source mut dyn ProcessBufferSource<S>,
         mut sink: Option<&'source mut dyn EventSink>,
-        mut replacement: Option<(&mut StateCandidate, Install)>,
+        mut replacement: Option<(&mut ValidatedState, Install)>,
     ) -> Result<(), InstanceProcessError>
     where
         P: Process<S>,
         Install: FnOnce(&mut P),
     {
         let Self {
-            schema,
             parameters,
             custom_state,
             gesture_protocol,
@@ -984,8 +985,7 @@ where
             .map_err(InstanceProcessError::InvalidBlock)?;
         audio_buffers.validate(source, resolved_audio, frames)?;
 
-        let config =
-            ActivationConfig::new(*process, AudioIoConfiguration::new(audio_ports), schema);
+        let schema = &custom_state.schema;
         replacement
             .as_mut()
             .map_or(&mut *parameters, |(candidate, _)| &mut candidate.parameters)
@@ -1024,6 +1024,11 @@ where
             Some(frozen) => (&frozen.parameters, frozen.modulation.as_slice()),
             None => (&*parameters, modulation.as_slice()),
         };
+        let config = ActivationConfig::new(
+            *process,
+            AudioIoConfiguration::new(audio_ports),
+            &custom_state.schema,
+        );
         let mut block = ProcessBlock::from_validated(
             &config,
             dsp_parameters,

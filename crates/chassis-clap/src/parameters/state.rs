@@ -1,23 +1,37 @@
 //! Non-realtime complete-state projection. No callback enters this module.
 
-use std::{fmt, mem};
+use std::fmt;
 
 use chassis_runtime::{
-    parameters::ParameterKind,
+    runtime::{StateExportError, ValidatedCustomState, ValidatedState},
     schema::StateIdentity,
-    state::{
-        StateDocument, StateDocumentError, StateEncodeError, StateEntry, StateLimits, StateValue,
-    },
+    state::{StateDocument, StateDocumentError, StateEncodeError, StateEntry, StateLimits},
 };
 
 use super::{ClapStateProjection, publication::PublicationError};
 
 pub(crate) struct PreparedState {
     values: Vec<f64>,
-    custom: Vec<StateEntry>,
+    custom: ValidatedCustomState,
 }
 
 impl ClapStateProjection {
+    /// Capture the payload and the generation that must accompany it.
+    /// A callback never changes the custom epoch. Before starting DSP the
+    /// adapter checks this epoch against the synchronized controls.
+    pub(crate) fn activation_custom(
+        &self,
+    ) -> Result<(ValidatedCustomState, u64), StateProjectionError> {
+        let custom = self
+            .custom
+            .lock()
+            .map_err(|_| StateProjectionError::Poisoned)?;
+        let payload = custom
+            .as_ref()
+            .ok_or(StateProjectionError::MissingDefaults)?;
+        Ok((payload.clone(), self.publication.custom_generation()))
+    }
+
     /// Hold custom ownership stable while reading one completed scalar/epoch
     /// transaction. The lock is released before encoding, stream I/O or host calls.
     pub(crate) fn state_document(
@@ -49,7 +63,11 @@ impl ClapStateProjection {
                 ))
                 .map_err(StateProjectionError::Document)?;
         }
-        for entry in custom.iter() {
+        for entry in custom
+            .as_ref()
+            .into_iter()
+            .flat_map(ValidatedCustomState::entries)
+        {
             document
                 .insert(entry.clone())
                 .map_err(StateProjectionError::Document)?;
@@ -68,94 +86,42 @@ impl ClapStateProjection {
             .map_err(StateProjectionError::Encode)
     }
 
-    // Call only after the component runtime has admitted the complete candidate.
-    // Keep structural checks here for the projection's own schema invariant.
-    pub(crate) fn apply_state(
-        &self,
-        document: &StateDocument,
-        identity: &StateIdentity,
-    ) -> Result<(), StateProjectionError> {
-        self.publish_state(self.prepare_state(document, identity)?)
-            .map(drop)
-    }
-
+    /// Project admitted semantic state into the native publication domain.
+    /// Only the owning component binding supplies this value. The adapter is
+    /// responsible for the deployment budget and native scalar representation.
     pub(crate) fn prepare_state(
         &self,
-        document: &StateDocument,
-        identity: &StateIdentity,
+        state: &ValidatedState,
     ) -> Result<PreparedState, StateProjectionError> {
-        if document.component_id() != identity.component().as_str() {
-            return Err(StateProjectionError::ComponentIdentityMismatch);
+        state
+            .check_wire_budget(StateLimits::default())
+            .map_err(StateProjectionError::Budget)?;
+        let descriptors = state.schema().parameters();
+        if descriptors.len() != self.bindings.len()
+            || !self
+                .bindings
+                .iter()
+                .zip(descriptors)
+                .all(|(binding, descriptor)| &binding.descriptor == descriptor)
+        {
+            return Err(StateProjectionError::BindingMismatch);
         }
-        if document.schema_version() != identity.schema_version().get() {
-            return Err(StateProjectionError::SchemaVersionMismatch);
-        }
-        let limits = StateLimits::default();
-        let mut maximum_encoded_len = document
-            .encoded_len_with_limits(limits)
-            .map_err(StateProjectionError::Encode)?;
-        let mut candidate: Vec<_> = self
+        let values = self
             .bindings
             .iter()
-            .map(super::ClapParameterBinding::default_plain)
-            .collect();
-        let mut custom_candidate = Vec::new();
-        let mut parameter_entries = 0;
-        for entry in document.entries() {
-            let Some(key) = entry.parameter_key() else {
-                custom_candidate.push(entry.clone());
-                continue;
-            };
-            let Some(index) = self.index_for_key(key) else {
-                return Err(StateProjectionError::UnknownParameter(key.to_owned()));
-            };
-            let Some(value) = self.bindings[index].state_plain_value(entry.value()) else {
-                return Err(StateProjectionError::InvalidValue);
-            };
-            // CHSS choice payloads are UTF-8 IDs. Reserve the longest declared
-            // ID, not just the selected one; every independent control value must
-            // remain saveable with this custom payload. Other scalar widths are fixed.
-            if let (ParameterKind::Choice { options, .. }, StateValue::Choice(selected)) =
-                (self.bindings[index].descriptor.kind(), entry.value())
-            {
-                let maximum_payload = options
-                    .iter()
-                    .map(|option| option.id().as_str().len())
-                    .max()
-                    .expect("validated choice domain is nonempty");
-                if maximum_payload > limits.max_payload_bytes {
-                    return Err(StateProjectionError::Encode(
-                        StateEncodeError::PayloadTooLarge {
-                            actual: maximum_payload,
-                            maximum: limits.max_payload_bytes,
-                        },
-                    ));
-                }
-                // state_plain_value admitted this exact ID from the domain above.
-                maximum_encoded_len = maximum_encoded_len
-                    .checked_add(maximum_payload - selected.len())
-                    .ok_or(StateProjectionError::Encode(StateEncodeError::SizeOverflow))?;
-            }
-            candidate[index] = value;
-            parameter_entries += 1;
-        }
-        if parameter_entries != self.bindings.len() {
-            return Err(StateProjectionError::IncompleteParameterState {
-                expected: self.bindings.len(),
-                actual: parameter_entries,
-            });
-        }
-        if maximum_encoded_len > limits.max_total_bytes {
-            return Err(StateProjectionError::Encode(
-                StateEncodeError::TotalSizeTooLarge {
-                    actual: maximum_encoded_len,
-                    maximum: limits.max_total_bytes,
-                },
-            ));
-        }
+            .map(|binding| {
+                let value = state
+                    .parameters()
+                    .get_event_value(binding.index())
+                    .ok_or(StateProjectionError::InvalidValue)?;
+                binding
+                    .plain_value(value)
+                    .ok_or(StateProjectionError::InvalidValue)
+            })
+            .collect::<Result<_, _>>()?;
         Ok(PreparedState {
-            values: candidate,
-            custom: custom_candidate,
+            values,
+            custom: state.custom_state().clone(),
         })
     }
 
@@ -164,19 +130,70 @@ impl ClapStateProjection {
     pub(crate) fn publish_state(
         &self,
         state: PreparedState,
-    ) -> Result<(Vec<f64>, Vec<StateEntry>), StateProjectionError> {
+    ) -> Result<(Vec<f64>, Option<ValidatedCustomState>), StateProjectionError> {
         let mut custom = self
             .custom
             .lock()
             .map_err(|_| StateProjectionError::Poisoned)?;
-        let changed = *custom != state.custom;
+        let previous = custom
+            .as_ref()
+            .map_or(&[][..], ValidatedCustomState::entries);
+        let changed = previous != state.custom.entries();
         // Exhaustion leaves all fields unchanged. While the mutex is held, no
         // save/activation can observe the interval between the atomic transaction
         // and this infallible ownership swap; RT sees only the fixed-width epoch.
         self.publication
             .publish_values_control(&state.values, changed)
             .map_err(StateProjectionError::Publication)?;
-        Ok((state.values, mem::replace(&mut *custom, state.custom)))
+        Ok((state.values, custom.replace(state.custom)))
+    }
+}
+
+#[cfg(test)]
+impl ClapStateProjection {
+    pub(super) fn load_test_state(
+        &self,
+        document: &StateDocument,
+        identity: &StateIdentity,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use chassis_runtime::{
+            parameters::{ParameterDescriptor, ParameterStore},
+            process::ActivationConfig,
+            runtime::{BoundComponent, Component, ComponentStateError, Processor},
+            schema::{ComponentSchema, ComponentSchemaError},
+        };
+        struct TestComponent(Vec<ParameterDescriptor>, StateIdentity);
+        struct NoDsp;
+        impl Processor for NoDsp {}
+        impl Component for TestComponent {
+            type Processor = NoDsp;
+            type ActivationError = std::convert::Infallible;
+            fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
+                ComponentSchema::stereo_effect_with_state(
+                    self.1.component().clone(),
+                    self.1.schema_version(),
+                    self.0.clone(),
+                )
+            }
+            fn validate_custom_state(&self, _: &[StateEntry]) -> Result<(), ComponentStateError> {
+                Ok(())
+            }
+            fn activate(
+                &self,
+                _: &ActivationConfig<'_>,
+                _: &ParameterStore,
+                _: &[StateEntry],
+            ) -> Result<NoDsp, Self::ActivationError> {
+                Ok(NoDsp)
+            }
+        }
+        let definition = BoundComponent::new(TestComponent(
+            self.bindings.iter().map(|b| b.descriptor.clone()).collect(),
+            identity.clone(),
+        ))?;
+        let state = definition.admit_state(document)?;
+        self.publish_state(self.prepare_state(&state)?)?;
+        Ok(())
     }
 }
 
@@ -186,10 +203,9 @@ pub(crate) enum StateProjectionError {
     Encode(StateEncodeError),
     Publication(PublicationError),
     Poisoned,
-    ComponentIdentityMismatch,
-    SchemaVersionMismatch,
-    UnknownParameter(String),
-    IncompleteParameterState { expected: usize, actual: usize },
+    MissingDefaults,
+    Budget(StateExportError),
+    BindingMismatch,
     InvalidValue,
 }
 
@@ -200,17 +216,11 @@ impl fmt::Display for StateProjectionError {
             Self::Encode(error) => write!(formatter, "state could not be encoded: {error}"),
             Self::Publication(error) => error.fmt(formatter),
             Self::Poisoned => formatter.write_str("custom-state ownership is poisoned"),
-            Self::ComponentIdentityMismatch => {
-                formatter.write_str("state has the wrong component identity")
+            Self::MissingDefaults => formatter.write_str("CLAP state has not been initialized"),
+            Self::Budget(error) => error.fmt(formatter),
+            Self::BindingMismatch => {
+                formatter.write_str("state does not match the CLAP parameter binding")
             }
-            Self::SchemaVersionMismatch => {
-                formatter.write_str("state has the wrong schema version")
-            }
-            Self::UnknownParameter(key) => write!(formatter, "state names unknown parameter {key}"),
-            Self::IncompleteParameterState { expected, actual } => write!(
-                formatter,
-                "state contains {actual} parameters but {expected} are required"
-            ),
             Self::InvalidValue => formatter.write_str("state contains an invalid value"),
         }
     }
@@ -220,6 +230,7 @@ impl std::error::Error for StateProjectionError {
         match self {
             Self::Document(error) => Some(error),
             Self::Encode(error) => Some(error),
+            Self::Budget(error) => Some(error),
             Self::Publication(error) => Some(error),
             _ => None,
         }

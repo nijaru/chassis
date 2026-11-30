@@ -174,8 +174,7 @@ fn assert_samples(actual: &[f32], expected: &[f32]) {
 #[test]
 fn note_input_drives_stereo_output_without_audio_input() {
     let component = BoundComponent::new(Instrument).unwrap();
-    let mut runtime: InstanceRuntime<InstrumentProcessor> =
-        InstanceRuntime::for_component(&component).expect("instrument schema is valid");
+    let mut runtime: InstanceRuntime<InstrumentProcessor> = component.instantiate();
 
     assert_eq!(runtime.audio_ports().len(), 1);
     assert_eq!(

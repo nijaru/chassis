@@ -146,7 +146,7 @@ fn run_probe() {
         dropped: AtomicU8::new(0),
     });
     let definition = BoundComponent::new(Definition(Arc::clone(&trace))).unwrap();
-    let mut runtime = InstanceRuntime::for_component(&definition).unwrap();
+    let mut runtime = definition.instantiate();
     let one = NonZeroU32::MIN;
     runtime
         .activate(

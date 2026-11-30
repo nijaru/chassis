@@ -14,8 +14,8 @@ use chassis_runtime::{
     },
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
     runtime::{
-        ActivateError, BoundComponent, Component, InstanceProcessError, InstanceRuntime, Process,
-        Processor,
+        ActivateError, BoundComponent, Component, ComponentBindError, InstanceProcessError,
+        Process, Processor,
     },
 };
 
@@ -106,9 +106,9 @@ fn invalid_event_schema_is_rejected_before_instance_publication() {
 
     assert!(matches!(
         component,
-        Err(chassis_runtime::schema::ComponentSchemaError::EventPorts(
+        Err(ComponentBindError::Schema(chassis_runtime::schema::ComponentSchemaError::EventPorts(
             EventPortSchemaError::DuplicateKey(key)
-        )) if key == INPUT_KEY
+        ))) if key == INPUT_KEY
     ));
 }
 
@@ -119,8 +119,7 @@ fn activation_rejects_another_event_definition() {
         ports: OUTPUT_PORTS,
     })
     .unwrap();
-    let mut runtime =
-        InstanceRuntime::<EventProcessor>::for_component(&original).expect("schema is valid");
+    let mut runtime = original.instantiate();
 
     assert!(matches!(
         runtime.activate(&changed, process_config(), AudioIoConfiguration::new(&[])),
@@ -131,8 +130,7 @@ fn activation_rejects_another_event_definition() {
 #[test]
 fn process_rejects_unknown_note_port_before_product_dsp() {
     let component = BoundComponent::new(EventComponent { ports: INPUT_PORTS }).unwrap();
-    let mut runtime =
-        InstanceRuntime::<EventProcessor>::for_component(&component).expect("schema is valid");
+    let mut runtime = component.instantiate();
     assert_eq!(
         runtime.event_port_index(&INPUT_KEY),
         Some(EventPortIndex::new(0))

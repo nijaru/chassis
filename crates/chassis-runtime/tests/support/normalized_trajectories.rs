@@ -9,7 +9,7 @@ fn instance(mapping: Mapping) -> (BoundComponent<Definition>, InstanceRuntime<Ds
         ..Definition::default()
     })
     .unwrap();
-    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    let mut runtime = component.instantiate();
     activate(&mut runtime, &component);
     (component, runtime)
 }
@@ -342,7 +342,7 @@ fn completion_uses_prepared_endpoints_and_failure_publishes_neither_field() {
             failure,
         })
         .unwrap();
-        let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+        let mut runtime = component.instantiate();
         runtime
             .parameters_mut()
             .set_normalized_index(GAIN, 0.25)

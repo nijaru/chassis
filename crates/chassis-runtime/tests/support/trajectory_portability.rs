@@ -378,7 +378,7 @@ impl Probe {
         fail: bool,
     ) -> Self {
         let component = BoundComponent::new(Effect { curves, fail }).unwrap();
-        let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+        let mut runtime = component.instantiate();
         for (key, value) in ["gain", "other"]
             .into_iter()
             .zip(initial.into_iter().zip(curves).map(|(x, c)| c.map(x)))
@@ -676,7 +676,7 @@ fn completed_state_reopens_in_plain_units_without_the_source_anchor_or_modulatio
         fail: false,
     })
     .unwrap();
-    let mut reopened = InstanceRuntime::for_component(&component).unwrap();
+    let mut reopened = component.instantiate();
     reopened
         .apply_state_bytes(&component, &bytes, StateLimits::default())
         .unwrap();

@@ -134,8 +134,7 @@ fn assert_samples(actual: &[f32], expected: f32) {
 #[test]
 fn distinct_output_buses_are_routed_by_dense_port_identity() {
     let component = BoundComponent::new(MultiOutput).unwrap();
-    let mut runtime: InstanceRuntime<MultiOutputProcessor> =
-        InstanceRuntime::for_component(&component).expect("multi-output schema is valid");
+    let mut runtime: InstanceRuntime<MultiOutputProcessor> = component.instantiate();
     let main = runtime
         .audio_port_index(&MAIN_OUTPUT)
         .expect("main output has a dense runtime index");
