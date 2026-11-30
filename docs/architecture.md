@@ -6,7 +6,7 @@ Chassis is a Rust DSP framework for building audio software. The initial target 
 
 Here, the core DSP engine means component execution and its shared lifecycle/resource machinery, not a device engine, multi-node graph, plugin host, or DAW. Stabilize that bounded surface before expanding into higher layers. Existing CLAP deployment remains a maintained integration and qualification boundary; a full editor, standalone application, or second plugin format is not a prerequisite for core stability.
 
-The broader goal is reusable infrastructure for both cross-platform plug-ins and audio applications. The [application track](roadmap.md#audio-applications) starts by exercising the same DSP through standalone device I/O and offline rendering. Each production layer still needs its own scope, dependency, qualification, and maintenance decision. Graphs, hosting, editor/toolkit integration, and media pipelines need requirements from real applications, not an assumption that Chassis must provide everything they use.
+The broader goal is reusable infrastructure for both cross-platform plug-ins and audio applications. [Both paths](roadmap.md#beyond-the-core--cross-platform-audio-software) share processor execution, state, and timed control semantics. Host and device adapters translate their own clocks, buffers, and lifecycle into that model. Optional composition routes processors and aligns latency without taking over the application timeline or introducing another processor contract. Each production layer still needs its own scope, dependency, qualification, and maintenance decision.
 
 Applications own product algorithms, visual design, documents, and workflows. A DAW can embed Chassis processors without Chassis defining tracks, clips, arrangements, projects, undo, or mixer UX. Chassis is audio-first: bounded observations belong to the core; visualizers and editor adapters may build on them, but a widget toolkit, rendering engine, video pipeline, and audiovisual composition model do not.
 
@@ -17,8 +17,8 @@ Keep DSP kernels lightweight: a filter, ramp, or meter does not need a component
 ```text
 Products / applications
         |
-        +-- deployment and editor integration
-        +-- device / graph / hosting / media infrastructure [possible later]
+        +-- plug-in deployment, device I/O, or offline execution
+        +-- optional editor integration and processor composition
         |
         v
 Format-independent component runtime

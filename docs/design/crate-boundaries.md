@@ -39,7 +39,7 @@ These boundaries preserve future embedding choices; they are not commitments to 
 
 Editor toolkit, device, hosted-plugin, codec, and heavy DSP dependencies must remain optional and must not flow into the format-independent runtime. Graph/scheduling belongs above ordinary component/runtime semantics; it must not introduce a second processor model or DAW document concepts.
 
-If VST3/AU deployment is selected, compare a reviewed wrapper with a native adapter against the supported semantic contract. A native adapter package is justified only when Chassis owns its implementation. A wrapper build target is not a Rust package simply because it exports another format.
+For the VST3 probe, compare a reviewed wrapper with a native adapter against the supported semantic contract. A native adapter package is justified only when Chassis owns its implementation. A wrapper build target is not a Rust package simply because it exports another format.
 
 Common DSP utilities may start as modules. Split them when independent use or optional FFT/resampling/convolution dependencies provide a real boundary. Use mature dependencies rather than duplicating their algorithms merely to fill a package.
 

@@ -1,6 +1,6 @@
 # Current Execution Plan
 
-Finish and qualify the initial DSP core before building higher layers. [Architecture](architecture.md) owns the scope; [roadmap](roadmap.md#core-stability-gates) owns the stability gates and deferred extension decisions; [validation](design/validation.md) owns executed evidence. This plan changes sequencing, not current implementation or support claims. APIs and CHSS bytes remain pre-alpha.
+Qualify the initial DSP core and test its boundaries with small integration probes before committing to production higher layers. [Architecture](architecture.md) owns the scope; [roadmap](roadmap.md#core-stability-gates) owns the stability gates and deferred extension decisions; [validation](design/validation.md) owns executed evidence. This plan changes sequencing, not current implementation or support claims. APIs and CHSS bytes remain pre-alpha.
 
 ## Baseline
 
@@ -82,6 +82,13 @@ The core exit target is an SDK downstream developers can ship against, not merel
 - run the [SDK upgrade rehearsal](design/validation.md#sdk-upgrade-rehearsal) independently of same-revision restore. For the first supported revision, retain the unmodified consumer and component-state fixtures for future candidates. Do not turn pre-alpha revisions into promised baselines;
 - review Rust API and state-format commitments separately. Approving a baseline, version, publication, or commercial terms is a separate decision.
 
-Bounded [VST3](roadmap.md#plug-in-deployment) and [standalone device](roadmap.md#audio-applications) probes can inform core design before compatibility decisions. Neither production deployment work nor application-layer expansion replaces the core gates.
+## 6. Probe both deployment paths
+
+Before freezing the core, use the [conformance DSP](../examples/clap-conformance/dsp) in both a [VST3 probe](roadmap.md#plug-in-deployment) and a [standalone device probe](roadmap.md#audio-applications). This is one portability experiment; neither probe is a supported production adapter yet.
+
+1. Reuse one component definition, input signal, state, and timed control sequence. Use the direct offline render as the reference and keep CLAP as the existing deployment check. Compare state and sample offsets across applicable block partitions. Require exact output where sample representation and operations match; specify tolerances where a path converts samples.
+2. On the plug-in side, review a pinned wrapper and target SDK against the dependency and licensing policies before building. Check the packaged artifact headlessly, then verify representative DAW automation and save/reopen. Trace mismatches to the translation or host boundary before deciding whether a native adapter is needed.
+3. On the application side, qualify one real device stream using an isolated desktop backend. Keep offline rendering independent of the device and wall clock. Check activation negotiation, clock and buffer assumptions, bounded callback behavior, stop and recovery. Keep measurements of underruns and device latency separate from reference output comparisons.
+4. Fix actual shared-contract mismatches at their owner; keep host and device limitations explicit at the edge. Use the resulting evidence to select production routes and a platform matrix, not to declare an API or state freeze.
 
 No product migration, version milestone, publication, or deployment is implied by this plan.

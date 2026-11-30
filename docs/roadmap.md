@@ -86,7 +86,7 @@ Required slices:
 
 ## Core stability gates
 
-Complete these before expanding into higher layers or declaring the initial core stable:
+Complete these before committing to production higher layers or declaring the initial core stable. Bounded integration probes may expose core changes before that decision:
 
 1. **Consistent semantics.** Resolve known admission/state/resource contradictions. Successful framework-generated state must reload under the same schema and component policy. Define how admitted automation, coupled state, desired controls, and applied resources preserve that property; do not repair invalid state silently at save time.
 2. **Portable processing contracts.** Specify trajectory domains and boundary anchors, supported event targeting, layout semantics, offline behavior, and failure transitions. Qualify typed gestures/control origins, observation and echo suppression without a window-system dependency. Use primary format contracts and bounded source-level probes to challenge CLAP-centric assumptions without requiring another production adapter.
@@ -99,32 +99,48 @@ Completeness is relative to this declared boundary, not every future audio capab
 
 ## Beyond the core — cross-platform audio software
 
-Plug-ins and audio applications are two uses of the same DSP core. Each path has its own qualification and maintenance decisions; neither has to wait for the other to cover every workflow. Start with bounded probes to test core assumptions before freezing the API. Add production layers in small slices, without substituting them for the core stability gates.
+Share behavior, not backends. A preset, timed control, and processor activation have the same meaning in a DAW, a standalone app, and an offline renderer. A host callback, a device clock, and a file reader do not need the same API. Build optional layers over the shared runtime instead of a second engine for each workflow.
 
-### Plug-in deployment
+| Layer | In scope | Boundary |
+| --- | --- | --- |
+| Shared runtime | Audio buffers and ports, timed automation and events, state and migration, lifecycle, resource handoff, latency and tail reporting | No plug-in ABI, device API, UI toolkit, or graph required to run one processor |
+| Plug-in deployment | CLAP and VST3 first; Audio Unit for selected macOS hosts; native packaging and editor attachment | Translate host capabilities and lifecycle without duplicating DSP or runtime policy |
+| Application I/O | Desktop audio and MIDI, clock and event timestamp translation, device changes and recovery, sequential offline rendering | Adopt existing backends; keep device and file I/O outside the processor contract |
+| Composition | Heterogeneous processors, serial and parallel audio/event routing, and latency alignment, usable online and offline | Optional layer; no arbitrary feedback, parallel scheduler, or project timeline required |
+| UI integration | Bind controls and meters to an existing toolkit; native editor attachment, resize, and teardown | Product owns the interface; processing works without an editor |
 
-CLAP remains maintained, but CLAP alone does not meet the deployment goal. Qualify VST3 next so authors can ship the same DSP to DAWs that do not load CLAP. Windows and macOS are essential to that deployment target; include Linux where the format and selected hosts can be qualified. Record support by format, OS, architecture, and host rather than calling a successful build cross-platform support.
+### 1. Prove shared semantics before freezing the API
 
-Start with a bounded VST3 probe using the same conformance component. Compare a reviewed CLAP-to-VST3 wrapper with a native projection against actual host behavior: automation timing, layouts and sidechain, state save/reopen, latency changes, and lifecycle failures. Use discrepancies to challenge the core before freezing it, without requiring a production VST3 adapter to finish M4. Select and maintain a route only after reviewing dependencies, redistribution terms, packaging and validator results, and representative real DAW workflows. Keep format-specific limitations outside the shared DSP contract and document unsupported projections explicitly.
+Run one existing conformance component, preset, and timed automation sequence through CLAP, a VST3 probe, a direct offline render, and a real device stream. Compare state, event positions, and rendered output to a reference where capabilities match. Check device deadlines, underruns, and recovery independently of the offline oracle. Keep any format limitation visible; do not add DSP workarounds for adapter differences. The [execution plan](next-runtime-slice.md#6-probe-both-deployment-paths) owns the immediate slice. A bounded probe informs the core gates; a production adapter is not required to complete M4.
 
-Editor attachment and reusable integration with an external toolkit matter for shipping plug-ins with custom interfaces; a Chassis-owned GUI toolkit does not. Evaluate that separately from initial headless VST3 qualification. Audio Unit follows specific macOS host needs.
+### 2. Qualify two usable workflows
 
-### Audio applications
+Document how an independent consumer builds a plug-in and how it builds a standalone instrument or effect. The first supported workflow on either path need not wait for the other path to support every feature. For both, qualify the actual target platform, architecture, and host or device configuration. Target desktop Windows, macOS, and Linux where the selected backends and formats can be exercised; a native build is not host or device evidence.
 
-Aim to support standalone instruments and effects, audio tools, and reusable engine pieces for larger applications such as DAWs. The first application probe should run an existing DSP component through a real desktop audio device and render it offline without a plug-in host. Exercise setup, device or sample-rate changes, and clean stop and recovery; check timing and underruns separately from offline output. Choose and validate backends by OS and device configuration, not by build success alone. Keep device APIs out of the DSP runtime.
+#### Plug-in deployment
 
-Use that work to find which composition, latency alignment, audio/MIDI I/O, and editor integration belong in reusable layers. Larger workloads can then justify a scheduler, plug-in host, or media pipeline. Those are separate design and maintenance decisions, not requirements to build a whole DAW. Applications still own their project formats, workflows, and UI.
+Maintain CLAP and qualify VST3 next so authors can deploy the same DSP in DAWs that do not load CLAP. Try a reviewed CLAP-to-VST3 wrapper first. Use a native projection if the wrapper cannot preserve the required semantics or failure and lifecycle behavior. Test automation timing, layouts and sidechain, state save/reopen, latency changes, and teardown in representative DAWs. Review dependencies, redistribution terms, packaging, and validator results before adopting either route. Add Audio Unit when a selected macOS host workflow requires it. Qualify editor attachment separately from the headless paths.
 
-## Possible directions, not maintenance commitments
+#### Audio applications
+
+Start with one real stream and an offline render that do not require a plug-in host. Test setup, device or sample-rate changes, stop, teardown, and recovery. Add MIDI input/output against a concrete instrument or controller workload; explicitly map timestamps to the device sample timeline. Standalone instruments, tools, and larger engines such as DAWs should be able to compose these layers without giving up control of their own workflows.
+
+### 3. Extract composition from two uses
+
+Exercise an instrument/effect chain and a parallel path with unequal latency in a standalone application and in a plug-in or offline renderer. Factor out routing and latency alignment only once both paths show what they share. Qualify event timing, tail handling, reconfiguration failures, and callback work and allocation bounds. Leave project editing, topology policy, and the application timeline with the caller.
+
+### 4. Set the supported baseline
+
+For each supported workflow, require a clean consumer build, native packaging or device setup, representative real host/device checks, and saved-state and API upgrade checks across an actual SDK change. Declare the supported API, state, compiler, feature, and platform boundaries separately. No version bump, publication, or commercial licensing change follows from passing these gates.
+
+## Later, if a workload calls for it
 
 | Candidate | Decision needed before adoption |
 | --- | --- |
-| More DSP utilities or reviewed FFT/resampling/convolution integration | Which reusable numerical contract is needed, why an existing library is insufficient on its own, and who maintains the integration |
-| Editor/toolkit integration and audio visualization | Supported attachment/threading/teardown and observation needs; core gestures do not require a window system, widget library, or renderer |
-| Audio Unit | Which macOS host workflows justify support beyond CLAP and VST3; wrapper versus native adapter, signing and distribution, and sustained host qualification |
-| Graph execution and PDC | A separate composition/scheduling contract, topology and latency publication, cycle policy, processor-history preservation, and measured execution cost |
-| Plugin hosting | Discovery/crash handling, lifecycle/editor/state integration, third-party failure boundaries and isolation policy |
-| Media, streaming, range rendering and analysis jobs | Seek/history semantics, cache and I/O budgets, underrun policy, cancellation, output integrity and repeatability; not one universal block-processing trait |
+| More DSP utilities or reviewed FFT/resampling/convolution integration | Which reusable numerical contract is missing and whether an existing dependency meets it |
+| Advanced graph scheduling | Bounded topology changes, feedback and cycle policy, processor-history preservation, and measured execution cost |
+| Third-party plug-in hosting | Discovery, loading and failure isolation, lifecycle/editor/state integration; exporting plug-ins does not solve these problems |
+| Media, streaming, range rendering and analysis jobs | Seek/history semantics, cache and I/O budgets, underrun policy, cancellation, and repeatability |
 
 Use mature dependencies where they fit the safety, numerical, and licensing requirements. Add packages only for actual dependency, safety, platform, optionality, or release boundaries. AAX, ARA, network audio, immersive formats, mobile/web/embedded targets, and GPU/ML integrations require separate scope and maintenance decisions; none is implied by a generic core.
 
