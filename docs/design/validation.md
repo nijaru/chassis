@@ -34,6 +34,12 @@ The same code passed 397 all-feature workspace tests, formatting, strict Clippy,
 
 The useful-DSP benchmark passed all 228 preflights at `909ecf9` and `c4db99a`. Same Mac15,9 on AC, macOS 26.7.3 (25G342), Rust 1.98.0/LLVM 22.1.8, thin LTO and 16 codegen units; no concurrent builds or REAPER during timing. The two builds ran old/new/new/old. Median matched p50 ratios were **0.977× bare DSP, 0.980× direct runtime, and 0.985× CLAP**. Repeat differences (median/p95) were 4.81%/13.41% and 2.64%/15.34%, respectively. The result does not establish a speedup or qualify callback tails.
 
+### State admission at the component boundary — 2026-11-30
+
+At `7bd6f9b`, the actual-entry CLAP test observes one definition, one schema capture, one default construction and two validations (initial defaults and an explicit load), across two activations. A direct runtime test seeds an inactive instance from an admitted custom payload without importing its saved scalar values; a separate same-schema binding cannot use that payload. Historical migration, wire-budget rejection, canonical recall, prepared-state swaps, and allocation/reclamation checks pass without changing the CHSS envelope or the Clack pin.
+
+On macOS arm64 with Rust 1.98.0: 398 all-feature workspace tests, strict Clippy and API docs, dependency checks, the native prepared-resource shutdown probe, and native validation and five-second fuzzing of all four CLAP fixtures passed. Separate Cargo roots built that exact revision: the runtime-only example rendered and restored state, and the external CLAP bundle passed 35 validator tests with zero failures or warnings. All 228 useful-DSP equivalence preflights passed against `fc90fa7`. The timing repeats varied more than the between-revision medians (p95 repeat differences above 100%); this run does not establish a throughput change. Final checks were headless; it does not refresh the REAPER evidence.
+
 ## Automated headless gates
 
 ### Rust CI
