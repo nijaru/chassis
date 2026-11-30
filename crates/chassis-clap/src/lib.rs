@@ -41,7 +41,7 @@ use chassis_runtime::{
     automation::ParameterEvents,
     events::NoteEvents,
     process::{ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{Component, InstanceRuntime, Process as ChassisProcess, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, Process as ChassisProcess, Processor},
     schema::ComponentSchema,
     state::StateLimits,
 };
@@ -58,7 +58,10 @@ use clack_extensions::{
     tail::HostTail,
 };
 use clack_plugin::{
-    entry::{DefaultPluginFactory, SinglePluginEntry},
+    entry::prelude::{
+        Entry, EntryFactories, EntryLoadError, HostInfo, PluginFactoryImpl, PluginFactoryWrapper,
+        PluginInstance,
+    },
     events::io::{InputEvents, OutputEvents},
     prelude::{
         Audio, ClapId, Events, HostAudioProcessorHandle, HostMainThreadHandle, HostSharedHandle,
@@ -176,8 +179,87 @@ pub struct ChassisPlugin<C, M = F32Only, D = NoController>(
 /// Single-plugin CLAP entry with an explicit audio precision capability.
 ///
 /// Defaults to [`F32Only`]; use [`F32AndF64`] for a dual-precision export.
-pub type SingleComponentEntry<C, M = F32Only, D = NoController> =
-    SinglePluginEntry<ChassisPlugin<C, M, D>>;
+pub struct SingleComponentEntry<C, M = F32Only, D = NoController> {
+    factory: PluginFactoryWrapper<ComponentFactory<C, M, D>>,
+}
+
+struct ComponentFactory<C, M, D> {
+    descriptor: PluginDescriptor,
+    marker: PhantomData<ChassisPlugin<C, M, D>>,
+}
+
+trait Precision {
+    const F64: bool;
+}
+
+impl Precision for F32Only {
+    const F64: bool = false;
+}
+
+impl Precision for F32AndF64 {
+    const F64: bool = true;
+}
+
+impl<C, M, D> Entry for SingleComponentEntry<C, M, D>
+where
+    C: ClapComponent,
+    M: Precision + 'static,
+    D: ClapController<C> + 'static,
+    ChassisPlugin<C, M, D>:
+        for<'a> Plugin<Shared<'a> = ChassisShared, MainThread<'a> = ChassisMainThread<'a, C, D>>,
+{
+    fn new(_: Option<&std::ffi::CStr>) -> Result<Self, EntryLoadError> {
+        Ok(Self {
+            factory: PluginFactoryWrapper::new(ComponentFactory {
+                descriptor: C::CLAP_DESCRIPTOR.into_plugin_descriptor(),
+                marker: PhantomData,
+            }),
+        })
+    }
+
+    fn declare_factories<'a>(&'a self, builder: &mut EntryFactories<'a>) {
+        builder.register_factory(&self.factory);
+    }
+}
+
+impl<C, M, D> PluginFactoryImpl for ComponentFactory<C, M, D>
+where
+    C: ClapComponent,
+    M: Precision + 'static,
+    D: ClapController<C> + 'static,
+    ChassisPlugin<C, M, D>:
+        for<'a> Plugin<Shared<'a> = ChassisShared, MainThread<'a> = ChassisMainThread<'a, C, D>>,
+{
+    fn plugin_count(&self) -> u32 {
+        1
+    }
+
+    fn plugin_descriptor(&self, index: u32) -> Option<&PluginDescriptor> {
+        (index == 0).then_some(&self.descriptor)
+    }
+
+    fn create_plugin<'a>(
+        &'a self,
+        host: HostInfo<'a>,
+        plugin_id: &std::ffi::CStr,
+    ) -> Option<PluginInstance<'a>> {
+        if self.descriptor.id()? != plugin_id {
+            return None;
+        }
+        // Clack runs this initializer in plugin.init on the main thread.
+        // Only projections become shared; the definition need not be Send.
+        Some(PluginInstance::new_with_initializer::<
+            ChassisPlugin<C, M, D>,
+            _,
+        >(host, &self.descriptor, |host| {
+            let component = BoundComponent::new(C::default()).map_err(PluginError::from)?;
+            let shared = new_shared::<C, D>(&component)?;
+            Ok((shared, move |shared: &'a ChassisShared| {
+                new_main_thread::<C, D>(component, shared, M::F64, host)
+            }))
+        }))
+    }
+}
 
 #[derive(Default)]
 struct RenderState {
@@ -233,7 +315,7 @@ impl ChassisShared {
 
 /// Main-thread owner of the format-independent Chassis component definition.
 pub struct ChassisMainThread<'host, C, D = NoController> {
-    component: C,
+    component: BoundComponent<C>,
     schema: Arc<ComponentSchema>,
     audio: ClapAudioConfiguration,
     notes: Arc<ClapEventPorts>,
@@ -294,28 +376,6 @@ where
     }
 }
 
-impl<C, D> DefaultPluginFactory for ChassisPlugin<C, F32Only, D>
-where
-    C: ClapComponent,
-    D: ClapController<C>,
-    C::Processor: ChassisProcess<f32> + Send + 'static,
-{
-    fn get_descriptor() -> PluginDescriptor {
-        C::CLAP_DESCRIPTOR.into_plugin_descriptor()
-    }
-
-    fn new_shared(_host: HostSharedHandle) -> Result<ChassisShared, PluginError> {
-        new_shared::<C, D>()
-    }
-
-    fn new_main_thread<'a>(
-        host: HostMainThreadHandle<'a>,
-        shared: &'a ChassisShared,
-    ) -> Result<ChassisMainThread<'a, C, D>, PluginError> {
-        new_main_thread::<C, D>(shared, false, host)
-    }
-}
-
 impl<C, D> Plugin for ChassisPlugin<C, F32AndF64, D>
 where
     C: ClapComponent,
@@ -341,47 +401,12 @@ where
     }
 }
 
-impl<C, D> DefaultPluginFactory for ChassisPlugin<C, F32AndF64, D>
-where
-    C: ClapComponent,
-    D: ClapController<C>,
-    C::Processor: ChassisProcess<f32> + ChassisProcess<f64> + Send + 'static,
-{
-    fn get_descriptor() -> PluginDescriptor {
-        C::CLAP_DESCRIPTOR.into_plugin_descriptor()
-    }
-
-    fn new_shared(_host: HostSharedHandle) -> Result<ChassisShared, PluginError> {
-        new_shared::<C, D>()
-    }
-
-    fn new_main_thread<'a>(
-        host: HostMainThreadHandle<'a>,
-        shared: &'a ChassisShared,
-    ) -> Result<ChassisMainThread<'a, C, D>, PluginError> {
-        new_main_thread::<C, D>(shared, true, host)
-    }
-}
-
-// Every retained definition must admit the original shared generation rather
-// than silently substituting its own defaults.
-fn component_runtime<C: Component>(
-    component: &C,
-    expected_schema: &ComponentSchema,
-) -> Result<InstanceRuntime<C::Processor>, PluginError> {
-    let runtime = InstanceRuntime::for_component(component).map_err(PluginError::from)?;
-    if runtime.schema() != expected_schema {
-        return Err(PluginError::Message("CLAP component schema changed"));
-    }
-    Ok(runtime)
-}
-
 fn projected_runtime<C: Component>(
-    component: &C,
+    component: &BoundComponent<C>,
     shared: &ChassisShared,
 ) -> Result<(InstanceRuntime<C::Processor>, u64), PluginError> {
     shared.parameters.check_healthy().map_err(sync_error)?;
-    let mut runtime = component_runtime(component, &shared.schema)?;
+    let mut runtime = InstanceRuntime::for_component(component).map_err(PluginError::from)?;
     let identity = shared
         .schema
         .state_identity()
@@ -417,13 +442,12 @@ fn projected_runtime<C: Component>(
     Ok((runtime, custom_generation))
 }
 
-fn new_shared<C, D>() -> Result<ChassisShared, PluginError>
+fn new_shared<C, D>(component: &BoundComponent<C>) -> Result<ChassisShared, PluginError>
 where
     C: ClapComponent,
     D: ClapController<C>,
 {
-    let component = C::default();
-    let runtime = InstanceRuntime::for_component(&component).map_err(PluginError::from)?;
+    let runtime = InstanceRuntime::for_component(component).map_err(PluginError::from)?;
     let schema = runtime.schema().clone();
     let Some(identity) = schema.state_identity() else {
         return Err(PluginError::Message(
@@ -501,6 +525,7 @@ where
 }
 
 fn new_main_thread<'a, C, D>(
+    component: BoundComponent<C>,
     shared: &ChassisShared,
     supports_f64: bool,
     host: HostMainThreadHandle<'a>,
@@ -509,8 +534,6 @@ where
     C: ClapComponent,
     D: ClapController<C>,
 {
-    let component = C::default();
-    projected_runtime(&component, shared)?;
     let mut audio = ClapAudioConfiguration::new(shared.schema.audio_ports(), C::CLAP_AUDIO_PORTS)
         .map_err(PluginError::from)?;
     if !shared.schema.audio_io_policy().accepts(audio.audio_io()) {
@@ -525,7 +548,7 @@ where
         .outbox
         .as_ref()
         .map(|_| {
-            ControllerState::<D>::new::<C>(&component, shared.schema.parameters().len())
+            ControllerState::<D>::new::<C>(component.definition(), shared.schema.parameters().len())
                 .map(RefCell::new)
         })
         .transpose()?;
@@ -882,7 +905,8 @@ where
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let limits = StateLimits::default();
             let encoded = read_bounded_state(input, limits.max_total_bytes)?;
-            let mut candidate = component_runtime(&self.component, &self.schema)?;
+            let mut candidate =
+                InstanceRuntime::for_component(&self.component).map_err(PluginError::from)?;
             candidate
                 .apply_state_bytes(&self.component, &encoded, limits)
                 .map_err(PluginError::from)?;
@@ -1449,8 +1473,13 @@ mod tests {
 
     #[test]
     fn midi2_only_setup_requires_event_capacity_but_no_sysex_capacity() {
-        assert!(new_shared::<UmpOnly<0>, NoController>().is_err());
-        let shared = new_shared::<UmpOnly<1>, NoController>().unwrap();
+        assert!(
+            new_shared::<UmpOnly<0>, NoController>(&BoundComponent::new(UmpOnly::<0>).unwrap())
+                .is_err()
+        );
+        let shared =
+            new_shared::<UmpOnly<1>, NoController>(&BoundComponent::new(UmpOnly::<1>).unwrap())
+                .unwrap();
         let events = [clack_plugin::events::event_types::Midi2Event::new(
             0,
             0,
@@ -1471,7 +1500,12 @@ mod tests {
             admitted.iter().next().unwrap().message(),
             chassis_runtime::midi::MidiMessage::Ump([u32::MAX; 4])
         );
-        assert!(new_shared::<UmpOnly<1025>, NoController>().is_err());
+        assert!(
+            new_shared::<UmpOnly<1025>, NoController>(
+                &BoundComponent::new(UmpOnly::<1025>).unwrap()
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+use chassis_runtime::runtime::BoundComponent;
 use chassis_runtime::{
     parameters::{FloatParameter, ParameterStore, ParameterValue},
     prepared::{PreparationError, PreparedProcessor, PreparedSlot},
@@ -144,12 +145,12 @@ impl Process<f64> for Lookup {
     }
 }
 
-fn activate(runtime: &mut InstanceRuntime<Lookup>, definition: &Definition) {
+fn activate(runtime: &mut InstanceRuntime<Lookup>, definition: &BoundComponent<Definition>) {
     runtime
         .activate(definition, process_config(), DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
 }
-fn runtime(definition: &Definition) -> InstanceRuntime<Lookup> {
+fn runtime(definition: &BoundComponent<Definition>) -> InstanceRuntime<Lookup> {
     let mut runtime = InstanceRuntime::for_component(definition).unwrap();
     activate(&mut runtime, definition);
     runtime
@@ -202,11 +203,11 @@ fn set(offset: u32, value: f64) -> ParameterEvent {
 #[test]
 #[allow(clippy::float_cmp, reason = "table lookup selects exact copied values")]
 fn valid_block_adopts_with_timed_controls_and_reclaims_only_off_callback() {
-    let definition = Definition::default();
+    let definition = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = runtime(&definition);
     let ticket = runtime.begin_preparation().unwrap();
     runtime
-        .stage_prepared(ticket, definition.prepare(&[3.0, 7.0]))
+        .stage_prepared(ticket, definition.definition().prepare(&[3.0, 7.0]))
         .unwrap();
     let heap = HeapProbe::start();
     let invalid = runtime.process::<f64>(2, context(ProcessMode::Realtime, &[]), &mut []);
@@ -230,11 +231,11 @@ fn valid_block_adopts_with_timed_controls_and_reclaims_only_off_callback() {
         runtime.parameters().get("index"),
         Some(&ParameterValue::Float(1.0))
     );
-    assert_eq!(definition.drops.load(Ordering::Relaxed), 0);
+    assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 0);
 
     let ticket = runtime.begin_preparation().unwrap();
     runtime
-        .stage_prepared(ticket, definition.prepare(&[5.0, 9.0]))
+        .stage_prepared(ticket, definition.definition().prepare(&[5.0, 9.0]))
         .unwrap();
     assert_eq!(
         render(&mut runtime, ProcessMode::Realtime, &[]).1,
@@ -243,36 +244,36 @@ fn valid_block_adopts_with_timed_controls_and_reclaims_only_off_callback() {
     let retired = runtime.take_unused_prepared().unwrap();
     assert_eq!(retired.values, [2.0, 4.0]);
     drop(retired);
-    assert_eq!(definition.drops.load(Ordering::Relaxed), 1);
+    assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 1);
     assert_eq!(
         render(&mut runtime, ProcessMode::Realtime, &[]).1,
         [[9.0; 2]; 2]
     );
     assert_eq!(runtime.take_unused_prepared().unwrap().values, [3.0, 7.0]);
     runtime.deactivate().unwrap();
-    assert_eq!(definition.drops.load(Ordering::Relaxed), 3);
+    assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 3);
 }
 
 #[test]
 #[allow(clippy::float_cmp, reason = "values are exact table entries")]
 fn request_replacement_cancellation_and_load_keep_ownership_explicit() {
-    let definition = Definition::default();
+    let definition = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = runtime(&definition);
     let saved = runtime.state_document().unwrap();
     let ticket = runtime.begin_preparation().unwrap();
     let incompatible = runtime
-        .stage_prepared(ticket, definition.prepare(&[3.0]))
+        .stage_prepared(ticket, definition.definition().prepare(&[3.0]))
         .unwrap_err();
     assert_eq!(incompatible.reason, PreparationError::Incompatible);
     assert_eq!(incompatible.resource.values, [3.0]);
 
     let ticket = runtime.begin_preparation().unwrap();
     runtime
-        .stage_prepared(ticket, definition.prepare(&[5.0, 9.0]))
+        .stage_prepared(ticket, definition.definition().prepare(&[5.0, 9.0]))
         .unwrap();
     let ticket = runtime.begin_preparation().unwrap();
     let displaced = runtime
-        .stage_prepared(ticket, definition.prepare(&[6.0, 8.0]))
+        .stage_prepared(ticket, definition.definition().prepare(&[6.0, 8.0]))
         .unwrap()
         .unwrap();
     assert_eq!(displaced.values, [5.0, 9.0]);
@@ -287,7 +288,7 @@ fn request_replacement_cancellation_and_load_keep_ownership_explicit() {
     let foreign_state = StateDocument::new("test.other", 1).unwrap();
     assert!(runtime.apply_state(&definition, &foreign_state).is_err());
     runtime
-        .stage_prepared(ticket, definition.prepare(&[3.0, 7.0]))
+        .stage_prepared(ticket, definition.definition().prepare(&[3.0, 7.0]))
         .unwrap();
     runtime.apply_state(&definition, &saved).unwrap(); // identical, still invalidates the stage
     assert_eq!(
@@ -301,16 +302,16 @@ fn request_replacement_cancellation_and_load_keep_ownership_explicit() {
 #[test]
 #[allow(clippy::float_cmp, reason = "values are exact table entries")]
 fn reset_invalidates_stage_without_reclaiming_and_custom_load_keeps_restart_gate() {
-    let definition = Definition::default();
+    let definition = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = runtime(&definition);
     let ticket = runtime.begin_preparation().unwrap();
     runtime
-        .stage_prepared(ticket, definition.prepare(&[3.0, 7.0]))
+        .stage_prepared(ticket, definition.definition().prepare(&[3.0, 7.0]))
         .unwrap();
     let heap = HeapProbe::start();
     runtime.reset().unwrap();
     heap.assert_empty();
-    assert_eq!(definition.drops.load(Ordering::Relaxed), 0);
+    assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 0);
     assert_eq!(
         render(&mut runtime, ProcessMode::Realtime, &[]).1,
         [[2.0; 2]; 2]
@@ -332,7 +333,7 @@ fn reset_invalidates_stage_without_reclaiming_and_custom_load_keeps_restart_gate
         PreparationError::ReactivationPending
     );
     let rejected = runtime
-        .stage_prepared(ticket, definition.prepare(&[3.0, 7.0]))
+        .stage_prepared(ticket, definition.definition().prepare(&[3.0, 7.0]))
         .unwrap_err();
     assert_eq!(rejected.reason, PreparationError::ReactivationPending);
     assert_eq!(
@@ -363,7 +364,7 @@ fn late_worker_cannot_retarget_new_activation_and_offline_waits_for_selected_res
         Transition::Reactivate,
         Transition::Destroy,
     ] {
-        let definition = Definition::default();
+        let definition = BoundComponent::new(Definition::default()).unwrap();
         let mut runtime = runtime(&definition);
         let ticket = runtime.begin_preparation().unwrap();
         let saved = runtime.state_document().unwrap();
@@ -373,7 +374,7 @@ fn late_worker_cannot_retarget_new_activation_and_offline_waits_for_selected_res
                 let definition = &definition;
                 scope.spawn(move || {
                     wait.recv_timeout(Duration::from_secs(5)).unwrap();
-                    (ticket, definition.prepare(&[3.0, 7.0]))
+                    (ticket, definition.definition().prepare(&[3.0, 7.0]))
                 })
             };
             match transition {
@@ -397,7 +398,7 @@ fn late_worker_cannot_retarget_new_activation_and_offline_waits_for_selected_res
         // An explicit join is the offline barrier, not ProcessMode::Offline.
         let table = std::thread::scope(|scope| {
             scope
-                .spawn(|| definition.prepare(&[6.0, 8.0]))
+                .spawn(|| definition.definition().prepare(&[6.0, 8.0]))
                 .join()
                 .unwrap()
         });
@@ -411,14 +412,15 @@ fn late_worker_cannot_retarget_new_activation_and_offline_waits_for_selected_res
 #[test]
 #[allow(clippy::float_cmp, reason = "values are exact table entries")]
 fn adoption_before_dsp_error_retires_old_table_but_does_not_commit_controls() {
-    let definition = Definition {
+    let definition = BoundComponent::new(Definition {
         fail: true,
         ..Definition::default()
-    };
+    })
+    .unwrap();
     let mut runtime = runtime(&definition);
     let ticket = runtime.begin_preparation().unwrap();
     runtime
-        .stage_prepared(ticket, definition.prepare(&[3.0, 7.0]))
+        .stage_prepared(ticket, definition.definition().prepare(&[3.0, 7.0]))
         .unwrap();
     let (result, output) = render(&mut runtime, ProcessMode::Realtime, &[set(1, 1.0)]);
     assert!(matches!(result, Err(InstanceProcessError::Processor(_))));
@@ -427,7 +429,7 @@ fn adoption_before_dsp_error_retires_old_table_but_does_not_commit_controls() {
         runtime.parameters().get("index"),
         Some(&ParameterValue::Float(0.0))
     );
-    assert_eq!(definition.drops.load(Ordering::Relaxed), 0);
+    assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 0);
     runtime.deactivate().unwrap(); // abandon the failed run and destroy both tables off callback
-    assert_eq!(definition.drops.load(Ordering::Relaxed), 2);
+    assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 2);
 }

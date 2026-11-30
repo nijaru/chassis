@@ -8,7 +8,7 @@ use chassis_runtime::{
     automation::ParameterEvents,
     buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{Component, InstanceRuntime, Process, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, Process, Processor},
     telemetry::F32Telemetry,
 };
 
@@ -103,9 +103,10 @@ fn process_context(frame_count: u32) -> ProcessContext<'static> {
 #[test]
 fn processor_publishes_meter_snapshot_without_owning_display_state() {
     let telemetry = Arc::new(F32Telemetry::new(&[0.0, 0.0]));
-    let component = MeterEffect {
+    let component = BoundComponent::new(MeterEffect {
         telemetry: Arc::clone(&telemetry),
-    };
+    })
+    .unwrap();
     let mut runtime: InstanceRuntime<MeterProcessor> =
         InstanceRuntime::for_component(&component).expect("meter schema is valid");
     runtime

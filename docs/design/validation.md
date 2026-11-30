@@ -523,7 +523,7 @@ Current cases include:
 - `host_latency_audio.rs`: nonzero reported latency matching actual delayed audio;
 - `host_restart.rs`: one processor restart request per activation, immediate successful-state-load restart notification before processing, rejected state without restart, unchanged active latency, and reactivation using published state;
 - `host_active_state_save.rs`: coherent CLAP state save while processing is active;
-- `host_state_policy.rs`: component-owned scalar migrations/validation, atomic load rejection, schema drift, original custom-default preservation, retained-definition policy admission, and deployment wire-budget rejection;
+- `host_state_policy.rs`: component-owned scalar migrations/validation, atomic load rejection, one main-thread definition through init/load/reactivation, and deployment wire-budget rejection;
 - `stream_descriptor.rs`: read-only input/output stream tables, original descriptor/context forwarding, partial transfers, EOF/errors, absent callbacks, safe wrapper replacement and preserved original callbacks;
 - `host_custom_state.rs`: resource-backed complete state through default save, migration/rejection, deferred restart/reset/reversion, active flush, save/reopen, zero-allocation pending callbacks, and a load racing old DSP completion whose accepted modulation survives rejected base completion;
 - `host_reentrancy.rs`: plugin -> host -> plugin main-thread re-entry through parameter-rescan and latency-change callbacks;
@@ -557,7 +557,7 @@ The format-independent proof is split by concern while exercising the same publi
 - `crates/chassis-runtime/tests/automation_runtime.rs`: final typed endpoints retained after successful DSP, equal-offset last-value order, event-free carryover, block-local ramp continuation, canonical encoded state, subsequent control precedence, reactivation, and invalid-batch failure atomicity;
 - `crates/chassis-runtime/tests/modulation.rs`: Float-only explicit opt-in, finite unrestricted amount admission, and clamped finite-overflow composition; `automation_runtime.rs` also covers interleaved base ramps, held lifecycle/state exclusion, and failed mixed-batch atomicity; `semantic_state.rs` covers frozen consumed modulation with desired amounts retained for reactivation;
 - `crates/chassis-runtime/tests/parameter_control.rs`: nonlinear mapping, units/precision, extreme and constant numeric domains, distinct discrete/text rounding, wide-integer rounding, full-width integer text, invalid policy outputs, writer failures, and policy-configuration schema drift;
-- `crates/chassis-runtime/tests/component_schema_runtime.rs`: one coherent schema snapshot, dense lookup, and schema-drift rejection;
+- `crates/chassis-runtime/tests/component_schema_runtime.rs`: one coherent schema snapshot, dense lookup, and rejection of another definition binding;
 - `crates/chassis-runtime/tests/audio_endpoint_runtime.rs`: active/inactive port, direction, channel-range, and dense endpoint legality before product DSP;
 - `crates/chassis-runtime/tests/event_schema_runtime.rs` and `note_runtime.rs`: event-schema authority, dense note-port addressing, wildcard handling, and zero-audio note processing;
 - `crates/chassis-runtime/tests/instrument_runtime.rs`: event-driven instrument with no audio input, output-only stereo process buffers, and sample-positioned note on/off behavior;

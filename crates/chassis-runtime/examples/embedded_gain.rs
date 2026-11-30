@@ -8,7 +8,7 @@ use chassis_runtime::{
     buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
     parameters::{FloatParameter, ParameterDescriptor, ParameterStore, ParameterStoreError},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{Component, InstanceRuntime, Process, ProcessError, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, Process, ProcessError, Processor},
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::{StateEntry, StateLimits},
     transport::TransportSnapshot,
@@ -91,7 +91,7 @@ fn render(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let component = Gain;
+    let component = BoundComponent::new(Gain)?;
     let config = ProcessConfig::new(48_000.0, None, NonZeroU32::new(FRAMES).unwrap(), MAX_EVENTS)?;
     let mut runtime = InstanceRuntime::for_component(&component)?;
     let ports = (

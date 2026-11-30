@@ -5,8 +5,8 @@ use chassis_runtime::{
     parameters::{ChoiceOption, ParameterDescriptor, ParameterStore},
     process::{ActivationConfig, ProcessBlock},
     runtime::{
-        Component, ComponentStateError, InstanceRuntime, Process, Processor, StateLoadError,
-        StateValidationError,
+        BoundComponent, Component, ComponentStateError, InstanceRuntime, Process, Processor,
+        StateLoadError, StateValidationError,
     },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::{
@@ -20,7 +20,8 @@ use clack_host::{
 };
 use std::{
     io::Cursor,
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    rc::Rc,
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 const POLICY_COMPONENT_ID: &str = "com.example.effect";
@@ -28,16 +29,18 @@ const HISTORICAL_STATE: &[u8] =
     include_bytes!("../../chassis-runtime/tests/fixtures/state-v1.chss");
 
 static DEFAULT_COUNT: AtomicUsize = AtomicUsize::new(0);
-static SCHEMA_DRIFT: AtomicBool = AtomicBool::new(false);
+static SCHEMA_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 struct PolicyProbe<const KIND: u8> {
-    custom: bool,
+    custom: Rc<bool>, // Deliberately main-thread-only; the DSP is still Send.
 }
 impl<const KIND: u8> Default for PolicyProbe<KIND> {
     fn default() -> Self {
         Self {
-            custom: matches!(KIND, 1 | 4)
-                || (KIND == 2 && DEFAULT_COUNT.fetch_add(1, Ordering::Relaxed) > 0),
+            custom: Rc::new(
+                matches!(KIND, 1 | 4)
+                    || (KIND == 2 && DEFAULT_COUNT.fetch_add(1, Ordering::Relaxed) == 0),
+            ),
         }
     }
 }
@@ -71,15 +74,13 @@ impl<const KIND: u8> Component for PolicyProbe<KIND> {
     type Processor = PolicyProcessor;
     type ActivationError = std::convert::Infallible;
     fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
-        let default = if KIND == 3 && SCHEMA_DRIFT.load(Ordering::Relaxed) {
-            0.25
-        } else {
-            0.0
-        };
+        if KIND == 2 {
+            SCHEMA_COUNT.fetch_add(1, Ordering::Relaxed);
+        }
         ComponentSchema::stereo_effect_with_state(
             ComponentId::new(POLICY_COMPONENT_ID).unwrap(),
             StateSchemaVersion::new(2),
-            vec![ParameterDescriptor::float("gate", "Gate", 0.0, 1.0, default).unwrap()],
+            vec![ParameterDescriptor::float("gate", "Gate", 0.0, 1.0, 0.0).unwrap()],
         )
     }
     fn default_custom_state(&self) -> Vec<StateEntry> {
@@ -91,7 +92,7 @@ impl<const KIND: u8> Component for PolicyProbe<KIND> {
                 ),
                 StateValue::Boolean(true),
             )]
-        } else if self.custom {
+        } else if *self.custom {
             vec![StateEntry::new("state/flag", StateValue::Boolean(true))]
         } else {
             vec![]
@@ -100,7 +101,7 @@ impl<const KIND: u8> Component for PolicyProbe<KIND> {
     fn validate_custom_state(&self, custom: &[StateEntry]) -> Result<(), ComponentStateError> {
         let valid_custom = if KIND == 4 {
             matches!(custom, [entry] if entry.key().starts_with("oversized/") && entry.value() == &StateValue::Boolean(true))
-        } else if self.custom {
+        } else if *self.custom {
             matches!(custom, [entry] if entry.key() == "state/flag" && entry.value() == &StateValue::Boolean(true))
         } else {
             custom.is_empty()
@@ -268,10 +269,8 @@ fn unselected_choice_ids_must_fit_the_complete_save_budget() {
     const LIMIT: usize = 1024 * 1024;
     assert_eq!(StateLimits::default().max_total_bytes, LIMIT);
     assert_eq!(StateLimits::default().max_payload_bytes, LIMIT);
-    let core = chassis_runtime::runtime::InstanceRuntime::for_component(
-        &BudgetProbe::<false, { LIMIT + 1 }>,
-    )
-    .unwrap();
+    let component = BoundComponent::new(BudgetProbe::<false, { LIMIT + 1 }>).unwrap();
+    let core = InstanceRuntime::for_component(&component).unwrap();
     assert!(
         core.encode_state(StateLimits::default()).is_ok(),
         "the short default fits"
@@ -363,7 +362,7 @@ fn migrated_custom_state_must_fit_the_save_budget() {
     let legacy = budget_document(1, "short", None, 0).encode().unwrap();
     // Decode, migration, and custom policy admit the semantic candidate; only
     // its deployment save capacity is invalid.
-    let component = BudgetProbe::<false, 32>;
+    let component = BoundComponent::new(BudgetProbe::<false, 32>).unwrap();
     let mut core = chassis_runtime::runtime::InstanceRuntime::for_component(&component).unwrap();
     core.apply_state_bytes(&component, &legacy, StateLimits::default())
         .unwrap();
@@ -529,7 +528,7 @@ impl RejectedState {
 #[test]
 fn historical_state_migrates_identically_through_runtime_and_clap() {
     let limits = StateLimits::default();
-    let component = PolicyProbe::<0>::default();
+    let component = BoundComponent::new(PolicyProbe::<0>::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
         .apply_state_bytes(&component, HISTORICAL_STATE, limits)
@@ -624,50 +623,45 @@ fn custom_policy_rejection_leaves_both_state_domains_unchanged() {
 }
 
 #[test]
-fn original_custom_defaults_are_preserved_and_retained_policy_is_enforced() {
-    let mut plugin = instance(&entry::<1>()).unwrap();
+fn one_main_thread_definition_owns_defaults_load_and_reactivation() {
+    DEFAULT_COUNT.store(0, Ordering::Relaxed);
+    SCHEMA_COUNT.store(0, Ordering::Relaxed);
+    let entry = entry::<2>();
+    assert_eq!(DEFAULT_COUNT.load(Ordering::Relaxed), 0);
+    let mut plugin = instance(&entry).unwrap();
     let state = plugin
         .plugin_handle()
         .get_extension::<PluginState>()
         .unwrap();
     let saved = StateDocument::decode(&save(&mut plugin, state)).unwrap();
     assert!(saved.entries().iter().any(|entry| entry.key() == "state/flag" && entry.value() == &StateValue::Boolean(true)));
-    // The retained definition requires a field the original shared generation
-    // lacks. Do not silently substitute its independently constructed defaults.
-    DEFAULT_COUNT.store(0, Ordering::Relaxed);
-    assert!(instance(&entry::<2>()).is_err());
+    let mut replacement = StateDocument::decode(&document(2, "parameter/gate", 0.5)).unwrap();
+    replacement
+        .insert(StateEntry::new("state/flag", StateValue::Boolean(true)))
+        .unwrap();
+    let expected = replacement.encode().unwrap();
+    let config = PluginAudioConfiguration {
+        sample_rate: 48_000.0,
+        min_frames_count: 1,
+        max_frames_count: 64,
+    };
+    let processor = plugin.activate(|_, _| Audio, config).unwrap();
+    state
+        .load(&plugin.plugin_handle(), &mut Cursor::new(&expected))
+        .unwrap();
+    plugin.deactivate(processor);
+    let processor = plugin.activate(|_, _| Audio, config).unwrap();
+    assert_eq!(save(&mut plugin, state), expected);
+    plugin.deactivate(processor);
+    assert_eq!(DEFAULT_COUNT.load(Ordering::Relaxed), 1);
+    assert_eq!(SCHEMA_COUNT.load(Ordering::Relaxed), 1);
 }
 
 #[test]
 fn defaults_outside_the_deployment_wire_budget_are_rejected() {
     // Core policy accepts this definition; CLAP must not instantiate a state it
     // cannot save/reopen through its bounded stream.
-    assert!(
-        chassis_runtime::runtime::InstanceRuntime::for_component(&PolicyProbe::<4>::default())
-            .is_ok()
-    );
+    let component = BoundComponent::new(PolicyProbe::<4>::default()).unwrap();
+    assert!(InstanceRuntime::for_component(&component).is_ok());
     assert!(instance(&entry::<4>()).is_err());
-}
-
-#[test]
-fn component_schema_drift_rejects_load_without_changing_shared_values() {
-    SCHEMA_DRIFT.store(false, Ordering::Relaxed);
-    let entry = entry::<3>();
-    let mut plugin = instance(&entry).unwrap();
-    let state = plugin
-        .plugin_handle()
-        .get_extension::<PluginState>()
-        .unwrap();
-    let before = save(&mut plugin, state);
-    SCHEMA_DRIFT.store(true, Ordering::Relaxed);
-    assert!(
-        state
-            .load(
-                &plugin.plugin_handle(),
-                &mut Cursor::new(document(2, "parameter/gate", 0.5))
-            )
-            .is_err()
-    );
-    assert_eq!(save(&mut plugin, state), before);
-    SCHEMA_DRIFT.store(false, Ordering::Relaxed);
 }

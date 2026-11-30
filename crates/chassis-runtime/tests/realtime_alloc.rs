@@ -28,7 +28,10 @@ use chassis_runtime::{
         ActivationConfig, ChannelBufferSlice, InputEventIndex, InputEventRef, ProcessBlock,
         ProcessConfig, ProcessContext, ProcessMode,
     },
-    runtime::{Component, InstanceProcessError, InstanceRuntime, Process, ProcessError, Processor},
+    runtime::{
+        BoundComponent, Component, InstanceProcessError, InstanceRuntime, Process, ProcessError,
+        Processor,
+    },
     state::{StateDocument, StateLimits},
 };
 
@@ -234,7 +237,7 @@ fn repeated_post_activation_process_calls_do_not_allocate_or_deallocate() {
 }
 
 fn typed_automation_callbacks_do_not_allocate_or_reclaim() {
-    let component = Effect;
+    let component = BoundComponent::new(Effect).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).expect("runtime schema is valid");
     runtime
         .activate(&component, process_config(), DEFAULT_EFFECT_CONFIGURATION)
@@ -343,7 +346,7 @@ fn separate_callbacks_do_not_allocate_or_reclaim<S>()
 where
     S: Copy + From<f32> + std::ops::Mul<Output = S> + PartialEq + std::fmt::Debug,
 {
-    let component = Effect;
+    let component = BoundComponent::new(Effect).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
         .activate(&component, process_config(), DEFAULT_EFFECT_CONFIGURATION)
@@ -430,7 +433,7 @@ where
 fn pending_resource_callbacks_do_not_allocate_or_reclaim() {
     // A retained parameter snapshot owns allocations and choice IDs. Neither
     // frozen callbacks nor ignored automation may reclaim it or touch pending state.
-    let component = resource_state::TableComponent::default();
+    let component = BoundComponent::new(resource_state::TableComponent::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
         .activate(&component, process_config(), DEFAULT_EFFECT_CONFIGURATION)
@@ -573,10 +576,11 @@ impl EventSink for CountingEventSink {
 }
 
 fn mixed_event_callbacks_do_not_allocate_or_reclaim() {
-    let mut runtime = InstanceRuntime::for_component(&EventEcho).unwrap();
+    let component = BoundComponent::new(EventEcho).unwrap();
+    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
         .activate(
-            &EventEcho,
+            &component,
             process_config()
                 .with_max_note_events(2)
                 .with_max_output_note_events(2)

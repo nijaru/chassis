@@ -9,6 +9,9 @@ Component
   immutable component definition / processor factory
   constructs one coherent ComponentSchema
 
+BoundComponent<C>
+  owns the control-side definition and shares its immutable schema generation
+
 ComponentSchema
   semantic state identity/version when identified
   owned-capable audio-port schema
@@ -18,7 +21,7 @@ ComponentSchema
   stable -> dense setup identity resolution
 
 InstanceRuntime<P>
-  owned validated ComponentSchema
+  shared validated ComponentSchema
   durable ParameterStore derived from that schema
   durable validated custom semantic state
   instance-lifetime held external modulation (not persisted)
@@ -69,29 +72,25 @@ The schema/runtime model is now exercised directly by conventional effects, zero
 The preferred format-independent path is:
 
 ```rust,ignore
-let mut runtime = InstanceRuntime::for_component(&component)?;
-runtime.activate(&component, process_config, requested_audio_io)?;
+let bound = BoundComponent::new(component)?;
+let mut runtime = InstanceRuntime::for_component(&bound)?;
+runtime.activate(&bound, process_config, requested_audio_io)?;
 ```
 
-`InstanceRuntime::for_component()` is the only public constructor. It obtains one coherent schema, derives parameter defaults from its descriptors, validates/canonicalizes `Component::default_custom_state()`, and calls `Component::validate_custom_state()` on those entries. Identity-free components follow the same admission without a fabricated persistence ID. The default component policy rejects custom fields; products supporting them validate required/unknown fields and relationships among custom fields. Descriptor-valid parameter combinations remain independently valid with every admitted custom state; [state validity](parameters-state.md#state-validity-closure) owns that contract.
+`BoundComponent::new` captures the component's schema once. `InstanceRuntime::for_component` shares that snapshot, derives parameter defaults from its descriptors, validates/canonicalizes `Component::default_custom_state()`, and calls `Component::validate_custom_state()` on those entries. Identity-free components follow the same admission without a fabricated persistence ID. The default component policy rejects custom fields; products supporting them validate required/unknown fields and relationships among custom fields. Descriptor-valid parameter combinations remain independently valid with every admitted custom state; [state validity](parameters-state.md#state-validity-closure) owns that contract.
 
 Activation then:
 
-1. obtains the component generation's schema;
-2. rejects semantic state identity/version drift;
-3. rejects audio/event/parameter schema or audio-I/O-policy drift;
-4. revalidates custom state through `Component::validate_custom_state()`;
-5. validates the proposed structural audio configuration against the runtime-owned audio schema;
-6. rejects structurally valid configurations not accepted by the schema-owned `AudioIoPolicy`;
-7. resolves accepted stable audio keys to activation-owned dense metadata and owns the configured ports while non-realtime;
-8. constructs `ActivationConfig` from runtime-owned data;
-9. calls the single `Component::activate(config, parameters, custom_state)` preparation hook;
-10. reads `Processor::latency()` and `Processor::tail()` from the successfully constructed processor;
-11. publishes the processor, accepted configuration, resolved endpoint metadata, latency, and initial tail snapshot together as the active child.
+1. checks that the supplied binding owns the runtime's captured schema allocation, not merely an equal schema;
+2. revalidates custom state through `Component::validate_custom_state()`;
+3. validates and resolves the proposed structural I/O configuration against that schema and checks its whole-I/O policy;
+4. prepares channel-validation scratch and constructs `ActivationConfig` from the resolved configuration and captured schema;
+5. calls `Component::activate(config, parameters, custom_state)`;
+6. snapshots latency and tail, then publishes the active child and its accepted configuration together.
 
 Preparation may fail for operational resource/configuration reasons, not to reject an otherwise admitted semantic parameter/custom combination. A failed activation never publishes a partial active child. Executable negative-space coverage verifies failure leaves the runtime inactive, preserves durable state, and permits later successful activation.
 
-The component definition is intentionally not stored inside `InstanceRuntime`; construction, complete loads, and activation borrow it. A deployment may transfer the active runtime/processor without forcing `Component: Send` in core. Component validation/migrations and their boxed `ComponentStateError` payloads stay strictly off callbacks.
+The runtime retains the schema allocation, not the definition or a borrow of it. A deployment may transfer the active runtime and processor without requiring `Component: Send`. Construction, complete loads, prepared-state admission, and activation borrow the binding off audio. The pointer check and reference-count changes are not part of block processing.
 
 ## Semantic state identity
 
@@ -135,7 +134,7 @@ bytes
 
 Any failure leaves live parameter/custom state and restart status unchanged. Typed documents cannot contain non-finite floats or invalid choice identifiers, including migration output.
 
-Complete loads borrow the component and reject schema drift; `state_migrations()` supplies adjacent migrations rather than the loader supplying a separate policy. Defaults are construction input, not missing-field recovery: a current-schema load must remain complete, and migrations explicitly introduce new required fields.
+Complete loads reject a foreign binding before decoding, running migrations, or checking a candidate; `state_migrations()` supplies adjacent migrations rather than the loader supplying a separate policy. Defaults are construction input, not missing-field recovery: a current-schema load must remain complete, and migrations explicitly introduce new required fields.
 
 An ordinary load that changes active custom state moves the first pre-load parameter store and snapshots its consumed modulation off-thread into one activation-owned frozen control projection, then requests reactivation. Until deactivation, `ProcessBlock` receives that projection and no parameter trajectories. Original event bounds/domains are still checked; notes, MIDI, transport, and audio continue. Base events are discarded without durable endpoint completion; accepted modulation endpoints update only the desired held signal for reactivation. Later loads and direct control edits affect saveable desired state only. Reset, repeated loads, and state reversion cannot refresh or release the frozen projection. Deactivation reclaims it with the old resources off-callback; reactivation validates/prepares the latest desired state.
 
@@ -215,7 +214,7 @@ A separate bounded scalar projection retains global modulation across CLAP runti
 
 CLAP projects completed pairs only for parameters touched by base events, rather than replaying automation or publishing unrelated parameters. Publication uses the generation actually synchronized before processing, so newer control/state publication defeats stale completion. The private runtime remains the consumed DSP replica until next-block synchronization; no forward mapping occurs after DSP/tail completion. A changed custom epoch gates parameter synchronization and automation until deactivation; desired replacements remain saveable while old resources continue. An already-running old-generation block may finish and establish the frozen local baseline, but cannot overwrite the replacement. Snapshot contention withholds trajectories for that block without permanently latching the gate. [Parameters/state](parameters-state.md#complete-clap-state-publication) owns the full concurrency contract.
 
-CLAP load runs component-owned migrations/complete validation before publishing a candidate. Shared creation and complete loads enforce the deployment's [save-capacity admission](state-format.md#adapter-behavior). The separately retained definition must admit the original defaults rather than substitute its own. Activation and load reject component schema drift. Unsupported event dialects or unrepresentable port mappings still fail explicitly.
+CLAP load runs component-owned migrations/complete validation before publishing a candidate. Shared creation and complete loads enforce the deployment's [save-capacity admission](state-format.md#adapter-behavior). During plugin init, one main-thread definition supplies the shared defaults and is then retained for load and activation. The shared projection never owns the product definition. Unsupported event dialects or unrepresentable port mappings still fail explicitly.
 
 The optional [CLAP controller](parameters-state.md#bounded-clap-product-controls) and its single value-free gesture owner/outbox live with the instance, not the active runtime. Main-thread admission reserves closure capacity; process/flush drains are bounded and retain refused output. A prepared non-realtime load registers and waits for one in-flight output offer at commit while new audio offers defer. A same-thread offer suspended on the target instance or borrowed controller metadata rejects reentrant load before I/O. No source gate spans foreign calls. Main-thread wake/flush requests occur after mutable metadata borrows are released. Controller panic and terminal publication faults disable the driver and settle reserved Ends, including empty-queue/live-gesture faults; no damaged controller is resumed.
 
@@ -227,8 +226,8 @@ The optional [prepared publisher](runtime-services.md#audio-owned-runtime-one-sh
 
 ## Failure rules
 
-- invalid complete component schema fails at runtime construction;
-- component/runtime schema, audio policy, or state-identity drift fails before product activation;
+- invalid complete component schema fails at binding;
+- a foreign definition binding fails before product activation or state replacement;
 - malformed structural I/O or an unsupported whole-I/O configuration fails before product activation;
 - product activation error remains distinct from framework validation error;
 - failed activation publishes neither processor nor latency/tail metadata;

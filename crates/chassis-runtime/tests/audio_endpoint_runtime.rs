@@ -18,7 +18,9 @@ use chassis_runtime::{
         ActivationConfig, ProcessBlock, ProcessBufferSource, ProcessConfig, ProcessContext,
         ProcessMode,
     },
-    runtime::{Component, InstanceProcessError, InstanceRuntime, Process, Processor},
+    runtime::{
+        BoundComponent, Component, InstanceProcessError, InstanceRuntime, Process, Processor,
+    },
 };
 
 const MAIN_INPUT_INDEX: AudioPortIndex = AudioPortIndex::new(0);
@@ -90,9 +92,10 @@ fn process_context(frame_count: u32) -> ProcessContext<'static> {
 
 fn active_runtime() -> (Arc<AtomicU32>, InstanceRuntime<ProbeProcessor>) {
     let process_calls = Arc::new(AtomicU32::new(0));
-    let component = ProbeComponent {
+    let component = BoundComponent::new(ProbeComponent {
         process_calls: Arc::clone(&process_calls),
-    };
+    })
+    .unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).expect("schema is valid");
     runtime
         .activate(&component, process_config(), DEFAULT_EFFECT_CONFIGURATION)

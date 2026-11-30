@@ -144,10 +144,11 @@ impl Process<f64> for LinkedProcessor {
 }
 
 fn active() -> (InstanceRuntime<LinkedProcessor>, Ports) {
-    let mut runtime = InstanceRuntime::for_component(&LinkedEffect).unwrap();
+    let component = chassis_runtime::runtime::BoundComponent::new(LinkedEffect).unwrap();
+    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
         .activate(
-            &LinkedEffect,
+            &component,
             ProcessConfig::new(
                 48_000.0,
                 NonZeroU32::new(1),

@@ -16,7 +16,7 @@ use chassis_runtime::{
         ActivationConfig, ProcessBlock, ProcessBufferSource, ProcessConfig, ProcessContext,
         ProcessMode,
     },
-    runtime::{Component, InstanceRuntime, Process, ProcessError, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, Process, ProcessError, Processor},
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::StateEntry,
     transport::TransportSnapshot,
@@ -708,7 +708,7 @@ impl<S: Sample, const N: usize, const SC: usize, const INDEPENDENT: bool>
     Trial<S, N, SC, INDEPENDENT>
 {
     fn new(path: Path, frames: u32, count: u32, inplace: bool) -> Self {
-        let component = Effect::<N, SC, INDEPENDENT>;
+        let component = BoundComponent::new(Effect::<N, SC, INDEPENDENT>).unwrap();
         let mut runtime = InstanceRuntime::for_component(&component).unwrap();
         let ports = Ports::new(runtime.schema());
         let backend = match path {

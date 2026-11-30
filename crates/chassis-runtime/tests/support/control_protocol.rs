@@ -4,6 +4,7 @@ use super::*;
 use chassis_runtime::controls::{
     ControlError, ControlNotification as Notice, ControlOrigin, ControlValue as Edit, GestureStatus,
 };
+use chassis_runtime::runtime::BoundComponent;
 
 fn notices(outcome: &chassis_runtime::controls::ControlOutcome) -> Vec<Notice> {
     outcome.notifications().collect()
@@ -11,7 +12,9 @@ fn notices(outcome: &chassis_runtime::controls::ControlOutcome) -> Vec<Notice> {
 
 #[test]
 fn stopped_headless_gesture_observation_and_external_echo_share_one_base() {
-    let mut runtime = InstanceRuntime::for_component(&Definition::default()).unwrap();
+    let mut runtime =
+        InstanceRuntime::for_component(&BoundComponent::new(Definition::default()).unwrap())
+            .unwrap();
     let initial = runtime.control_observation(GAIN).unwrap();
     assert_eq!(initial.value(), ParameterEventValue::Float(0.0));
     assert_eq!(initial.gesture(), GestureStatus::Idle);
@@ -57,7 +60,9 @@ fn stopped_headless_gesture_observation_and_external_echo_share_one_base() {
 
 #[test]
 fn discrete_local_edits_and_external_normalized_input_are_typed() {
-    let mut runtime = InstanceRuntime::for_component(&Definition::default()).unwrap();
+    let mut runtime =
+        InstanceRuntime::for_component(&BoundComponent::new(Definition::default()).unwrap())
+            .unwrap();
     for (parameter, value) in [
         (GAIN, ParameterEventValue::Float(0.75)),
         (BOOL, ParameterEventValue::Boolean(false)),
@@ -109,8 +114,12 @@ fn discrete_local_edits_and_external_normalized_input_are_typed() {
 
 #[test]
 fn protocol_rejection_preserves_values_provenance_and_gesture_authority() {
-    let mut runtime = InstanceRuntime::for_component(&Definition::default()).unwrap();
-    let mut other = InstanceRuntime::for_component(&Definition::default()).unwrap();
+    let mut runtime =
+        InstanceRuntime::for_component(&BoundComponent::new(Definition::default()).unwrap())
+            .unwrap();
+    let mut other =
+        InstanceRuntime::for_component(&BoundComponent::new(Definition::default()).unwrap())
+            .unwrap();
     let (token, _) = runtime.controls().begin(GAIN).unwrap();
     let (foreign, _) = other.controls().begin(GAIN).unwrap();
     let _ = runtime
@@ -170,10 +179,11 @@ fn protocol_rejection_preserves_values_provenance_and_gesture_authority() {
 
 #[test]
 fn invalid_mapping_does_not_begin_a_discrete_edit_or_damage_an_open_gesture() {
-    let component = Definition {
+    let component = BoundComponent::new(Definition {
         mapping: Mapping::Broken,
         ..Definition::default()
-    };
+    })
+    .unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     for coordinate in [0.25, 0.75] {
         assert!(
@@ -205,7 +215,7 @@ fn invalid_mapping_does_not_begin_a_discrete_edit_or_damage_an_open_gesture() {
 
 #[test]
 fn accepted_load_invalidates_changes_but_preserves_matching_end_even_if_identical() {
-    let component = Definition::default();
+    let component = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     let (token, _) = runtime.controls().begin(GAIN).unwrap();
     let _ = runtime
@@ -249,7 +259,7 @@ fn accepted_load_invalidates_changes_but_preserves_matching_end_even_if_identica
 
 #[test]
 fn gesture_lives_across_reset_and_reactivation_without_processor_access() {
-    let component = Definition::default();
+    let component = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     let (token, _) = runtime.controls().begin(GAIN).unwrap();
     let _ = runtime
@@ -281,7 +291,7 @@ fn gesture_lives_across_reset_and_reactivation_without_processor_access() {
 
 #[test]
 fn resource_load_freezes_consumed_controls_not_desired_control_protocol() {
-    let component = Definition::default();
+    let component = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     let (old, _) = runtime.controls().begin(GAIN).unwrap();
     let _ = runtime
@@ -331,7 +341,7 @@ fn resource_load_freezes_consumed_controls_not_desired_control_protocol() {
 
 #[test]
 fn explicit_detach_closes_live_and_stale_gestures_without_another_audio_callback() {
-    let component = Definition::default();
+    let component = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     let (old, _) = runtime.controls().begin(GAIN).unwrap();
     let state = runtime.state_document().unwrap();

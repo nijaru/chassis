@@ -4,7 +4,7 @@ use std::convert::Infallible;
 
 use chassis_runtime::{
     parameters::{ParameterDescriptor, ParameterValue},
-    runtime::{Component, InstanceRuntime, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, Processor},
     schema::{ComponentId, ComponentSchema, StateSchemaVersion},
     state::{StateDecodeError, StateDocument, StateEntry, StateLimits, StateValue},
 };
@@ -143,7 +143,8 @@ impl Component for NoopComponent {
 
 #[test]
 fn every_truncated_runtime_load_is_failure_atomic() {
-    let mut runtime = InstanceRuntime::for_component(&NoopComponent).unwrap();
+    let component = BoundComponent::new(NoopComponent).unwrap();
+    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
         .parameters_mut()
         .set("gain", ParameterValue::Float(1.5))
@@ -159,7 +160,7 @@ fn every_truncated_runtime_load_is_failure_atomic() {
     for length in 0..encoded.len() {
         assert!(
             runtime
-                .apply_state_bytes(&NoopComponent, &encoded[..length], StateLimits::default(),)
+                .apply_state_bytes(&component, &encoded[..length], StateLimits::default(),)
                 .is_err(),
             "runtime accepted truncated prefix of {length} bytes"
         );
@@ -170,7 +171,7 @@ fn every_truncated_runtime_load_is_failure_atomic() {
     }
 
     runtime
-        .apply_state_bytes(&NoopComponent, &encoded, StateLimits::default())
+        .apply_state_bytes(&component, &encoded, StateLimits::default())
         .expect("complete replacement applies");
     assert_eq!(
         runtime.parameters().get("gain"),

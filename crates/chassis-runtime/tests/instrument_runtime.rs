@@ -19,7 +19,7 @@ use chassis_runtime::{
         NormalizedValue, NoteAddress, NoteEvent, NoteEventKind, NoteEvents,
     },
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{Component, InstanceRuntime, Process, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, Process, Processor},
     schema::ComponentSchema,
 };
 
@@ -173,7 +173,7 @@ fn assert_samples(actual: &[f32], expected: &[f32]) {
 
 #[test]
 fn note_input_drives_stereo_output_without_audio_input() {
-    let component = Instrument;
+    let component = BoundComponent::new(Instrument).unwrap();
     let mut runtime: InstanceRuntime<InstrumentProcessor> =
         InstanceRuntime::for_component(&component).expect("instrument schema is valid");
 

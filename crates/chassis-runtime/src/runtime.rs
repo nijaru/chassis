@@ -5,20 +5,19 @@
 //! and active lifecycle.
 
 use core::{fmt, mem, num::NonZeroU64};
-use std::vec::Vec;
+use std::{sync::Arc, vec::Vec};
 
 use crate::{
     audio::{
-        AudioEndpointError, AudioIoConfiguration, AudioIoConfigurationError, AudioIoPolicyError,
-        AudioPortDescriptor, AudioPortIndex, AudioPortKey, ConfiguredAudioPort,
-        ResolvedAudioIoConfiguration,
+        AudioEndpointError, AudioIoConfiguration, AudioIoConfigurationError, AudioPortDescriptor,
+        AudioPortIndex, AudioPortKey, ConfiguredAudioPort, ResolvedAudioIoConfiguration,
     },
     automation::ParameterEventChange,
     buffer::ChannelBuffer,
     controls::{self, ControlError, ControlObservation, GestureProtocol, ParameterControls},
     events::{
-        EventOutputError, EventPortDescriptor, EventPortIndex, EventPortKey, EventPortSchemaError,
-        EventSink, NoteEventPortError,
+        EventOutputError, EventPortDescriptor, EventPortIndex, EventPortKey, EventSink,
+        NoteEventPortError,
     },
     midi::MidiEventPortError,
     parameters::{
@@ -61,9 +60,9 @@ pub trait Component {
 
     /// Build one coherent immutable component schema for this generation.
     ///
-    /// Schema construction is a setup/control-domain operation. The runtime
-    /// validates and owns the returned snapshot; activation receives that exact
-    /// frozen generation through [`ActivationConfig::schema`].
+    /// Schema construction is a setup/control-domain operation. [`BoundComponent`]
+    /// captures this snapshot once; activation receives that exact frozen generation
+    /// through [`ActivationConfig::schema`].
     ///
     /// # Errors
     ///
@@ -287,41 +286,53 @@ impl std::error::Error for ProcessError {
     }
 }
 
+/// A control-side definition bound to one validated schema generation.
+///
+/// Construct this once, then use it to create, load, and activate its runtimes.
+/// Separate bindings are never interchangeable, even if their schemas compare
+/// equal. Keep definition-owned state policy immutable for the binding's lifetime.
+/// The active runtime retains the schema, not the definition or a borrow of it.
+pub struct BoundComponent<C> {
+    definition: C,
+    schema: Arc<ComponentSchema>,
+}
+
+impl<C: Component> BoundComponent<C> {
+    /// Capture the immutable schema before creating any instances (off audio).
+    ///
+    /// # Errors
+    /// Returns the component's schema error without creating a binding.
+    pub fn new(definition: C) -> Result<Self, ComponentSchemaError> {
+        let schema = Arc::new(definition.schema()?);
+        Ok(Self { definition, schema })
+    }
+
+    /// Borrow the product's definition, for example to initialize a controller.
+    #[must_use]
+    pub const fn definition(&self) -> &C {
+        &self.definition
+    }
+
+    /// Borrow the frozen generation shared by this definition and its runtimes.
+    #[must_use]
+    pub fn schema(&self) -> &ComponentSchema {
+        &self.schema
+    }
+}
+
 /// Failure while constructing a durable [`InstanceRuntime`].
 #[derive(Debug)]
 pub enum InstanceRuntimeError {
-    /// The component's immutable audio-port schema failed validation.
-    InvalidAudioPorts(AudioIoConfigurationError),
-    /// The component's whole-component audio I/O policy failed validation.
-    InvalidAudioIoPolicy(AudioIoPolicyError),
-    /// The component's immutable parameter schema failed validation.
+    /// The immutable parameter store could not be constructed.
     InvalidParameters(ParameterStoreError),
-    /// The component's immutable event-port schema failed validation.
-    InvalidEventPorts(EventPortSchemaError),
     /// Default complete state failed framework or component validation.
     InvalidState(StateValidationError),
-}
-
-fn runtime_schema_error(error: ComponentSchemaError) -> InstanceRuntimeError {
-    match error {
-        ComponentSchemaError::AudioPorts(error) => InstanceRuntimeError::InvalidAudioPorts(error),
-        ComponentSchemaError::AudioIoPolicy(error) => {
-            InstanceRuntimeError::InvalidAudioIoPolicy(error)
-        }
-        ComponentSchemaError::EventPorts(error) => InstanceRuntimeError::InvalidEventPorts(error),
-        ComponentSchemaError::Parameters(error) => InstanceRuntimeError::InvalidParameters(error),
-    }
 }
 
 impl fmt::Display for InstanceRuntimeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidAudioPorts(error) => write!(formatter, "invalid audio ports: {error}"),
-            Self::InvalidAudioIoPolicy(error) => {
-                write!(formatter, "invalid audio I/O policy: {error}")
-            }
             Self::InvalidParameters(error) => write!(formatter, "invalid parameters: {error}"),
-            Self::InvalidEventPorts(error) => write!(formatter, "invalid event ports: {error}"),
             Self::InvalidState(error) => error.fmt(formatter),
         }
     }
@@ -330,10 +341,7 @@ impl fmt::Display for InstanceRuntimeError {
 impl std::error::Error for InstanceRuntimeError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::InvalidAudioPorts(error) => Some(error),
-            Self::InvalidAudioIoPolicy(error) => Some(error),
             Self::InvalidParameters(error) => Some(error),
-            Self::InvalidEventPorts(error) => Some(error),
             Self::InvalidState(error) => Some(error),
         }
     }
@@ -344,18 +352,8 @@ impl std::error::Error for InstanceRuntimeError {
 pub enum ActivateError<E> {
     /// The instance already owns an active processor.
     AlreadyActive,
-    /// The supplied component's schema itself is invalid.
-    InvalidComponentSchema(ComponentSchemaError),
-    /// The component's audio-port schema no longer matches the instance schema.
-    AudioPortSchemaMismatch,
-    /// The component whole-audio-I/O policy no longer matches the instance schema.
-    AudioIoPolicyMismatch,
-    /// The component parameter schema no longer matches the instance schema.
-    ParameterSchemaMismatch,
-    /// The component event-port schema no longer matches the instance schema.
-    EventPortSchemaMismatch,
-    /// The component semantic state identity/version no longer matches the instance schema.
-    StateIdentityMismatch,
+    /// The supplied definition is not the binding that created the instance.
+    ComponentBindingMismatch,
     /// The proposed whole-component I/O configuration failed structural validation.
     InvalidAudioIo(AudioIoConfigurationError),
     /// The structurally valid I/O configuration is not accepted by component policy.
@@ -375,19 +373,8 @@ where
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::AlreadyActive => formatter.write_str("component instance is already active"),
-            Self::InvalidComponentSchema(error) => {
-                write!(formatter, "component schema is invalid: {error}")
-            }
-            Self::AudioPortSchemaMismatch => formatter
-                .write_str("component audio-port schema does not match its instance runtime"),
-            Self::AudioIoPolicyMismatch => formatter
-                .write_str("component audio I/O policy does not match its instance runtime"),
-            Self::ParameterSchemaMismatch => formatter
-                .write_str("component parameter schema does not match its instance runtime"),
-            Self::EventPortSchemaMismatch => formatter
-                .write_str("component event-port schema does not match its instance runtime"),
-            Self::StateIdentityMismatch => {
-                formatter.write_str("component state identity does not match its instance runtime")
+            Self::ComponentBindingMismatch => {
+                formatter.write_str("component binding did not create this instance")
             }
             Self::InvalidAudioIo(error) => write!(formatter, "invalid audio I/O: {error}"),
             Self::UnsupportedAudioIo => {
@@ -409,14 +396,9 @@ where
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::AlreadyActive
-            | Self::AudioPortSchemaMismatch
-            | Self::AudioIoPolicyMismatch
-            | Self::ParameterSchemaMismatch
-            | Self::EventPortSchemaMismatch
-            | Self::StateIdentityMismatch
+            | Self::ComponentBindingMismatch
             | Self::UnsupportedAudioIo
             | Self::AudioChannelCapacity => None,
-            Self::InvalidComponentSchema(error) => Some(error),
             Self::InvalidAudioIo(error) => Some(error),
             Self::InvalidState(error) => Some(error),
             Self::Product(error) => Some(error),
@@ -544,7 +526,7 @@ pub struct InstanceRuntime<P>
 where
     P: Processor,
 {
-    schema: ComponentSchema,
+    schema: Arc<ComponentSchema>,
     parameters: ParameterStore,
     modulation: Vec<f64>,
     custom_state: Vec<StateEntry>,
@@ -565,18 +547,17 @@ impl<P> InstanceRuntime<P>
 where
     P: Processor,
 {
-    /// Construct one inactive runtime from a component's coherent immutable schema.
+    /// Construct one inactive runtime from a bound component (off audio).
     ///
     /// # Errors
     ///
-    /// Returns [`InstanceRuntimeError`] if the schema, custom defaults, or
-    /// component validation of the combined defaults fails. Persistence identity
-    /// is not required for construction.
-    pub fn for_component<C>(component: &C) -> Result<Self, InstanceRuntimeError>
+    /// Returns [`InstanceRuntimeError`] if parameter or custom defaults cannot
+    /// be admitted. Persistence identity is not required for construction.
+    pub fn for_component<C>(component: &BoundComponent<C>) -> Result<Self, InstanceRuntimeError>
     where
         C: Component<Processor = P>,
     {
-        let schema = component.schema().map_err(runtime_schema_error)?;
+        let schema = Arc::clone(&component.schema);
         let parameters = ParameterStore::new(schema.parameters())
             .map_err(InstanceRuntimeError::InvalidParameters)?;
         let modulation = vec![0.0; schema.parameters().len()];
@@ -589,7 +570,7 @@ where
             active: None,
         };
         runtime
-            .initialize_state(component)
+            .initialize_state(component.definition())
             .map_err(InstanceRuntimeError::InvalidState)?;
         Ok(runtime)
     }
@@ -632,7 +613,7 @@ where
 
     /// Return the immutable validated component schema owned by this instance.
     #[must_use]
-    pub const fn schema(&self) -> &ComponentSchema {
+    pub fn schema(&self) -> &ComponentSchema {
         &self.schema
     }
 
@@ -685,7 +666,7 @@ where
     /// The returned view cannot replace the immutable schema:
     ///
     /// ```compile_fail
-    /// use chassis_runtime::{parameters::ParameterStore, runtime::{Component, InstanceRuntime, Processor}};
+    /// use chassis_runtime::{parameters::ParameterStore, runtime::{BoundComponent, Component, InstanceRuntime, Processor}};
     /// struct Dsp;
     /// impl Processor for Dsp {}
     /// struct Definition;
@@ -697,7 +678,7 @@ where
     ///     }
     ///     fn activate(&self, _: &chassis_runtime::process::ActivationConfig<'_>, _: &ParameterStore, _: &[chassis_runtime::state::StateEntry]) -> Result<Dsp, Self::ActivationError> { Ok(Dsp) }
     /// }
-    /// let definition = Definition;
+    /// let definition = BoundComponent::new(Definition).unwrap();
     /// let mut runtime = InstanceRuntime::<Dsp>::for_component(&definition).unwrap();
     /// *runtime.parameters_mut() = ParameterStore::new(&[]).unwrap();
     /// ```
@@ -802,15 +783,15 @@ where
     ///
     /// # Errors
     ///
-    /// Returns [`ActivateError::AlreadyActive`] if already active, a schema
-    /// mismatch/error if the supplied component no longer describes this instance
-    /// generation, [`ActivateError::InvalidAudioIo`] for malformed configuration,
+    /// Returns [`ActivateError::AlreadyActive`] if already active,
+    /// [`ActivateError::ComponentBindingMismatch`] if given a different definition
+    /// binding, [`ActivateError::InvalidAudioIo`] for malformed configuration,
     /// [`ActivateError::AudioChannelCapacity`] if topology validation scratch
     /// cannot be prepared, [`ActivateError::InvalidState`] when component custom
     /// policy fails, or [`ActivateError::Product`] when product preparation fails.
     pub fn activate<C>(
         &mut self,
-        component: &C,
+        component: &BoundComponent<C>,
         process: ProcessConfig,
         audio_io: AudioIoConfiguration<'_>,
     ) -> Result<(), ActivateError<C::ActivationError>>
@@ -821,25 +802,10 @@ where
             return Err(ActivateError::AlreadyActive);
         }
 
-        let component_schema = component
-            .schema()
-            .map_err(ActivateError::InvalidComponentSchema)?;
-        if self.schema.state_identity() != component_schema.state_identity() {
-            return Err(ActivateError::StateIdentityMismatch);
+        if !Arc::ptr_eq(&self.schema, &component.schema) {
+            return Err(ActivateError::ComponentBindingMismatch);
         }
-        if self.schema.audio_ports() != component_schema.audio_ports() {
-            return Err(ActivateError::AudioPortSchemaMismatch);
-        }
-        if self.schema.audio_io_policy() != component_schema.audio_io_policy() {
-            return Err(ActivateError::AudioIoPolicyMismatch);
-        }
-        if self.schema.parameters() != component_schema.parameters() {
-            return Err(ActivateError::ParameterSchemaMismatch);
-        }
-        if self.schema.event_ports() != component_schema.event_ports() {
-            return Err(ActivateError::EventPortSchemaMismatch);
-        }
-
+        let component = component.definition();
         component
             .validate_custom_state(&self.custom_state)
             .map_err(ActivateError::InvalidState)?;

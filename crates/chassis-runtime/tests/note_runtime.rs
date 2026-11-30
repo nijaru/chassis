@@ -19,7 +19,7 @@ use chassis_runtime::{
         NormalizedValue, NoteAddress, NoteEvent, NoteEventKind, NoteEvents,
     },
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{Component, InstanceRuntime, Process, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, Process, Processor},
 };
 
 const NOTE_INPUT: EventPortKey = EventPortKey::new("notes.in");
@@ -116,9 +116,10 @@ fn velocity(value: f64) -> NormalizedValue {
 #[test]
 fn zero_audio_processor_receives_bounded_semantic_note_events() {
     let observed_note_ons = Arc::new(AtomicU32::new(0));
-    let component = NoteProbe {
+    let component = BoundComponent::new(NoteProbe {
         observed_note_ons: Arc::clone(&observed_note_ons),
-    };
+    })
+    .unwrap();
     let mut runtime: InstanceRuntime<NoteProbeProcessor> =
         InstanceRuntime::for_component(&component).expect("note probe schema is valid");
     let note_port = runtime

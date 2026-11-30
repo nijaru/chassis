@@ -14,12 +14,6 @@ How should larger observation streams report their capacity outcomes? The transi
 
 Additional event targeting, portable activity/sleep hints, larger observation streams, and richer I/O policies are not automatic core gates. The supported subset must remain explicit; no silent flattening of note identity, MIDI information, source ordering, or labeled layouts.
 
-## Component definition lifetime
-
-Before freezing the authoring API, bind each instance to the definition that admitted its defaults. `InstanceRuntime` currently accepts a component again on load and activation and checks schema equality. An external probe at `68eb3e8` used two definitions of the same Rust type with equal schemas and different immutable validators: loading with the second succeeded, but reactivation with the original rejected the newly stored state. Schema equality cannot establish policy identity.
-
-A candidate is a control-side bound definition and a shared immutable schema-generation token, leaving the active runtime transferable without requiring the component itself to be `Send`. CLAP must derive shared and main-thread state from one definition without moving it onto audio. The pinned Clack exposes `PluginInstance::new_with_initializer` for splitting these owners during CLAP init; evaluate it before changing Clack or adding a thread-safety requirement. A definition should not be interchangeable just because another one declares the same descriptors.
-
 ## Compatibility and extension decisions
 
 When should the provisional API and CHSS envelope become compatibility promises, and what is their supported scope? Define initial versioned fixtures, migration/resource limits and the compatibility policy before release; retain released-schema fixtures thereafter. Cross-format round trips qualify a later selected adapter, not an obligation to implement another format before core stability.

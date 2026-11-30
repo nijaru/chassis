@@ -20,7 +20,7 @@ use chassis_runtime::{
     parameters::ParameterStore,
     prepared::{PreparationError, PreparedProcessor, PreparedSlot},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{Component, InstanceRuntime, Process, ProcessError, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, Process, ProcessError, Processor},
     schema::{ComponentSchema, ComponentSchemaError},
     state::StateEntry,
     transport::TransportSnapshot,
@@ -145,7 +145,7 @@ fn run_probe() {
         owner: thread::current().id(),
         dropped: AtomicU8::new(0),
     });
-    let definition = Definition(Arc::clone(&trace));
+    let definition = BoundComponent::new(Definition(Arc::clone(&trace))).unwrap();
     let mut runtime = InstanceRuntime::for_component(&definition).unwrap();
     let one = NonZeroU32::MIN;
     runtime

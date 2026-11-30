@@ -7,7 +7,7 @@ use chassis_runtime::{
         ParameterDescriptor, ParameterKind, ParameterStore, ParameterValue,
     },
     process::{ActivationConfig, ProcessConfig},
-    runtime::{Component, InstanceRuntime, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, Processor},
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::StateEntry,
 };
@@ -57,7 +57,8 @@ fn prepared_mapping_and_text_policy_preserve_plain_state() {
             .with_control_policy(TrimControl { precision: 1 })
             .is_err()
     );
-    let mut runtime = InstanceRuntime::for_component(&Definition(1)).unwrap();
+    let component = BoundComponent::new(Definition(1)).unwrap();
+    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
         .parameters_mut()
         .set("trim", ParameterValue::Float(0.25))
@@ -304,7 +305,7 @@ impl Component for Definition {
 }
 
 #[test]
-fn frozen_schema_compares_policy_configuration_not_allocation_addresses() {
+fn runtime_requires_original_binding_for_reactivation() {
     let config = ProcessConfig::new(
         48_000.0,
         NonZeroU32::new(1),
@@ -312,14 +313,16 @@ fn frozen_schema_compares_policy_configuration_not_allocation_addresses() {
         0,
     )
     .unwrap();
-    let mut runtime = InstanceRuntime::for_component(&Definition(1)).unwrap();
+    let component = BoundComponent::new(Definition(1)).unwrap();
+    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
-        .activate(&Definition(1), config, DEFAULT_EFFECT_CONFIGURATION)
+        .activate(&component, config, DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
     runtime.deactivate().unwrap();
+    let foreign = BoundComponent::new(Definition(2)).unwrap();
     assert!(
         runtime
-            .activate(&Definition(2), config, DEFAULT_EFFECT_CONFIGURATION)
+            .activate(&foreign, config, DEFAULT_EFFECT_CONFIGURATION)
             .is_err()
     );
 }

@@ -5,7 +5,7 @@ use std::{thread, time::Instant};
 #[test]
 #[allow(clippy::float_cmp, reason = "table entries are exact copied values")]
 fn control_hands_objects_to_an_audio_owned_runtime_and_gets_one_return_per_submission() {
-    let definition = Definition::default();
+    let definition = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = runtime(&definition);
     let mut publisher = runtime.attach_prepared_publisher().unwrap();
     let first = publisher.begin_preparation().unwrap();
@@ -13,7 +13,7 @@ fn control_hands_objects_to_an_audio_owned_runtime_and_gets_one_return_per_submi
     let (report, result) = sync_channel(1);
 
     std::thread::scope(|scope| {
-        let retained = &definition;
+        let retained = definition.definition();
         let prepared = scope.spawn(move || (first, retained.prepare(&[3.0, 7.0])));
         let audio = scope.spawn(move || {
             let mut runtime = runtime;
@@ -44,16 +44,16 @@ fn control_hands_objects_to_an_audio_owned_runtime_and_gets_one_return_per_submi
         assert_eq!(step(), None);
         assert!(publisher.take_return().is_none());
         assert_eq!(step(), Some([[3.0, 7.0]; 2]));
-        assert_eq!(definition.drops.load(Ordering::Relaxed), 0);
+        assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 0);
 
         let superseded = publisher.begin_preparation().unwrap();
         let next = publisher.begin_preparation().unwrap();
         let stale = publisher
-            .try_stage(superseded, definition.prepare(&[0.0, 0.0]))
+            .try_stage(superseded, definition.definition().prepare(&[0.0, 0.0]))
             .unwrap_err();
         assert_eq!(stale.reason, PreparationError::Stale);
         let busy = publisher
-            .try_stage(next, definition.prepare(&[5.0, 9.0]))
+            .try_stage(next, definition.definition().prepare(&[5.0, 9.0]))
             .unwrap_err();
         assert_eq!(busy.reason, PreparationError::Busy);
         let Some(PreparedReturn::Retired(retired)) = publisher.take_return() else {
@@ -70,17 +70,17 @@ fn control_hands_objects_to_an_audio_owned_runtime_and_gets_one_return_per_submi
         assert_eq!(superseded.values, [5.0, 9.0]);
 
         publisher
-            .try_stage(latest, definition.prepare(&[6.0, 8.0]))
+            .try_stage(latest, definition.definition().prepare(&[6.0, 8.0]))
             .unwrap();
         assert_eq!(step(), Some([[8.0; 2]; 2]));
-        assert_eq!(definition.drops.load(Ordering::Relaxed), 0);
+        assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 0);
         let Some(PreparedReturn::Retired(retired_again)) = publisher.take_return() else {
             panic!("the adopted replacement must return the previous active table");
         };
         assert_eq!(retired_again.values, [3.0, 7.0]);
         audio.join().unwrap().deactivate().unwrap();
     });
-    assert_eq!(definition.drops.load(Ordering::Relaxed), 5);
+    assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 5);
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn control_hands_objects_to_an_audio_owned_runtime_and_gets_one_return_per_submi
 fn cancellation_racing_an_admitted_block_preserves_the_receipt_and_active_generation() {
     use std::sync::atomic::AtomicBool;
 
-    let definition = Definition::default();
+    let definition = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = runtime(&definition);
     let mut publisher = runtime.attach_prepared_publisher().unwrap();
     let stop = AtomicBool::new(false);
@@ -109,7 +109,7 @@ fn cancellation_racing_an_admitted_block_preserves_the_receipt_and_active_genera
             let value = f64::from(value);
             let ticket = publisher.begin_preparation().unwrap();
             publisher
-                .try_stage(ticket, definition.prepare(&[value; 2]))
+                .try_stage(ticket, definition.definition().prepare(&[value; 2]))
                 .unwrap();
             publisher.cancel_preparation();
             // No test channel publishes or orders these submissions/returns.
@@ -136,13 +136,13 @@ fn cancellation_racing_an_admitted_block_preserves_the_receipt_and_active_genera
         );
         runtime.deactivate().unwrap();
     });
-    assert_eq!(definition.drops.load(Ordering::Relaxed), 33);
+    assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 33);
 }
 
 #[test]
 #[allow(clippy::float_cmp, reason = "table entries are exact copied values")]
 fn accepted_load_and_reset_invalidate_shared_requests_and_custom_load_closes_the_activation() {
-    let definition = Definition::default();
+    let definition = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = runtime(&definition);
     let saved = runtime.state_document().unwrap();
     let mut publisher = runtime.attach_prepared_publisher().unwrap();
@@ -153,11 +153,11 @@ fn accepted_load_and_reset_invalidate_shared_requests_and_custom_load_closes_the
             .is_err()
     );
     let invalid = publisher
-        .try_stage(ticket, definition.prepare(&[3.0]))
+        .try_stage(ticket, definition.definition().prepare(&[3.0]))
         .unwrap_err();
     assert_eq!(invalid.reason, PreparationError::Incompatible);
     publisher
-        .try_stage(invalid.ticket, definition.prepare(&[3.0, 7.0]))
+        .try_stage(invalid.ticket, definition.definition().prepare(&[3.0, 7.0]))
         .unwrap();
     runtime.apply_state(&definition, &saved).unwrap();
     assert_eq!(
@@ -174,13 +174,13 @@ fn accepted_load_and_reset_invalidate_shared_requests_and_custom_load_closes_the
     runtime.reset().unwrap();
     heap.assert_empty();
     let rejected = publisher
-        .try_stage(ticket, definition.prepare(&[3.0, 7.0]))
+        .try_stage(ticket, definition.definition().prepare(&[3.0, 7.0]))
         .unwrap_err();
     assert_eq!(rejected.reason, PreparationError::Stale);
 
     let ticket = publisher.begin_preparation().unwrap();
     publisher
-        .try_stage(ticket, definition.prepare(&[7.0, 9.0]))
+        .try_stage(ticket, definition.definition().prepare(&[7.0, 9.0]))
         .unwrap();
     let mut bank = StateDocument::new("test.live-table", 1).unwrap();
     bank.insert(StateEntry::parameter("index", StateValue::Float(1.0)))
@@ -231,12 +231,12 @@ fn teardown_reclaims_abandoned_objects_without_another_callback() {
         Stop::QueuedSubmission,
         Stop::UnreadReturn,
     ] {
-        let definition = Definition::default();
+        let definition = BoundComponent::new(Definition::default()).unwrap();
         let mut runtime = runtime(&definition);
         let mut publisher = runtime.attach_prepared_publisher().unwrap();
         let ticket = publisher.begin_preparation().unwrap();
         publisher
-            .try_stage(ticket, definition.prepare(&[3.0, 7.0]))
+            .try_stage(ticket, definition.definition().prepare(&[3.0, 7.0]))
             .unwrap();
         if matches!(stop, Stop::PublisherFirst) {
             drop(publisher);
@@ -245,7 +245,7 @@ fn teardown_reclaims_abandoned_objects_without_another_callback() {
                 render(&mut runtime, ProcessMode::Realtime, &[]).1,
                 [[2.0; 2]; 2]
             );
-            assert_eq!(definition.drops.load(Ordering::Relaxed), 0);
+            assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 0);
             drop(runtime);
         } else {
             if matches!(stop, Stop::UnreadReturn) {
@@ -259,9 +259,9 @@ fn teardown_reclaims_abandoned_objects_without_another_callback() {
                 publisher.begin_preparation().unwrap_err(),
                 PreparationError::Closed
             );
-            assert_eq!(definition.drops.load(Ordering::Relaxed), 1);
+            assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 1);
             drop(publisher);
         }
-        assert_eq!(definition.drops.load(Ordering::Relaxed), 2);
+        assert_eq!(definition.definition().drops.load(Ordering::Relaxed), 2);
     }
 }

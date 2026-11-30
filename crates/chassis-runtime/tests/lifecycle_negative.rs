@@ -13,7 +13,7 @@ use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
     parameters::{ParameterDescriptor, ParameterValue},
     process::{ActivationConfig, ProcessConfig},
-    runtime::{ActivateError, Component, InstanceRuntime, Processor},
+    runtime::{ActivateError, BoundComponent, Component, InstanceRuntime, Processor},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +89,7 @@ fn process_config() -> ProcessConfig {
 #[test]
 fn failed_activation_leaves_runtime_inactive_and_reusable() {
     let activations = Arc::new(AtomicU32::new(0));
-    let component = FailableEffect::new(Arc::clone(&activations));
+    let component = BoundComponent::new(FailableEffect::new(Arc::clone(&activations))).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).expect("runtime schema is valid");
     runtime
         .parameters_mut()

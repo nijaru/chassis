@@ -63,7 +63,9 @@ This maps to Chassis as follows:
 - `ChassisMainThread<C, D>` uses shared references for CLAP extension callbacks; mutable cross-domain projections use atomics/interior synchronization rather than exclusive main-thread borrows;
 - state load and activation may call host extensions synchronously, so those code paths must remain safe if the host immediately re-enters plugin extension discovery.
 
-The in-process host suite now exercises plugin -> host -> plugin re-entry through parameter-rescan and latency-change callbacks in addition to the pinned dependency's own re-entrancy tests.
+The entry uses `PluginInstance::new_with_initializer`, not Clack's separate default-factory constructors. In the pinned `plugin/src/plugin/instance.rs`, `create_plugin` stores the initializer and `init` runs it with the main-thread handle. Clack pins the returned shared projection before calling the second-stage initializer and keeps it with the main-thread state in the wrapper. The closure that carries the bound product definition exists only during init; neither the factory nor the `Send + Sync` projection contains that definition. No vendored code changed.
+
+The in-process host suite exercises this path with a non-`Send` definition and checks single schema construction through load and reactivation. It also covers plugin -> host -> plugin re-entry through parameter-rescan and latency-change callbacks in addition to the pinned dependency's own tests.
 
 ## Buffer boundary — reviewed 2026-10-13
 

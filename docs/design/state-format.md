@@ -177,7 +177,7 @@ CLAP/VST3 stream boundaries can carry canonical Chassis bytes directly through b
 
 Adapters must not create a second persistence authority for the same component semantics.
 
-The CLAP adapter persists complete parameter/custom state. Loads run component-owned adjacent migrations and validation in a temporary runtime before atomic projection; component schema drift is rejected. Original defaults must pass the separately retained definition's policy.
+The CLAP adapter persists complete parameter/custom state. One bound definition admits the original defaults and runs adjacent migrations and validation for each load before atomic projection.
 
 At shared construction and after migration/validation of every load, CLAP also admits the complete candidate against its fixed save budget for **every parameter combination**, not just the selected values. It reserves each choice's longest UTF-8 stable ID alongside the candidate's custom payload, checks per-payload and aggregate wire bounds, and rejects before projection/publication or host notifications. Accepted scalar edits and automation therefore cannot outgrow that budget. A larger custom candidate may be semantically valid yet fail this deployment admission; save neither repairs nor truncates it.
 

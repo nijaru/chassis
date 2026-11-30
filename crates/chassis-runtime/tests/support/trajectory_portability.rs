@@ -17,7 +17,10 @@ use chassis_runtime::{
         ParameterValue,
     },
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{Component, InstanceProcessError, InstanceRuntime, Process, ProcessError, Processor},
+    runtime::{
+        BoundComponent, Component, InstanceProcessError, InstanceRuntime, Process, ProcessError,
+        Processor,
+    },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::{StateEntry, StateLimits},
     transport::TransportSnapshot,
@@ -374,7 +377,7 @@ impl Probe {
         maximum: u32,
         fail: bool,
     ) -> Self {
-        let component = Effect { curves, fail };
+        let component = BoundComponent::new(Effect { curves, fail }).unwrap();
         let mut runtime = InstanceRuntime::for_component(&component).unwrap();
         for (key, value) in ["gain", "other"]
             .into_iter()
@@ -668,10 +671,11 @@ fn completed_state_reopens_in_plain_units_without_the_source_anchor_or_modulatio
         .unwrap();
     assert_eq!(probe.output[0][3].to_bits(), 0.75_f64.to_bits());
     let bytes = probe.runtime.encode_state(StateLimits::default()).unwrap();
-    let component = Effect {
+    let component = BoundComponent::new(Effect {
         curves,
         fail: false,
-    };
+    })
+    .unwrap();
     let mut reopened = InstanceRuntime::for_component(&component).unwrap();
     reopened
         .apply_state_bytes(&component, &bytes, StateLimits::default())

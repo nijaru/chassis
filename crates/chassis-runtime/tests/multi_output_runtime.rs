@@ -15,7 +15,7 @@ use chassis_runtime::{
     automation::ParameterEvents,
     buffer::{ChannelBuffer, OutputEndpoint},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{Component, InstanceRuntime, Process, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, Process, Processor},
     schema::ComponentSchema,
 };
 
@@ -133,7 +133,7 @@ fn assert_samples(actual: &[f32], expected: f32) {
 
 #[test]
 fn distinct_output_buses_are_routed_by_dense_port_identity() {
-    let component = MultiOutput;
+    let component = BoundComponent::new(MultiOutput).unwrap();
     let mut runtime: InstanceRuntime<MultiOutputProcessor> =
         InstanceRuntime::for_component(&component).expect("multi-output schema is valid");
     let main = runtime

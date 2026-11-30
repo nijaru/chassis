@@ -13,8 +13,8 @@ use chassis_runtime::{
     parameters::{ChoiceIndex, ParameterIndex, ParameterStore, ParameterValue},
     process::{ActivationConfig, ProcessConfig, ProcessContext, ProcessMode},
     runtime::{
-        ActivateError, Component, ComponentStateError, InstanceRuntime, InstanceRuntimeError,
-        StateValidationError,
+        ActivateError, BoundComponent, Component, ComponentStateError, InstanceRuntime,
+        InstanceRuntimeError, StateLoadError, StateValidationError,
     },
     state::{StateDocument, StateEntry, StateLimits, StateValue},
 };
@@ -64,7 +64,10 @@ fn render(
     assert_eq!(left.map(f64::to_bits), right.map(f64::to_bits));
     Ok(left)
 }
-fn activate(runtime: &mut InstanceRuntime<TableProcessor>, component: &TableComponent) {
+fn activate(
+    runtime: &mut InstanceRuntime<TableProcessor>,
+    component: &BoundComponent<TableComponent>,
+) {
     runtime
         .activate(component, config(), DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
@@ -73,7 +76,7 @@ fn activate(runtime: &mut InstanceRuntime<TableProcessor>, component: &TableComp
 #[test]
 fn direct_control_state_roundtrips_and_reactivates() {
     for active_before_edit in [false, true] {
-        let component = TableComponent::default();
+        let component = BoundComponent::new(TableComponent::default()).unwrap();
         let mut runtime = InstanceRuntime::for_component(&component).unwrap();
         if active_before_edit {
             activate(&mut runtime, &component);
@@ -109,7 +112,7 @@ fn direct_control_state_roundtrips_and_reactivates() {
 
 #[test]
 fn automated_control_state_roundtrips_and_reactivates() {
-    let component = TableComponent::default();
+    let component = BoundComponent::new(TableComponent::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     activate(&mut runtime, &component);
     assert_eq!(
@@ -153,7 +156,7 @@ fn automated_control_state_roundtrips_and_reactivates() {
 
 #[test]
 fn pending_resources_freeze_consumed_modulation_but_keep_desired_signal() {
-    let component = TableComponent::default();
+    let component = BoundComponent::new(TableComponent::default()).unwrap();
     let index = ParameterIndex::new(0);
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     activate(&mut runtime, &component);
@@ -208,12 +211,13 @@ fn pending_resources_freeze_consumed_modulation_but_keep_desired_signal() {
 
 #[test]
 fn defaults_are_complete_validated_and_do_not_require_persistence_identity() {
-    let component = TableComponent {
+    let component = BoundComponent::new(TableComponent {
         identified: false,
         ..TableComponent::default()
-    };
+    })
+    .unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
-    assert_eq!(runtime.custom_state(), component.defaults);
+    assert_eq!(runtime.custom_state(), component.definition().defaults);
     activate(&mut runtime, &component);
     assert_eq!(
         render(&mut runtime, &[]).unwrap().map(f64::to_bits),
@@ -231,10 +235,11 @@ fn defaults_are_complete_validated_and_do_not_require_persistence_identity() {
         vec![StateEntry::new("", StateValue::Boolean(false))],
         vec![StateEntry::new("state/table", StateValue::Float(f64::NAN))],
     ] {
-        let component = TableComponent {
+        let component = BoundComponent::new(TableComponent {
             defaults,
             ..TableComponent::default()
-        };
+        })
+        .unwrap();
         assert!(matches!(
             InstanceRuntime::for_component(&component),
             Err(InstanceRuntimeError::InvalidState(_))
@@ -244,7 +249,7 @@ fn defaults_are_complete_validated_and_do_not_require_persistence_identity() {
 
 #[test]
 fn complete_replacement_and_component_rejection_are_failure_atomic() {
-    let component = TableComponent::default();
+    let component = BoundComponent::new(TableComponent::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     activate(&mut runtime, &component);
     let before = runtime.state_document().unwrap();
@@ -270,7 +275,7 @@ fn complete_replacement_and_component_rejection_are_failure_atomic() {
 
 #[test]
 fn pending_complete_generation_never_retargets_old_resources_or_accepts_old_endpoints() {
-    let component = TableComponent::default();
+    let component = BoundComponent::new(TableComponent::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     activate(&mut runtime, &component);
     runtime
@@ -361,7 +366,7 @@ fn pending_complete_generation_never_retargets_old_resources_or_accepts_old_endp
 
 #[test]
 fn pending_callbacks_still_validate_original_parameter_events() {
-    let component = TableComponent::default();
+    let component = BoundComponent::new(TableComponent::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     activate(&mut runtime, &component);
     runtime
@@ -388,7 +393,7 @@ fn pending_callbacks_still_validate_original_parameter_events() {
 
 #[test]
 fn component_migrations_and_schema_admission_are_not_loader_policies() {
-    let component = TableComponent::default();
+    let component = BoundComponent::new(TableComponent::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     let current = document(1.0, &[3, 7]);
     let mut legacy = StateDocument::new("test.resource-table", 1).unwrap();
@@ -410,13 +415,14 @@ fn component_migrations_and_schema_admission_are_not_loader_policies() {
         )
         .unwrap();
     assert_eq!(runtime.state_document().unwrap(), current);
-    let drifted = TableComponent {
+    let drifted = BoundComponent::new(TableComponent {
         identified: false,
         ..TableComponent::default()
-    };
+    })
+    .unwrap();
     assert!(matches!(
         runtime.apply_state(&drifted, &current),
-        Err(StateValidationError::ComponentSchemaMismatch)
+        Err(StateValidationError::ComponentBindingMismatch)
     ));
     let foreign = StateDocument::new("foreign.component", 1)
         .unwrap()
@@ -431,15 +437,33 @@ fn component_migrations_and_schema_admission_are_not_loader_policies() {
 }
 
 #[test]
-fn activation_rechecks_custom_policy_without_publishing_resources() {
-    let component = TableComponent::default();
+fn alternate_policy_with_identical_schema_cannot_substitute_for_binding() {
+    let component = BoundComponent::new(TableComponent::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     let before = runtime.state_document().unwrap();
+    let alternate = BoundComponent::new(ScalarOnly).unwrap();
+    assert_eq!(component.schema(), alternate.schema());
+    let alternate_state = InstanceRuntime::for_component(&alternate)
+        .unwrap()
+        .state_document()
+        .unwrap();
     assert!(matches!(
-        runtime.activate(&ScalarOnly, config(), DEFAULT_EFFECT_CONFIGURATION),
-        Err(ActivateError::InvalidState(
-            ComponentStateError::UnsupportedCustomState
+        runtime.apply_state(&alternate, &alternate_state),
+        Err(StateValidationError::ComponentBindingMismatch)
+    ));
+    assert!(matches!(
+        runtime.apply_state_bytes(
+            &alternate,
+            &alternate_state.encode().unwrap(),
+            StateLimits::default()
+        ),
+        Err(StateLoadError::Validation(
+            StateValidationError::ComponentBindingMismatch
         ))
+    ));
+    assert!(matches!(
+        runtime.activate(&alternate, config(), DEFAULT_EFFECT_CONFIGURATION),
+        Err(ActivateError::ComponentBindingMismatch)
     ));
     assert!(!runtime.is_active());
     assert_eq!(runtime.state_document().unwrap(), before);
@@ -475,9 +499,10 @@ impl Component for ScalarOnly {
 }
 #[test]
 fn parameter_only_policy_rejects_custom_state_instead_of_silently_ignoring_it() {
-    let mut runtime = InstanceRuntime::for_component(&ScalarOnly).unwrap();
+    let component = BoundComponent::new(ScalarOnly).unwrap();
+    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
-        .activate(&ScalarOnly, config(), DEFAULT_EFFECT_CONFIGURATION)
+        .activate(&component, config(), DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
     assert_eq!(
         render(&mut runtime, &[]).unwrap().map(f64::to_bits),
@@ -485,7 +510,7 @@ fn parameter_only_policy_rejects_custom_state_instead_of_silently_ignoring_it() 
     );
     let before = runtime.state_document().unwrap();
     assert!(matches!(
-        runtime.apply_state(&ScalarOnly, &document(0.0, &[2])),
+        runtime.apply_state(&component, &document(0.0, &[2])),
         Err(StateValidationError::Product(
             ComponentStateError::UnsupportedCustomState
         ))

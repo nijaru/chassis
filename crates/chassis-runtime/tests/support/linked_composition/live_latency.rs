@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use chassis_runtime::runtime::BoundComponent;
 use chassis_runtime::{audio::DEFAULT_EFFECT_CONFIGURATION, runtime::LatencySamples};
 
 use super::*;
@@ -97,7 +98,7 @@ impl<'a> MergePlan<'a> {
         destruction: &'a Destruction,
         control: thread::ThreadId,
     ) -> Box<Self> {
-        let effect = Delay(latency);
+        let effect = BoundComponent::new(Delay(latency)).unwrap();
         let mut wet = InstanceRuntime::for_component(&effect).unwrap();
         wet.activate(
             &effect,

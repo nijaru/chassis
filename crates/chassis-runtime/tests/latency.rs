@@ -12,7 +12,7 @@ use std::{
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
     process::{ActivationConfig, ProcessConfig},
-    runtime::{Component, InstanceRuntime, LatencySamples, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, LatencySamples, Processor},
 };
 
 struct LatencyComponent {
@@ -67,9 +67,10 @@ fn process_config() -> ProcessConfig {
 #[test]
 fn latency_is_snapshotted_for_each_successful_activation() {
     let next_latency = Arc::new(AtomicU32::new(256));
-    let component = LatencyComponent {
+    let component = BoundComponent::new(LatencyComponent {
         next_latency: Arc::clone(&next_latency),
-    };
+    })
+    .unwrap();
     let mut runtime =
         InstanceRuntime::for_component(&component).expect("component schema is valid");
 

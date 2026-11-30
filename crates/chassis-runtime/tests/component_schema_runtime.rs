@@ -9,7 +9,7 @@ use chassis_runtime::{
         MAIN_INPUT,
     },
     process::{ActivationConfig, ProcessConfig},
-    runtime::{ActivateError, Component, InstanceRuntime, Processor},
+    runtime::{ActivateError, BoundComponent, Component, InstanceRuntime, Processor},
     schema::{ComponentId, ComponentSchema, StateSchemaVersion},
 };
 
@@ -84,10 +84,11 @@ fn process_config() -> ProcessConfig {
 
 #[test]
 fn runtime_owns_complete_schema_and_dense_audio_lookup() {
-    let component = Probe {
+    let component = BoundComponent::new(Probe {
         audio_ports: &DEFAULT_EFFECT_PORTS,
         identity: "org.nijaru.schema-runtime",
-    };
+    })
+    .unwrap();
     let runtime = InstanceRuntime::<ProbeProcessor>::for_component(&component)
         .expect("component schema is valid");
 
@@ -149,14 +150,13 @@ impl Component for PolicyProbe {
 
 #[test]
 fn policy_enumeration_order_is_not_semantic_schema_drift() {
-    let mut runtime = InstanceRuntime::for_component(&PolicyProbe { reverse: false }).unwrap();
+    let component = BoundComponent::new(PolicyProbe { reverse: false }).unwrap();
+    let reversed = BoundComponent::new(PolicyProbe { reverse: true }).unwrap();
+    assert_eq!(component.schema(), reversed.schema());
+    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
-        .activate(
-            &PolicyProbe { reverse: true },
-            process_config(),
-            DEFAULT_EFFECT_CONFIGURATION,
-        )
-        .expect("the same allowed configuration set is not a schema change");
+        .activate(&component, process_config(), DEFAULT_EFFECT_CONFIGURATION)
+        .unwrap();
     assert_eq!(
         runtime.audio_port_index(&MAIN_INPUT),
         Some(AudioPortIndex::new(0))
@@ -164,39 +164,43 @@ fn policy_enumeration_order_is_not_semantic_schema_drift() {
 }
 
 #[test]
-fn activation_rejects_audio_schema_drift() {
-    let original = Probe {
+fn activation_rejects_a_different_audio_definition() {
+    let original = BoundComponent::new(Probe {
         audio_ports: &DEFAULT_EFFECT_PORTS,
         identity: "org.nijaru.schema-runtime",
-    };
-    let changed = Probe {
+    })
+    .unwrap();
+    let changed = BoundComponent::new(Probe {
         audio_ports: OTHER_PORTS,
         identity: "org.nijaru.schema-runtime",
-    };
+    })
+    .unwrap();
     let mut runtime = InstanceRuntime::<ProbeProcessor>::for_component(&original)
         .expect("original schema is valid");
 
     assert!(matches!(
         runtime.activate(&changed, process_config(), AudioIoConfiguration::new(&[])),
-        Err(ActivateError::AudioPortSchemaMismatch)
+        Err(ActivateError::ComponentBindingMismatch)
     ));
 }
 
 #[test]
-fn activation_rejects_semantic_state_identity_drift() {
-    let original = Probe {
+fn activation_rejects_a_different_state_definition() {
+    let original = BoundComponent::new(Probe {
         audio_ports: &DEFAULT_EFFECT_PORTS,
         identity: "org.nijaru.schema-runtime",
-    };
-    let changed = Probe {
+    })
+    .unwrap();
+    let changed = BoundComponent::new(Probe {
         audio_ports: &DEFAULT_EFFECT_PORTS,
         identity: "org.nijaru.other-runtime",
-    };
+    })
+    .unwrap();
     let mut runtime = InstanceRuntime::<ProbeProcessor>::for_component(&original)
         .expect("original schema is valid");
 
     assert!(matches!(
         runtime.activate(&changed, process_config(), DEFAULT_EFFECT_CONFIGURATION),
-        Err(ActivateError::StateIdentityMismatch)
+        Err(ActivateError::ComponentBindingMismatch)
     ));
 }

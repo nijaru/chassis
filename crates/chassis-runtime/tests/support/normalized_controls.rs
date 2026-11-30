@@ -19,8 +19,8 @@ use chassis_runtime::{
     },
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
     runtime::{
-        Component, ComponentStateError, InstanceProcessError, InstanceRuntime, Process,
-        ProcessError, Processor,
+        BoundComponent, Component, ComponentStateError, InstanceProcessError, InstanceRuntime,
+        Process, ProcessError, Processor,
     },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::{StateDocument, StateEntry, StateValue},
@@ -237,7 +237,7 @@ impl Process<f64> for Dsp {
 fn config() -> ProcessConfig {
     ProcessConfig::new(48_000.0, NonZeroU32::new(1), NonZeroU32::new(4).unwrap(), 8).unwrap()
 }
-fn activate(runtime: &mut InstanceRuntime<Dsp>, definition: &Definition) {
+fn activate(runtime: &mut InstanceRuntime<Dsp>, definition: &BoundComponent<Definition>) {
     runtime
         .activate(definition, config(), DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
@@ -307,7 +307,9 @@ fn pair(store: &ParameterStore) -> (u64, Option<u64>) {
 
 #[test]
 fn normalized_scalar_provenance_is_exact_and_not_a_canonical_inverse() {
-    let mut runtime = InstanceRuntime::for_component(&Definition::default()).unwrap();
+    let mut runtime =
+        InstanceRuntime::for_component(&BoundComponent::new(Definition::default()).unwrap())
+            .unwrap();
     assert_eq!(
         runtime.parameters().normalized_coordinate(GAIN).unwrap(),
         None
@@ -395,10 +397,11 @@ fn every_plain_scalar_replacement_invalidates_even_equal_values() {
 
 #[test]
 fn normalized_mutation_and_state_rejection_are_failure_atomic() {
-    let component = Definition {
+    let component = BoundComponent::new(Definition {
         mapping: Mapping::Broken,
         ..Definition::default()
-    };
+    })
+    .unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
         .parameters_mut()
@@ -460,7 +463,7 @@ fn normalized_mutation_and_state_rejection_are_failure_atomic() {
 
 #[test]
 fn completion_invalidates_only_successful_plain_endpoints() {
-    let component = Definition::default();
+    let component = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
         .parameters_mut()
@@ -511,10 +514,11 @@ fn completion_invalidates_only_successful_plain_endpoints() {
         Some(0.75_f64.to_bits())
     );
     for failure in [Failure::Process, Failure::Tail] {
-        let component = Definition {
+        let component = BoundComponent::new(Definition {
             failure,
             ..Definition::default()
-        };
+        })
+        .unwrap();
         let mut failed = InstanceRuntime::for_component(&component).unwrap();
         failed
             .parameters_mut()
@@ -546,7 +550,7 @@ fn completion_invalidates_only_successful_plain_endpoints() {
 
 #[test]
 fn loads_clear_desired_provenance_but_frozen_resources_keep_the_first_pair() {
-    let component = Definition::default();
+    let component = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
         .parameters_mut()
@@ -620,19 +624,22 @@ fn loads_clear_desired_provenance_but_frozen_resources_keep_the_first_pair() {
 
 #[test]
 fn mapping_configuration_equality_is_semantic_not_pointer_identity() {
-    let component = Definition::default();
+    let component = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     runtime
         .parameters_mut()
         .set_normalized_index(GAIN, 0.5)
         .unwrap();
-    let equivalent = Definition::default();
-    activate(&mut runtime, &equivalent);
+    let equivalent = BoundComponent::new(Definition::default()).unwrap();
+    assert_eq!(component.schema(), equivalent.schema());
+    activate(&mut runtime, &component);
     runtime.deactivate().unwrap();
-    let changed = Definition {
+    let changed = BoundComponent::new(Definition {
         mapping: Mapping::Plateau(0.25),
         ..Definition::default()
-    };
+    })
+    .unwrap();
+    assert_ne!(component.schema(), changed.schema());
     assert!(
         runtime
             .activate(&changed, config(), DEFAULT_EFFECT_CONFIGURATION)
@@ -690,7 +697,7 @@ fn reject_invalid_controls(runtime: &mut InstanceRuntime<Dsp>, broken: &mut Para
 }
 
 pub(super) fn qualify() {
-    let component = Definition::default();
+    let component = BoundComponent::new(Definition::default()).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     activate(&mut runtime, &component);
     let mut broken = ParameterStore::new(

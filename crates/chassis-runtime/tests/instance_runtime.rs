@@ -22,7 +22,7 @@ use chassis_runtime::{
         ActivationConfig, ProcessBlock, ProcessBufferSource, ProcessConfig, ProcessContext,
         ProcessMode,
     },
-    runtime::{Component, InstanceRuntime, Process, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, Process, Processor},
 };
 
 const MAIN_INPUT_INDEX: AudioPortIndex = AudioPortIndex::new(0);
@@ -158,7 +158,7 @@ fn process_config() -> ProcessConfig {
 #[test]
 fn parameters_survive_deactivation_and_reactivation() {
     let metrics = Arc::new(Metrics::default());
-    let component = Effect::new(Arc::clone(&metrics));
+    let component = BoundComponent::new(Effect::new(Arc::clone(&metrics))).unwrap();
     let mut runtime: InstanceRuntime<EffectProcessor> =
         InstanceRuntime::for_component(&component).expect("instance schema is valid");
     runtime
@@ -195,7 +195,7 @@ fn parameters_survive_deactivation_and_reactivation() {
 #[test]
 fn activation_owns_a_dynamic_audio_configuration() {
     let metrics = Arc::new(Metrics::default());
-    let component = Effect::new(metrics);
+    let component = BoundComponent::new(Effect::new(metrics)).unwrap();
     let mut runtime: InstanceRuntime<EffectProcessor> =
         InstanceRuntime::for_component(&component).expect("instance schema is valid");
 
@@ -222,7 +222,7 @@ fn activation_owns_a_dynamic_audio_configuration() {
 #[test]
 fn process_uses_durable_base_state() {
     let metrics = Arc::new(Metrics::default());
-    let component = Effect::new(metrics);
+    let component = BoundComponent::new(Effect::new(metrics)).unwrap();
     let mut runtime: InstanceRuntime<EffectProcessor> =
         InstanceRuntime::for_component(&component).expect("instance schema is valid");
     runtime
@@ -258,7 +258,7 @@ fn process_uses_durable_base_state() {
 #[test]
 fn process_source_accepts_noncontiguous_channel_storage() {
     let metrics = Arc::new(Metrics::default());
-    let component = Effect::new(metrics);
+    let component = BoundComponent::new(Effect::new(metrics)).unwrap();
     let mut runtime: InstanceRuntime<EffectProcessor> =
         InstanceRuntime::for_component(&component).expect("instance schema is valid");
     runtime

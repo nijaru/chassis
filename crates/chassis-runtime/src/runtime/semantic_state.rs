@@ -1,17 +1,17 @@
 //! Complete semantic state admission and non-realtime component policy.
 
-use super::{Component, FrozenControls, InstanceRuntime, Processor};
+use super::{BoundComponent, Component, FrozenControls, InstanceRuntime, Processor};
 use crate::{
     parameters::{
         ChoiceId, ParameterStore, ParameterStoreError, ParameterValue, ParameterValueError,
     },
-    schema::ComponentSchemaError,
     state::{
         StateDecodeError, StateDocument, StateDocumentError, StateEncodeError, StateEntry,
         StateLimits, StateMigrationError, StateValue,
     },
 };
 use core::fmt;
+use std::sync::Arc;
 
 /// Canonical, validated complete replacement; owns its endpoint scratch too.
 pub(super) struct StateCandidate {
@@ -126,10 +126,8 @@ pub enum StateValidationError {
         /// Supplied parameter count.
         actual: usize,
     },
-    /// The borrowed component no longer describes this instance generation.
-    ComponentSchemaMismatch,
-    /// The borrowed component returned an invalid schema.
-    InvalidComponentSchema(ComponentSchemaError),
+    /// The supplied definition is not the binding that created the instance.
+    ComponentBindingMismatch,
     /// Custom defaults contain invalid or duplicate entries.
     InvalidDefaults(StateDocumentError),
     /// Custom defaults cannot override descriptor-owned parameters.
@@ -160,10 +158,9 @@ impl fmt::Display for StateValidationError {
                 f,
                 "parameter state contains {actual} parameters but {expected} are required"
             ),
-            Self::ComponentSchemaMismatch => {
-                f.write_str("component schema does not match instance")
+            Self::ComponentBindingMismatch => {
+                f.write_str("component binding did not create this instance")
             }
-            Self::InvalidComponentSchema(error) => error.fmt(f),
             Self::InvalidDefaults(error) => write!(f, "invalid custom defaults: {error}"),
             Self::ReservedCustomKey(key) => write!(f, "custom default uses reserved key {key}"),
             Self::Product(error) => write!(f, "invalid component state: {error}"),
@@ -176,7 +173,6 @@ impl std::error::Error for StateValidationError {
         match self {
             Self::InvalidParameters(error) => Some(error),
             Self::InvalidParameterValue { error, .. } => Some(error),
-            Self::InvalidComponentSchema(error) => Some(error),
             Self::InvalidDefaults(error) => Some(error),
             Self::Product(error) => Some(error),
             Self::MissingStateIdentity
@@ -184,7 +180,7 @@ impl std::error::Error for StateValidationError {
             | Self::SchemaVersionMismatch { .. }
             | Self::UnknownParameter(_)
             | Self::IncompleteParameterState { .. }
-            | Self::ComponentSchemaMismatch
+            | Self::ComponentBindingMismatch
             | Self::ReservedCustomKey(_) => None,
         }
     }
@@ -312,7 +308,7 @@ impl<P: Processor> InstanceRuntime<P> {
 
     pub(super) fn state_candidate<C>(
         &self,
-        component: &C,
+        component: &BoundComponent<C>,
         document: &StateDocument,
     ) -> Result<StateCandidate, StateValidationError>
     where
@@ -328,6 +324,7 @@ impl<P: Processor> InstanceRuntime<P> {
             .collect();
         custom.sort_unstable_by(|left, right| left.key().as_bytes().cmp(right.key().as_bytes()));
         component
+            .definition()
             .validate_custom_state(&custom)
             .map_err(StateValidationError::Product)?;
         Ok(StateCandidate { parameters, custom })
@@ -346,7 +343,7 @@ impl<P: Processor> InstanceRuntime<P> {
     /// or changing restart status if any admission check fails.
     pub fn apply_state<C>(
         &mut self,
-        component: &C,
+        component: &BoundComponent<C>,
         document: &StateDocument,
     ) -> Result<(), StateValidationError>
     where
@@ -390,7 +387,7 @@ impl<P: Processor> InstanceRuntime<P> {
     /// unchanged on failure; migrations never see another component's state.
     pub fn apply_state_bytes<C>(
         &mut self,
-        component: &C,
+        component: &BoundComponent<C>,
         bytes: &[u8],
         limits: StateLimits,
     ) -> Result<(), StateLoadError>
@@ -412,22 +409,19 @@ impl<P: Processor> InstanceRuntime<P> {
         let document = document
             .migrate_to(
                 identity.schema_version().get(),
-                component.state_migrations(),
+                component.definition().state_migrations(),
             )
             .map_err(StateLoadError::Migration)?;
         self.apply_state(component, &document)
             .map_err(StateLoadError::Validation)
     }
 
-    fn check_component<C>(&self, component: &C) -> Result<(), StateValidationError>
+    fn check_component<C>(&self, component: &BoundComponent<C>) -> Result<(), StateValidationError>
     where
         C: Component<Processor = P>,
     {
-        let schema = component
-            .schema()
-            .map_err(StateValidationError::InvalidComponentSchema)?;
-        if self.schema != schema {
-            return Err(StateValidationError::ComponentSchemaMismatch);
+        if !Arc::ptr_eq(&self.schema, &component.schema) {
+            return Err(StateValidationError::ComponentBindingMismatch);
         }
         Ok(())
     }

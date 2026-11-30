@@ -2,6 +2,7 @@
 
 use std::{convert::Infallible, num::NonZeroU32};
 
+use chassis_runtime::runtime::BoundComponent;
 use chassis_runtime::transport::TransportSnapshot;
 use chassis_runtime::{
     audio::{AudioPortIndex, DEFAULT_EFFECT_CONFIGURATION},
@@ -132,7 +133,7 @@ fn render(runtime: &mut InstanceRuntime<Gain>, events: &[ParameterEvent]) -> [f6
 #[test]
 fn mixed_modulation_preserves_base_ramps_and_instance_lifetime_signal() {
     let index = ParameterIndex::new(0);
-    let component = Effect;
+    let component = BoundComponent::new(Effect).unwrap();
     let config =
         ProcessConfig::new(48_000.0, NonZeroU32::new(1), NonZeroU32::new(4).unwrap(), 8).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
@@ -207,7 +208,7 @@ fn mixed_modulation_preserves_base_ramps_and_instance_lifetime_signal() {
 
 #[test]
 fn invalid_batch_cannot_partially_retain_valid_endpoints() {
-    let component = Effect;
+    let component = BoundComponent::new(Effect).unwrap();
     let config =
         ProcessConfig::new(48_000.0, NonZeroU32::new(1), NonZeroU32::new(4).unwrap(), 8).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
@@ -286,7 +287,7 @@ fn invalid_batch_cannot_partially_retain_valid_endpoints() {
 
 #[test]
 fn completed_automation_carries_into_next_block_state_and_reactivation() {
-    let component = Effect;
+    let component = BoundComponent::new(Effect).unwrap();
     let config =
         ProcessConfig::new(48_000.0, NonZeroU32::new(1), NonZeroU32::new(4).unwrap(), 8).unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();

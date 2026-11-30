@@ -73,8 +73,7 @@ fn assert_factory_metadata(entry: &PluginEntry, expected: ClapDescriptor) {
     // Construct and drop an independent owned descriptor, and retain unrelated
     // C-string allocations before reading the original callback result again.
     // This catches storage tied to a temporary descriptor or builder.
-    let independent = <chassis_clap::ChassisPlugin<MetadataProbe<true>> as
-        clack_plugin::entry::DefaultPluginFactory>::get_descriptor();
+    let independent = clack_plugin::prelude::PluginDescriptor::new(expected.id, expected.name);
     drop(independent);
     let allocations: Vec<_> = (0..64)
         .map(|index| CString::new(format!("unrelated metadata allocation {index}")).unwrap())

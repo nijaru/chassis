@@ -1,5 +1,6 @@
 //! Explicit bypass identity, product-owned delayed-dry policy, and completed tail metadata.
 
+use chassis_runtime::runtime::BoundComponent;
 use chassis_runtime::transport::TransportSnapshot;
 use chassis_runtime::{
     audio::{AudioPortIndex, DEFAULT_EFFECT_CONFIGURATION},
@@ -168,7 +169,7 @@ impl Process<f64> for EchoProcessor {
 fn config() -> ProcessConfig {
     ProcessConfig::new(48_000.0, NonZeroU32::new(1), NonZeroU32::new(8).unwrap(), 8).unwrap()
 }
-fn active(effect: &Echo) -> InstanceRuntime<EchoProcessor> {
+fn active(effect: &BoundComponent<Echo>) -> InstanceRuntime<EchoProcessor> {
     let mut runtime = InstanceRuntime::for_component(effect).unwrap();
     runtime
         .activate(effect, config(), DEFAULT_EFFECT_CONFIGURATION)
@@ -281,7 +282,7 @@ fn boolean_cursor_preserves_source_order_and_rejects_invalid_direct_use() {
 
 #[test]
 fn product_bypass_preserves_dry_latency_and_existing_wet_tail() {
-    let effect = Echo::default();
+    let effect = BoundComponent::new(Echo::default()).unwrap();
     let mut runtime = active(&effect);
     // The first impulse excites the echo. Bypass starts before the second;
     // the old echo still arrives at sample five, but no second echo is injected.
@@ -333,9 +334,9 @@ fn product_bypass_preserves_dry_latency_and_existing_wet_tail() {
 
 #[test]
 fn tail_refreshes_only_after_successful_completion_and_is_not_latency() {
-    let effect = Echo::default();
+    let effect = BoundComponent::new(Echo::default()).unwrap();
     let mut runtime = active(&effect);
-    effect.next_tail.store(9, Ordering::Relaxed);
+    effect.definition().next_tail.store(9, Ordering::Relaxed);
     assert_eq!(runtime.active_tail(), Some(TailLength::FiniteSamples(5)));
     let bad = [ParameterEvent::set(
         0,
@@ -346,7 +347,10 @@ fn tail_refreshes_only_after_successful_completion_and_is_not_latency() {
     assert_eq!(runtime.active_tail(), Some(TailLength::FiniteSamples(5)));
     render(&mut runtime, [0.0; 8], &[]).unwrap();
     assert_eq!(runtime.active_tail(), Some(TailLength::FiniteSamples(9)));
-    effect.next_tail.store(u64::MAX, Ordering::Relaxed);
+    effect
+        .definition()
+        .next_tail
+        .store(u64::MAX, Ordering::Relaxed);
     runtime.reset().unwrap();
     assert_eq!(runtime.active_tail(), Some(TailLength::Infinite));
     assert_eq!(runtime.active_latency(), Some(LatencySamples::new(2)));
@@ -354,7 +358,7 @@ fn tail_refreshes_only_after_successful_completion_and_is_not_latency() {
 
 #[test]
 fn pending_custom_resources_freeze_consumed_bypass_and_tail_until_reactivation() {
-    let effect = Echo::default();
+    let effect = BoundComponent::new(Echo::default()).unwrap();
     let mut runtime = active(&effect);
     let mut next = StateDocument::new("test.tail-bypass", 1).unwrap();
     next.insert(StateEntry::new(
@@ -403,9 +407,12 @@ fn pending_custom_resources_freeze_consumed_bypass_and_tail_until_reactivation()
 
 #[test]
 fn panicking_tail_query_does_not_commit_metadata_or_control_endpoints() {
-    let effect = Echo::default();
+    let effect = BoundComponent::new(Echo::default()).unwrap();
     let mut runtime = active(&effect);
-    effect.panic_tail.store(true, Ordering::Relaxed);
+    effect
+        .definition()
+        .panic_tail
+        .store(true, Ordering::Relaxed);
     let events = [ParameterEvent::set(
         0,
         BYPASS,

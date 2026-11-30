@@ -9,7 +9,7 @@ use chassis_runtime::{
     parameters::ParameterAutomationError,
     prepared::PreparationError,
     process::ProcessBlockError,
-    runtime::{PreparedState, StatePreparationError},
+    runtime::{BoundComponent, PreparedState, StatePreparationError, StateValidationError},
 };
 
 use super::{
@@ -22,13 +22,16 @@ use super::{
 
 const INDEX: ParameterIndex = ParameterIndex::new(0);
 
-fn runtime(component: &TableComponent) -> InstanceRuntime<TableProcessor> {
+fn runtime(component: &BoundComponent<TableComponent>) -> InstanceRuntime<TableProcessor> {
     let mut runtime = InstanceRuntime::for_component(component).unwrap();
     activate(&mut runtime, component);
     runtime
 }
 
-fn activate(runtime: &mut InstanceRuntime<TableProcessor>, component: &TableComponent) {
+fn activate(
+    runtime: &mut InstanceRuntime<TableProcessor>,
+    component: &BoundComponent<TableComponent>,
+) {
     runtime
         .activate(component, process_config(), DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
@@ -73,8 +76,33 @@ fn render(
 }
 
 #[test]
+fn foreign_definition_cannot_replace_an_outstanding_state_request() {
+    let component = BoundComponent::new(TableComponent::default()).unwrap();
+    let foreign = BoundComponent::new(TableComponent::default()).unwrap();
+    assert_eq!(component.schema(), foreign.schema());
+    let mut runtime = runtime(&component);
+    let target = document(0.0, &[3, 7]);
+    let mut prepared = runtime
+        .begin_state_preparation(&component, &target)
+        .unwrap()
+        .complete(Box::new([3, 7]))
+        .unwrap();
+    assert!(matches!(
+        runtime.begin_state_preparation(&foreign, &target),
+        Err(StatePreparationError::State(
+            StateValidationError::ComponentBindingMismatch
+        ))
+    ));
+    assert_eq!(
+        render(&mut runtime, &[], Some(&mut prepared)),
+        (Ok(()), [[3.0; 2]; 2])
+    );
+    assert_eq!(runtime.state_document().unwrap(), target);
+}
+
+#[test]
 fn admitted_block_commits_the_matching_pair_and_completes_against_its_own_scratch() {
-    let component = TableComponent::default();
+    let component = BoundComponent::new(TableComponent::default()).unwrap();
     let mut runtime = runtime(&component);
     runtime
         .parameters_mut()
@@ -195,7 +223,7 @@ fn reset_and_competing_replacements_leave_stale_packet_ownership_with_the_caller
         Invalidate::NewRequest,
         Invalidate::NewActivation,
     ] {
-        let component = TableComponent::default();
+        let component = BoundComponent::new(TableComponent::default()).unwrap();
         let mut runtime = runtime(&component);
         let original = runtime.state_document().unwrap();
         let candidate = document(0.625, &[3, 7]);
@@ -262,10 +290,11 @@ fn reset_and_competing_replacements_leave_stale_packet_ownership_with_the_caller
 
 #[test]
 fn dsp_failure_after_adoption_keeps_the_new_generation_without_timed_endpoints() {
-    let component = TableComponent {
+    let component = BoundComponent::new(TableComponent {
         fail_after_dsp: true,
         ..TableComponent::default()
-    };
+    })
+    .unwrap();
     let mut runtime = runtime(&component);
     let candidate = document(0.5, &[3, 7]);
     let mut prepared = runtime

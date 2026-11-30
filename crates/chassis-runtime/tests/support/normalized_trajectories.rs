@@ -1,12 +1,14 @@
 //! Timed source coordinates use production cursors and actual runtime completion.
 
 use super::*;
+use chassis_runtime::runtime::BoundComponent;
 
-fn instance(mapping: Mapping) -> (Definition, InstanceRuntime<Dsp>) {
-    let component = Definition {
+fn instance(mapping: Mapping) -> (BoundComponent<Definition>, InstanceRuntime<Dsp>) {
+    let component = BoundComponent::new(Definition {
         mapping,
         ..Definition::default()
-    };
+    })
+    .unwrap();
     let mut runtime = InstanceRuntime::for_component(&component).unwrap();
     activate(&mut runtime, &component);
     (component, runtime)
@@ -20,11 +22,12 @@ fn samples(actual: [f64; 4], expected: [f64; 4]) {
 #[test]
 fn explicit_plain_cursors_reject_normalized_points_and_store_cursors_remain_borrowed() {
     use chassis_runtime::automation::ParameterCursorError;
-    let component = Definition {
+    let component = BoundComponent::new(Definition {
         mapping: Mapping::Square,
         ..Definition::default()
-    };
-    let mut store = ParameterStore::new(component.schema().unwrap().parameters()).unwrap();
+    })
+    .unwrap();
+    let mut store = ParameterStore::new(component.schema().parameters()).unwrap();
     let records = [
         ParameterEvent::normalized_set(0, GAIN, 0.5),
         ParameterEvent::modulation(1, GAIN, 0.2),
@@ -334,10 +337,11 @@ fn completion_uses_prepared_endpoints_and_failure_publishes_neither_field() {
         (1.0_f64.to_bits(), Some(1.0_f64.to_bits()))
     );
     for failure in [Failure::Process, Failure::Tail] {
-        let component = Definition {
+        let component = BoundComponent::new(Definition {
             mapping: Mapping::Square,
             failure,
-        };
+        })
+        .unwrap();
         let mut runtime = InstanceRuntime::for_component(&component).unwrap();
         runtime
             .parameters_mut()

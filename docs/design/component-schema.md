@@ -185,15 +185,15 @@ The current instrument, multi-output, layout-switching, and dynamic-metadata pro
 
 ## Runtime construction
 
-`InstanceRuntime::for_component` consumes one validated schema snapshot, derives descriptor-owned parameter defaults, canonicalizes custom defaults, and applies the component's complete-state policy. Identity-free construction still validates defaults. There is no public schema-only constructor bypassing that policy.
+`BoundComponent::new` captures one validated schema. `InstanceRuntime::for_component` shares it, derives descriptor-owned parameter defaults, canonicalizes custom defaults, and applies the bound definition's complete-state policy. Identity-free construction still validates defaults. There is no public schema-only constructor bypassing that policy.
 
 Do not reintroduce constructor families whose differences only reflect the historical order features were implemented.
 
-## Schema drift
+## Schema and definition lifetime
 
 Once an instance is created, compatibility-sensitive schema is fixed for that instance generation.
 
-Activation with a component whose state identity, audio ports, audio-I/O policy, event ports, or parameters no longer match fails before product resources become active. Changing policy is a schema-generation change even if the port descriptors themselves remain identical.
+Activation and complete state admission require the original binding even when another definition has identical descriptors: equality of state identity, ports and parameters does not prove equality of validation, migration or preparation policy. A change to the immutable definition requires a new binding and new runtimes.
 
 Explicit dynamic reconfiguration exists within one immutable policy by deactivating and selecting another accepted audio configuration on reactivation. Immutable schema/policy changes are not silently accepted as ordinary activation changes.
 

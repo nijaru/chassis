@@ -19,7 +19,7 @@ use chassis_runtime::{
         NormalizedValue, NoteAddress, NoteEvent, NoteEventKind, NoteEvents,
     },
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{Component, InstanceRuntime, Process, Processor},
+    runtime::{BoundComponent, Component, InstanceRuntime, Process, Processor},
     schema::ComponentSchema,
 };
 
@@ -150,7 +150,7 @@ fn assert_samples(actual: &[f32], expected: f32) {
 
 #[test]
 fn runtime_owned_metadata_resolves_to_dense_process_identities() {
-    let component = HostedComponent::discovered();
+    let component = BoundComponent::new(HostedComponent::discovered()).unwrap();
     let mut runtime: InstanceRuntime<HostedProcessor> =
         InstanceRuntime::for_component(&component).expect("runtime-owned schema is valid");
 

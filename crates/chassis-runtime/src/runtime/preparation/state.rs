@@ -8,7 +8,8 @@ use crate::{
     prepared::{PreparationError, PreparationTicket},
     process::{ProcessBufferSource, ProcessContext},
     runtime::{
-        InstanceProcessError, Process, StateValidationError, semantic_state::StateCandidate,
+        BoundComponent, InstanceProcessError, Process, StateValidationError,
+        semantic_state::StateCandidate,
     },
     state::{StateDocument, StateEntry},
 };
@@ -136,7 +137,7 @@ impl<P: PreparedStateProcessor> InstanceRuntime<P> {
     /// publisher. The complete document must pass ordinary state validation.
     pub fn begin_state_preparation<C: Component<Processor = P>>(
         &mut self,
-        component: &C,
+        component: &BoundComponent<C>,
         document: &StateDocument,
     ) -> Result<StatePreparation<P::StateResource>, StatePreparationError> {
         let candidate = self

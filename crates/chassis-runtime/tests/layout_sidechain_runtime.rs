@@ -16,7 +16,7 @@ use chassis_runtime::{
     automation::ParameterEvents,
     buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{ActivateError, Component, InstanceRuntime, Process, Processor},
+    runtime::{ActivateError, BoundComponent, Component, InstanceRuntime, Process, Processor},
     schema::ComponentSchema,
 };
 
@@ -176,7 +176,7 @@ fn assert_samples(actual: &[f32], expected: &[f32]) {
 
 #[test]
 fn reactivation_changes_layout_resources_and_rejects_unsupported_combinations() {
-    let component = LayoutEffect;
+    let component = BoundComponent::new(LayoutEffect).unwrap();
     let mut runtime: InstanceRuntime<LayoutProcessor> =
         InstanceRuntime::for_component(&component).expect("layout effect schema is valid");
     let main_input = runtime

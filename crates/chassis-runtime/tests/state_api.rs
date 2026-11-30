@@ -8,7 +8,7 @@ use chassis_runtime::{
     },
     process::ActivationConfig,
     runtime::{
-        Component, InstanceRuntime, Processor, StateExportError, StateLoadError,
+        BoundComponent, Component, InstanceRuntime, Processor, StateExportError, StateLoadError,
         StateValidationError,
     },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
@@ -57,7 +57,7 @@ impl Component for Definition {
 
 #[test]
 fn complete_round_trip_preserves_plain_values_and_stable_choice_identity() {
-    let definition = Definition { reversed: false };
+    let definition = BoundComponent::new(Definition { reversed: false }).unwrap();
     let mut runtime = InstanceRuntime::for_component(&definition).unwrap();
     for (key, value) in [
         ("gain", ParameterValue::Float(0.75)),
@@ -80,7 +80,7 @@ fn complete_round_trip_preserves_plain_values_and_stable_choice_identity() {
             .iter()
             .all(|entry| entry.parameter_key().is_some())
     );
-    let reversed = Definition { reversed: true };
+    let reversed = BoundComponent::new(Definition { reversed: true }).unwrap();
     let mut restored = InstanceRuntime::for_component(&reversed).unwrap();
     restored
         .apply_state_bytes(&reversed, &bytes, StateLimits::default())
@@ -130,7 +130,7 @@ fn candidate(
 
 #[test]
 fn validation_errors_are_specific_and_failed_candidates_never_publish() {
-    let definition = Definition { reversed: false };
+    let definition = BoundComponent::new(Definition { reversed: false }).unwrap();
     let mut runtime = InstanceRuntime::for_component(&definition).unwrap();
     let before = runtime.state_document().unwrap();
     let id = "test.state-api";
@@ -213,7 +213,7 @@ fn validation_errors_are_specific_and_failed_candidates_never_publish() {
 
 #[test]
 fn byte_load_and_export_expose_the_failed_phase_and_source() {
-    let definition = Definition { reversed: false };
+    let definition = BoundComponent::new(Definition { reversed: false }).unwrap();
     let mut runtime = InstanceRuntime::for_component(&definition).unwrap();
     let decode = runtime
         .apply_state_bytes(&definition, b"bad!", StateLimits::default())

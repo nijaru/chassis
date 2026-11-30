@@ -17,8 +17,8 @@ use chassis_runtime::{
         ProcessBlock, ProcessConfig, ProcessContext, ProcessMode,
     },
     runtime::{
-        Component, ComponentStateError, InstanceProcessError, InstanceRuntime, Process,
-        ProcessError, Processor, TailLength,
+        BoundComponent, Component, ComponentStateError, InstanceProcessError, InstanceRuntime,
+        Process, ProcessError, Processor, TailLength,
     },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::{StateDocument, StateEntry, StateValue},
@@ -102,7 +102,7 @@ enum Failure {
     TailPanic,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Probe {
     observed: Arc<Observed>,
     script: Vec<(OutputEvent<'static>, Result<(), EventOutputError>)>,
@@ -264,6 +264,10 @@ impl Process<f32> for ProbeProcessor {
     }
 }
 fn active(probe: &Probe, attempts: u32) -> InstanceRuntime<ProbeProcessor> {
+    activate(&BoundComponent::new(probe.clone()).unwrap(), attempts)
+}
+
+fn activate(probe: &BoundComponent<Probe>, attempts: u32) -> InstanceRuntime<ProbeProcessor> {
     let mut runtime = InstanceRuntime::for_component(probe).unwrap();
     runtime
         .activate(probe, config(attempts), AudioIoConfiguration::new(&[]))
@@ -387,7 +391,8 @@ fn bad_index_duplicate_missing_family_reordering_and_decreasing_mixed_offsets_ar
 fn custom_resource_gate_withholds_parameters_but_preserves_typed_and_ordered_notes_and_midi() {
     use InputEventIndex::{Midi, Note, Parameter};
     let probe = Probe::default();
-    let mut runtime = active(&probe, 0);
+    let binding = BoundComponent::new(probe.clone()).unwrap();
+    let mut runtime = activate(&binding, 0);
     // Complete replacement, with a custom-resource change that activates the gate.
     let mut replacement = StateDocument::new("test.native-notes", 1).unwrap();
     replacement
@@ -396,7 +401,7 @@ fn custom_resource_gate_withholds_parameters_but_preserves_typed_and_ordered_not
     replacement
         .insert(StateEntry::new("state/resource", StateValue::Boolean(true)))
         .unwrap();
-    runtime.apply_state(&probe, &replacement).unwrap();
+    runtime.apply_state(&binding, &replacement).unwrap();
     let parameters = [ParameterEvent::set(
         0,
         GAIN,

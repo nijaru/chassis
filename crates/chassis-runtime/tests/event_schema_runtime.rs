@@ -14,8 +14,8 @@ use chassis_runtime::{
     },
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
     runtime::{
-        ActivateError, Component, InstanceProcessError, InstanceRuntime, InstanceRuntimeError,
-        Process, Processor,
+        ActivateError, BoundComponent, Component, InstanceProcessError, InstanceRuntime, Process,
+        Processor,
     },
 };
 
@@ -100,37 +100,37 @@ fn velocity() -> NormalizedValue {
 
 #[test]
 fn invalid_event_schema_is_rejected_before_instance_publication() {
-    let component = EventComponent {
+    let component = BoundComponent::new(EventComponent {
         ports: DUPLICATE_PORTS,
-    };
-    let result = InstanceRuntime::<EventProcessor>::for_component(&component);
+    });
 
     assert!(matches!(
-        result,
-        Err(InstanceRuntimeError::InvalidEventPorts(
+        component,
+        Err(chassis_runtime::schema::ComponentSchemaError::EventPorts(
             EventPortSchemaError::DuplicateKey(key)
         )) if key == INPUT_KEY
     ));
 }
 
 #[test]
-fn activation_rejects_component_event_schema_drift() {
-    let original = EventComponent { ports: INPUT_PORTS };
-    let changed = EventComponent {
+fn activation_rejects_another_event_definition() {
+    let original = BoundComponent::new(EventComponent { ports: INPUT_PORTS }).unwrap();
+    let changed = BoundComponent::new(EventComponent {
         ports: OUTPUT_PORTS,
-    };
+    })
+    .unwrap();
     let mut runtime =
         InstanceRuntime::<EventProcessor>::for_component(&original).expect("schema is valid");
 
     assert!(matches!(
         runtime.activate(&changed, process_config(), AudioIoConfiguration::new(&[])),
-        Err(ActivateError::EventPortSchemaMismatch)
+        Err(ActivateError::ComponentBindingMismatch)
     ));
 }
 
 #[test]
 fn process_rejects_unknown_note_port_before_product_dsp() {
-    let component = EventComponent { ports: INPUT_PORTS };
+    let component = BoundComponent::new(EventComponent { ports: INPUT_PORTS }).unwrap();
     let mut runtime =
         InstanceRuntime::<EventProcessor>::for_component(&component).expect("schema is valid");
     assert_eq!(

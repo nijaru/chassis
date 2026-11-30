@@ -26,8 +26,8 @@ use chassis_runtime::{
         ProcessMode,
     },
     runtime::{
-        ActivateError, Component, InstanceProcessError, InstanceRuntime, InstanceRuntimeError,
-        Process, Processor,
+        ActivateError, BoundComponent, Component, InstanceProcessError, InstanceRuntime, Process,
+        Processor,
     },
 };
 
@@ -186,12 +186,12 @@ fn process_config(minimum: Option<u32>, maximum: u32) -> ProcessConfig {
     ProcessConfig::new(48_000.0, minimum, maximum, 8).expect("test process configuration is valid")
 }
 
-fn runtime(component: &ConformanceEffect) -> InstanceRuntime<ConformanceProcessor> {
+fn runtime(component: &BoundComponent<ConformanceEffect>) -> InstanceRuntime<ConformanceProcessor> {
     InstanceRuntime::for_component(component).expect("component schema is valid")
 }
 
 fn activate_runtime(
-    component: &ConformanceEffect,
+    component: &BoundComponent<ConformanceEffect>,
     minimum: Option<u32>,
     maximum: u32,
 ) -> InstanceRuntime<ConformanceProcessor> {
@@ -239,7 +239,12 @@ fn runtime_owns_validated_parameter_base_state() {
         ParameterDescriptor::float("input.gain", "Input gain", -1.0, 1.0, 0.0)
             .expect("parameter definition is valid"),
     ];
-    let component = ConformanceEffect::with_parameters(metrics, 1.0, descriptors);
+    let component = BoundComponent::new(ConformanceEffect::with_parameters(
+        metrics,
+        1.0,
+        descriptors,
+    ))
+    .unwrap();
     let mut runtime = activate_runtime(&component, Some(1), 8);
 
     assert_eq!(
@@ -271,7 +276,12 @@ fn parameter_automation_is_sample_accurate_through_runtime() {
     let metrics = Arc::new(Metrics::default());
     let descriptor = ParameterDescriptor::float("input.gain", "Input gain", 0.0, 1.0, 1.0)
         .expect("parameter definition is valid");
-    let component = ConformanceEffect::with_parameters(Arc::clone(&metrics), 1.0, vec![descriptor]);
+    let component = BoundComponent::new(ConformanceEffect::with_parameters(
+        Arc::clone(&metrics),
+        1.0,
+        vec![descriptor],
+    ))
+    .unwrap();
     let mut runtime = activate_runtime(&component, Some(1), 8);
     let gain = runtime
         .parameters()
@@ -317,7 +327,12 @@ fn invalid_parameter_events_never_reach_product_dsp() {
     let metrics = Arc::new(Metrics::default());
     let descriptor = ParameterDescriptor::float("input.gain", "Input gain", 0.0, 1.0, 1.0)
         .expect("parameter definition is valid");
-    let component = ConformanceEffect::with_parameters(Arc::clone(&metrics), 1.0, vec![descriptor]);
+    let component = BoundComponent::new(ConformanceEffect::with_parameters(
+        Arc::clone(&metrics),
+        1.0,
+        vec![descriptor],
+    ))
+    .unwrap();
     let mut runtime = activate_runtime(&component, Some(1), 8);
     let raw_events = [chassis_runtime::automation::ParameterEvent::set(
         0,
@@ -351,18 +366,15 @@ fn invalid_parameter_schema_never_reaches_product_activation() {
     let metrics = Arc::new(Metrics::default());
     let descriptor = ParameterDescriptor::boolean("bypass", "Bypass", false)
         .expect("parameter definition is valid");
-    let component = ConformanceEffect::with_parameters(
+    let component = BoundComponent::new(ConformanceEffect::with_parameters(
         Arc::clone(&metrics),
         1.0,
         vec![descriptor.clone(), descriptor],
-    );
-
-    let result: Result<InstanceRuntime<ConformanceProcessor>, _> =
-        InstanceRuntime::for_component(&component);
+    ));
 
     assert!(matches!(
-        result,
-        Err(InstanceRuntimeError::InvalidParameters(
+        component,
+        Err(chassis_runtime::schema::ComponentSchemaError::Parameters(
             chassis_runtime::parameters::ParameterStoreError::InvalidDefinition(
                 chassis_runtime::parameters::ParameterDefinitionError::DuplicateParameter(_)
             )
@@ -374,7 +386,7 @@ fn invalid_parameter_schema_never_reaches_product_activation() {
 #[test]
 fn runtime_processes_separate_buffers_and_owns_lifecycle() {
     let metrics = Arc::new(Metrics::default());
-    let component = ConformanceEffect::new(Arc::clone(&metrics), 2.0);
+    let component = BoundComponent::new(ConformanceEffect::new(Arc::clone(&metrics), 2.0)).unwrap();
     let mut runtime = activate_runtime(&component, Some(1), 8);
     assert_eq!(metric(&metrics.activations), 1);
 
@@ -415,7 +427,7 @@ fn runtime_processes_separate_buffers_and_owns_lifecycle() {
 #[test]
 fn exact_in_place_buffers_do_not_require_a_second_alias() {
     let metrics = Arc::new(Metrics::default());
-    let component = ConformanceEffect::new(metrics, 0.5);
+    let component = BoundComponent::new(ConformanceEffect::new(metrics, 0.5)).unwrap();
     let mut runtime = activate_runtime(&component, Some(1), 8);
     let mut left = [1.0_f32, 0.5, -1.0];
     let mut right = [0.25_f32, -0.5, 2.0];
@@ -440,7 +452,7 @@ fn exact_in_place_buffers_do_not_require_a_second_alias() {
 #[test]
 fn activation_rejects_structurally_valid_but_unsupported_audio_configuration() {
     let metrics = Arc::new(Metrics::default());
-    let component = ConformanceEffect::new(Arc::clone(&metrics), 1.0);
+    let component = BoundComponent::new(ConformanceEffect::new(Arc::clone(&metrics), 1.0)).unwrap();
     let mut runtime = runtime(&component);
     let mono = [
         ConfiguredAudioPort::new(MAIN_INPUT, ChannelLayout::Mono),
@@ -462,7 +474,7 @@ fn activation_rejects_structurally_valid_but_unsupported_audio_configuration() {
 #[test]
 fn malformed_audio_configuration_never_reaches_product_activation() {
     let metrics = Arc::new(Metrics::default());
-    let component = ConformanceEffect::new(Arc::clone(&metrics), 1.0);
+    let component = BoundComponent::new(ConformanceEffect::new(Arc::clone(&metrics), 1.0)).unwrap();
     let only_input = [ConfiguredAudioPort::new(MAIN_INPUT, ChannelLayout::Stereo)];
     let mut runtime = runtime(&component);
     let result = runtime.activate(
@@ -483,7 +495,7 @@ fn malformed_audio_configuration_never_reaches_product_activation() {
 #[test]
 fn callback_dimension_failures_are_contained_before_product_dsp() {
     let metrics = Arc::new(Metrics::default());
-    let component = ConformanceEffect::new(Arc::clone(&metrics), 1.0);
+    let component = BoundComponent::new(ConformanceEffect::new(Arc::clone(&metrics), 1.0)).unwrap();
     let mut runtime = activate_runtime(&component, Some(1), 8);
 
     let mut left = [0.0_f32; 9];
@@ -526,7 +538,7 @@ fn callback_dimension_failures_are_contained_before_product_dsp() {
 #[test]
 fn zero_frame_callback_is_supported_when_no_positive_minimum_is_promised() {
     let metrics = Arc::new(Metrics::default());
-    let component = ConformanceEffect::new(Arc::clone(&metrics), 1.0);
+    let component = BoundComponent::new(ConformanceEffect::new(Arc::clone(&metrics), 1.0)).unwrap();
     let mut runtime = activate_runtime(&component, None, 8);
     let mut left = [0.0_f32; 0];
     let mut right = [0.0_f32; 0];
