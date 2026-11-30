@@ -59,7 +59,7 @@ The framework roadmap uses focused conformance fixtures rather than migration of
 
 ## Design
 
-`Component` defines immutable schema, capabilities, and factories. `InstanceRuntime<P>` owns durable parameter and semantic state and coordinates activation. `Processor` owns active DSP history. The same processor model is usable through CLAP, directly inside another Rust application, and for sequential offline processing. A graph or standalone application can later compose that model without becoming a required Chassis subsystem.
+`Component` defines the schema, state policy, and processor factory. `BoundComponent<C>` keeps that definition and one immutable schema on the control side. `InstanceRuntime<P>` owns durable parameter and semantic state and coordinates activation. `Processor` owns active DSP history. The same processor model is usable through CLAP, directly inside another Rust application, and for sequential offline processing. A graph or standalone application can later compose that model without becoming a required Chassis subsystem.
 
 DSP implements `Process<S>` with a borrowed `ProcessBlock<'_, S>`. Safe channel enum views support in-place, separate input/output, and cross-channel algorithms without callback-owned collections. Setup-resolved typed parameter handles provide base/effective trajectories from the block's consumed controls. Complete persistence belongs to the instance runtime; CLAP export metadata is declared through one `ClapDescriptor`.
 
@@ -67,7 +67,7 @@ Product-facing core APIs contain no plugin-format, GUI-toolkit, device-backend, 
 
 Small DSP helpers can complement the runtime without forcing every filter or ramp into a full component. A comprehensive algorithm catalog is not an initial goal; substantial algorithms and integrations should reuse reviewed libraries rather than create unnecessary maintenance.
 
-See the [pinned daily-development scope](docs/design/validation.md#scope-for-pinned-daily-development) for tested workflows and limits. The [validation guide](docs/design/validation.md) keeps real-host, performance, and conformance results separate.
+See the [pre-release qualification scope](docs/design/validation.md#pre-release-qualification-scope) for tested workflows and limits. The [validation guide](docs/design/validation.md) keeps real-host, performance, and conformance results separate.
 
 - [Architecture](docs/architecture.md)
 - [Roadmap / core stability gates](docs/roadmap.md)

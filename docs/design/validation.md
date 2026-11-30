@@ -15,7 +15,9 @@ Framework correctness must be observable and reproducible. Keep separate evidenc
 
 A stronger claim requires matching evidence. One build, validator pass, or successful DAW load does not imply the others.
 
-## Scope for pinned daily development
+## Pre-release qualification scope
+
+Qualify the runtime and CLAP from the same Git revision. This is the candidate support boundary, not a publication decision or a cross-version compatibility promise.
 
 | Path | What is exercised | Where the evidence stops |
 | --- | --- | --- |
@@ -23,6 +25,14 @@ A stronger claim requires matching evidence. One build, validator pass, or succe
 | CLAP plug-in | Separate-root Git build, native package and pinned validator on Linux, macOS and Windows; tested REAPER 7.86 workflow on macOS arm64. | Validator platforms do not imply tested DAWs. Live CLAP resource changes use host restart; the restart tests do not guarantee gapless audio. No VST3/AU or signing/distribution claim. |
 | Realtime limits | Supply the actual frame, topology and event/byte bounds at setup. The allocation fixtures measure bounded admitted and rejected cases; the useful-DSP benchmark covers specified workloads and reports batch averages. | This is not a deadline or maximum-track-count guarantee. A process failure can leave partial audio/history; discard the failed run rather than resume it. |
 | Compiler and state | Rust 1.98.0 is the CI baseline, not an MSRV. Same-pin save/reopen and the historical schema migration are exercised. Direct embeddings choose their `StateLimits`; CLAP uses the [default bounds](state-format.md#bounds-and-hostile-input), including 1 MiB total. | Pin the source and keep the lockfile. API and CHSS changes across pins are not covered by a compatibility promise. No release, version, or publication follows from this evidence. |
+
+### Bound definitions — 2026-11-30
+
+A separate Cargo root at `68eb3e8` reproduced a load accepted by one definition and later rejected by the original at activation. The two schemas were equal. At `c4db99a`, the runtime rejects a different binding for typed or byte loads, activation, and persisted-resource preparation. A failed request leaves an outstanding valid packet adoptable. The CLAP actual-entry test uses an `Rc`-owning definition and counts one construction and one schema capture through init, load, and reactivation. Replacing the runtime identity check with schema equality or restoring a second CLAP definition makes the corresponding regression fail.
+
+The same code passed 397 all-feature workspace tests, formatting, strict Clippy, warning-denied API docs, dependency checks, and the macOS native unload probe. Default Stacked Borrows Miri (nightly `6c709eb42`) passed the actual-entry definition test and both descriptor tests. Separate pinned Cargo roots rendered/reopened the runtime-only gain and packaged the CLAP effect with audited Clack. On macOS arm64, all four native packages and the external package passed the pinned validator without failures or warnings; all four native packages passed their five-second, two-worker fuzz runs. REAPER 7.86 returned eight bit-exact renders, including active save/reopen and PDC at both rates. That refresh does not rerun the separate live restart experiments.
+
+The useful-DSP benchmark passed all 228 preflights at `909ecf9` and `c4db99a`. Same Mac15,9 on AC, macOS 26.7.3 (25G342), Rust 1.98.0/LLVM 22.1.8, thin LTO and 16 codegen units; no concurrent builds or REAPER during timing. The two builds ran old/new/new/old. Median matched p50 ratios were **0.977× bare DSP, 0.980× direct runtime, and 0.985× CLAP**. Repeat differences (median/p95) were 4.81%/13.41% and 2.64%/15.34%, respectively. The result does not establish a speedup or qualify callback tails.
 
 ## Automated headless gates
 
@@ -32,7 +42,7 @@ Linux:
 
 - `cargo fmt --all -- --check`;
 - `cargo test --workspace --locked` and `cargo test -p chassis-runtime --features shared-preparation --locked`;
-- `cargo run --locked -p chassis-runtime --example embedded_gain` (public runtime authoring smoke: timed stereo render and same-schema state reopen);
+- `python3 .github/scripts/check-external-runtime.py` (copy the public gain example from the exact commit, resolve only the pinned runtime from a separate Cargo root, and render and reopen state in release mode);
 - `bash .github/scripts/check-prepared-unload.sh` (native C host and release fixture);
 - `cargo clippy --workspace --all-features --all-targets --locked -- -D warnings`;
 - warning-denied `cargo doc --locked --no-deps --all-features -p chassis-runtime -p chassis-clap`;
