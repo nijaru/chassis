@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-use chassis_clap::{ClapComponent, SingleComponentEntry};
+use chassis_clap::{ClapExport, SingleComponentEntry};
 use chassis_runtime::{
     audio::{AudioPortIndex, MAIN_INPUT, MAIN_OUTPUT},
     process::{ActivationConfig, ProcessBlock},
@@ -143,7 +143,13 @@ impl Process<f32> for DelayedProcessor {
     }
 }
 
-impl ClapComponent for DelayedProbe {
+impl ClapExport for DelayedProbe {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self::default()
+    }
+
     const CLAP_MAX_PARAMETER_EVENTS: u32 = 1;
     const CLAP_PARAMETER_IDS: &'static [(&'static str, u32)] = &[("phase", 17)];
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {

@@ -4,7 +4,7 @@ use clack_plugin::prelude::PluginDescriptor;
 
 /// Author-supplied metadata for one CLAP export.
 ///
-/// Declare this through [`ClapComponent::CLAP_DESCRIPTOR`](crate::ClapComponent::CLAP_DESCRIPTOR).
+/// Declare this through [`ClapExport::CLAP_DESCRIPTOR`](crate::ClapExport::CLAP_DESCRIPTOR).
 /// Optional strings default to empty (unset); no vendor, version, URLs, or
 /// features are inferred. The ID is deployment identity, independent of the
 /// component schema's semantic state identity.

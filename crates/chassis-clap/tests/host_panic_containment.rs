@@ -5,7 +5,7 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
-use chassis_clap::{ClapComponent, SingleComponentEntry};
+use chassis_clap::{ClapExport, SingleComponentEntry};
 use chassis_runtime::{
     process::{ActivationConfig, ProcessBlock},
     runtime::{Component, Process, Processor},
@@ -115,7 +115,13 @@ impl<const STAGE: u8> Component for ActivationPanicProbe<STAGE> {
     }
 }
 
-impl<const STAGE: u8> ClapComponent for ActivationPanicProbe<STAGE> {
+impl<const STAGE: u8> ClapExport for ActivationPanicProbe<STAGE> {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self::default()
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"utility"],
         version: env!("CARGO_PKG_VERSION"),
@@ -336,7 +342,13 @@ impl Component for ProcessPanicProbe {
     }
 }
 
-impl ClapComponent for ProcessPanicProbe {
+impl ClapExport for ProcessPanicProbe {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"audio-effect", c"stereo"],
         version: env!("CARGO_PKG_VERSION"),
@@ -464,7 +476,13 @@ impl<const TAIL: bool> Component for ResetPanicProbe<TAIL> {
         })
     }
 }
-impl<const TAIL: bool> ClapComponent for ResetPanicProbe<TAIL> {
+impl<const TAIL: bool> ClapExport for ResetPanicProbe<TAIL> {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self::default()
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor =
         chassis_clap::ClapDescriptor::new("test.reset-panic", "Reset Panic");
     const CLAP_AUDIO_PORTS: &'static [chassis_clap::ClapAudioPort] = &[];

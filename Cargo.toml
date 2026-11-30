@@ -3,6 +3,7 @@ members = [
     "crates/chassis-runtime",
     "crates/chassis-clap",
     "examples/clap-conformance",
+    "examples/clap-conformance/dsp",
     "examples/clap-delayed-probe",
     "examples/clap-note-probe",
     "examples/clap-midi-probe",
@@ -23,6 +24,7 @@ repository = "https://github.com/nijaru/chassis"
 [workspace.dependencies]
 chassis-runtime = { path = "crates/chassis-runtime", version = "0.0.0" }
 chassis-clap = { path = "crates/chassis-clap", version = "0.0.0" }
+chassis-conformance-dsp = { path = "examples/clap-conformance/dsp", version = "0.0.0" }
 clack-plugin = { path = "vendor/clack/plugin", version = "=0.2.0" }
 clack-host = { version = "0.2.0", git = "https://github.com/prokopyl/clack", rev = "c5975f9f89f0953b00768680357985d46178078a", default-features = false, features = ["clack-plugin"] }
 clack-extensions = { path = "vendor/clack/extensions", version = "=0.2.0", default-features = false }

@@ -1,7 +1,7 @@
 #![allow(unsafe_code)]
 //! Actual-entry resource-backed complete state, including an in-flight DSP load.
 
-use chassis_clap::{ClapComponent, SingleComponentEntry};
+use chassis_clap::{ClapExport, SingleComponentEntry};
 use chassis_runtime::{
     modulation::GlobalFloatModulation,
     parameters::{ParameterDescriptor, ParameterIndex, ParameterStore},
@@ -191,7 +191,13 @@ impl<const RACE: bool> Process<f32> for TableDsp<RACE> {
         Ok(())
     }
 }
-impl<const RACE: bool> ClapComponent for Table<RACE> {
+impl<const RACE: bool> ClapExport for Table<RACE> {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"audio-effect", c"stereo"],
         version: env!("CARGO_PKG_VERSION"),

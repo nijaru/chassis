@@ -1,6 +1,6 @@
 //! Actual-entry text failures and custom choice syntax at the CLAP boundary.
 
-use chassis_clap::{ClapComponent, SingleComponentEntry};
+use chassis_clap::{ClapExport, SingleComponentEntry};
 use chassis_runtime::{
     parameters::{
         ChoiceOption, ParameterControlError, ParameterControlPolicy, ParameterDescriptor,
@@ -116,7 +116,13 @@ impl Component for Definition {
         Ok(Dsp)
     }
 }
-impl ClapComponent for Definition {
+impl ClapExport for Definition {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"audio-effect", c"stereo"],
         version: env!("CARGO_PKG_VERSION"),

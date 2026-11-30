@@ -2,7 +2,7 @@
 #![deny(unsafe_code)]
 
 use chassis_clap::{
-    ClapAudioPort, ClapComponent, ClapNotePort, SingleComponentEntry, clack_export_entry,
+    ClapAudioPort, ClapExport, ClapNotePort, SingleComponentEntry, clack_export_entry,
 };
 use chassis_runtime::{
     audio::{AudioIoConfigurationSpec, AudioIoPolicy},
@@ -108,7 +108,13 @@ impl Component for MidiProbe {
     }
 }
 
-impl ClapComponent for MidiProbe {
+impl ClapExport for MidiProbe {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"note-effect"],
         vendor: "Nijaru",

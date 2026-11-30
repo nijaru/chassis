@@ -6,7 +6,8 @@
 | --- | --- | --- |
 | `chassis-runtime` | Format-independent component schema, instance lifecycle, processing, parameters, state, audio/events, and bounded telemetry | Usable without a plugin ABI or platform dependency; safe Rust, std-only by default |
 | `chassis-clap` | CLAP metadata, host lifecycle, buffer/event translation, and cross-thread state projection | Clack/CLAP dependency and deployment-specific lifetimes, failure handling, and qualification |
-| `chassis-clap-conformance` | Exported automation/state qualification fixture | Test artifact, not an authoring library |
+| `chassis-conformance-dsp` | Shared trim/bypass DSP for a runtime-only embedding and a CLAP export | Unpublished test fixture that exercises a component in a separate crate from its deployment |
+| `chassis-clap-conformance` | Exported automation/state qualification fixture | Unpublished plug-in built on the runtime-only fixture; no duplicate component |
 | `chassis-clap-delayed-probe` | Exported latency/PDC qualification fixture | Test artifact, not an authoring library |
 
 `chassis-runtime` replaces the unpublished `chassis-core` package. The old name described its place in a dependency graph; the new name describes what callers use. The rename adds no layer, facade, or compatibility alias.

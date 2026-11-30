@@ -1,7 +1,7 @@
 //! One useful, stepped-control DSP workload shared by the benchmark and its regressions.
 #![allow(unsafe_code)]
 
-use chassis_clap::{ClapAudioPort, ClapComponent, ClapDescriptor, F32AndF64, SingleComponentEntry};
+use chassis_clap::{ClapAudioPort, ClapDescriptor, ClapExport, F32AndF64, SingleComponentEntry};
 use chassis_runtime::{
     audio::{
         AudioIoConfiguration, AudioIoConfigurationSpec, AudioIoPolicy, AudioPortIndex,
@@ -160,9 +160,15 @@ impl<const N: usize, const SC: usize, const INDEPENDENT: bool> Component
         })
     }
 }
-impl<const N: usize, const SC: usize, const INDEPENDENT: bool> ClapComponent
+impl<const N: usize, const SC: usize, const INDEPENDENT: bool> ClapExport
     for Effect<N, SC, INDEPENDENT>
 {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self
+    }
+
     const CLAP_DESCRIPTOR: ClapDescriptor =
         ClapDescriptor::new("org.nijaru.chassis.cost-probe", "Chassis Cost Probe");
     const CLAP_PARAMETER_IDS: &'static [(&'static str, u32)] =

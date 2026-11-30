@@ -11,8 +11,8 @@ description = "Minimal exported CLAP plugin used to validate the Chassis adapter
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-chassis-runtime.workspace = true
 chassis-clap.workspace = true
+chassis-conformance-dsp.workspace = true
 
 [lints]
 workspace = true

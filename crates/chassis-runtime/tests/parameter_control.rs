@@ -13,7 +13,7 @@ use chassis_runtime::{
 };
 use core::{convert::Infallible, fmt, num::NonZeroU32};
 
-#[path = "../../../examples/clap-conformance/src/trim_control.rs"]
+#[path = "../../../examples/clap-conformance/dsp/src/trim_control.rs"]
 mod trim_control;
 use trim_control::{TrimControl, TrimMapping};
 

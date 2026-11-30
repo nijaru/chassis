@@ -12,7 +12,7 @@ use std::{
     },
 };
 
-use chassis_clap::{ClapComponent, F32AndF64, SingleComponentEntry};
+use chassis_clap::{ClapExport, F32AndF64, SingleComponentEntry};
 use chassis_runtime::{
     audio::{AudioPortIndex, MAIN_INPUT, MAIN_OUTPUT},
     modulation::GlobalFloatModulation,
@@ -90,7 +90,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
 
-#[path = "../../../examples/clap-conformance/src/trim_control.rs"]
+#[path = "../../../examples/clap-conformance/dsp/src/trim_control.rs"]
 mod trim_control;
 
 struct ProbeComponent {
@@ -246,7 +246,13 @@ impl Process<f64> for ProbeProcessor {
     }
 }
 
-impl ClapComponent for ProbeComponent {
+impl ClapExport for ProbeComponent {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self::default()
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"audio-effect", c"stereo"],
         version: env!("CARGO_PKG_VERSION"),

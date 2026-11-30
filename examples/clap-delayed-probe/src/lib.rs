@@ -7,7 +7,7 @@
 
 use core::convert::Infallible;
 
-use chassis_clap::{ClapComponent, SingleComponentEntry, clack_export_entry};
+use chassis_clap::{ClapExport, SingleComponentEntry, clack_export_entry};
 use chassis_runtime::{
     audio::{AudioPortIndex, MAIN_INPUT, MAIN_OUTPUT},
     parameters::{FloatParameter, ParameterDescriptor, ParameterStore},
@@ -191,7 +191,13 @@ impl Process<f32> for DelayedProcessor {
     }
 }
 
-impl ClapComponent for DelayedProbeEffect {
+impl ClapExport for DelayedProbeEffect {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"audio-effect", c"stereo"],
         vendor: "Nijaru",

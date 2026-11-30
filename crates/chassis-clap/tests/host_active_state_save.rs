@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Barrier, OnceLock},
 };
 
-use chassis_clap::{ClapComponent, SingleComponentEntry};
+use chassis_clap::{ClapExport, SingleComponentEntry};
 use chassis_runtime::{
     parameters::ParameterDescriptor,
     process::{ActivationConfig, ProcessBlock},
@@ -94,7 +94,13 @@ impl Process<f32> for StateProcessor {
     }
 }
 
-impl ClapComponent for StateProbe {
+impl ClapExport for StateProbe {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self::default()
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"audio-effect", c"stereo"],
         version: env!("CARGO_PKG_VERSION"),

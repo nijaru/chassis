@@ -80,7 +80,11 @@ Identity-less schemas remain valid for transient/embedded components; a deployme
 
 The model has been exercised through direct non-plugin runtime clients and CLAP deployment with conventional effects, zero-audio event processors, instruments, multiple output buses, multiple legal layouts/sidechain, and runtime-owned dynamic metadata. These cases share the same component/runtime lifecycle.
 
-CLAP authoring supplies `ClapComponent::CLAP_DESCRIPTOR: ClapDescriptor` separately from the semantic schema. Start with `ClapDescriptor::new(id, name)` and use public fields/struct update syntax to declare features, vendor, version, description, `url`, `manual_url`, and `support_url`. Optional fields default to empty, not inferred product metadata; a one-product crate can explicitly use `env!("CARGO_PKG_VERSION")`. Both f32-only and dual-precision factories preserve the full declaration. [Identity/export metadata](identity-metadata.md#clap) owns the deployment identity contract.
+Implement `ClapExport` on a type owned by the plug-in crate. Its associated `Component` can come from a different, runtime-only crate: the export supplies stable CLAP IDs, metadata, event budgets, and a factory for that component. No wrapper or forwarding implementation of `Component` is needed. The factory creates one definition per instance on the main thread; the definition need not implement `Default` or `Send`.
+
+The [conformance export](../../examples/clap-conformance/src/lib.rs) uses this split. Its [runtime-only DSP](../../examples/clap-conformance/dsp/src/lib.rs) also runs in a [direct embedding](../../examples/clap-conformance/dsp/examples/embed.rs).
+
+Declare `ClapExport::CLAP_DESCRIPTOR` with `ClapDescriptor::new(id, name)` and struct update syntax for the other fields. Optional fields default to empty, not inferred product metadata. A one-product crate can use `env!("CARGO_PKG_VERSION")`. Both precision factories preserve the declaration. [Identity/export metadata](identity-metadata.md#clap) owns the deployment identity contract.
 
 ## Stable versus dense identity
 

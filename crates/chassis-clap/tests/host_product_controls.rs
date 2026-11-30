@@ -20,8 +20,8 @@ use std::{
 };
 
 use chassis_clap::{
-    ClapComponent, ClapControlError, ClapController, ClapControls, ClapNotePort, F32AndF64,
-    F32Only, SingleComponentEntry,
+    ClapControlError, ClapController, ClapControls, ClapExport, ClapNotePort, F32AndF64, F32Only,
+    SingleComponentEntry,
 };
 use chassis_runtime::{
     audio::{AudioIoPolicy, DEFAULT_EFFECT_PORTS},
@@ -334,7 +334,13 @@ impl Process<f64> for Dsp {
         self.process_samples(block, |value| value)
     }
 }
-impl ClapComponent for Probe {
+impl ClapExport for Probe {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"audio-effect", c"stereo"],
         version: env!("CARGO_PKG_VERSION"),

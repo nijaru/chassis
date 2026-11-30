@@ -4,7 +4,7 @@
 
 use std::ffi::{CStr, CString};
 
-use chassis_clap::{ClapComponent, ClapDescriptor, F32AndF64, SingleComponentEntry};
+use chassis_clap::{ClapDescriptor, ClapExport, F32AndF64, SingleComponentEntry};
 use chassis_runtime::{
     parameters::ParameterStore,
     process::{ActivationConfig, ProcessBlock},
@@ -43,7 +43,13 @@ impl<S, const FULL: bool> Process<S> for MetadataProbe<FULL> {
     }
 }
 
-impl<const FULL: bool> ClapComponent for MetadataProbe<FULL> {
+impl<const FULL: bool> ClapExport for MetadataProbe<FULL> {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self
+    }
+
     const CLAP_DESCRIPTOR: ClapDescriptor = if FULL {
         ClapDescriptor {
             features: &[c"audio-effect", c"stereo", c"custom-metadata-probe"],

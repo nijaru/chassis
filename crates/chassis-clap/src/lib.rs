@@ -91,7 +91,7 @@ pub use descriptor::ClapDescriptor;
 /// Explicit CLAP event-port identity and preferred-dialect projection.
 pub use event_ports::ClapNotePort;
 
-/// CLAP deployment metadata for a Chassis component.
+/// CLAP deployment of a Chassis component, independent of its definition.
 ///
 /// The projection supports mapped audio, native notes/expression, opaque MIDI
 /// 1/SysEx, opaque MIDI 2/UMP words, and complete semantic state. Unsupported
@@ -101,7 +101,14 @@ pub use event_ports::ClapNotePort;
 /// be silently hashed or assigned from declaration order without creating a
 /// persistence compatibility hazard. Audio layouts and in-place relationships
 /// are validated at setup and projected into an allocation-free process plan.
-pub trait ClapComponent: Component + Default + 'static {
+pub trait ClapExport: 'static {
+    /// Format-independent component definition, which may come from another crate.
+    /// Only its active processor must be `Send` for CLAP deployment.
+    type Component: Component + 'static;
+
+    /// Construct one definition on the main thread during CLAP initialization.
+    fn create_component() -> Self::Component;
+
     /// Coherent CLAP export identity, classification, and product metadata.
     const CLAP_DESCRIPTOR: ClapDescriptor;
 
@@ -169,22 +176,24 @@ pub struct F32Only;
 /// Precision capability marker for a CLAP export that accepts f32 and f64 audio.
 pub struct F32AndF64;
 
-/// Clack plugin marker that exports one [`ClapComponent`] through Chassis.
-pub struct ChassisPlugin<C, M = F32Only, D = NoController>(
-    PhantomData<fn() -> (C, M)>,
+/// Clack plugin marker that exports one [`ClapExport`] through Chassis.
+pub struct ChassisPlugin<E, M = F32Only, D = NoController>(
+    PhantomData<fn() -> (E, M)>,
     PhantomData<fn() -> D>,
 );
 
-/// Single-plugin CLAP entry with an explicit audio precision capability.
+/// Single-plugin CLAP entry for a [`ClapExport`].
 ///
 /// Defaults to [`F32Only`]; use [`F32AndF64`] for a dual-precision export.
-pub struct SingleComponentEntry<C, M = F32Only, D = NoController> {
-    factory: PluginFactoryWrapper<ComponentFactory<C, M, D>>,
+pub struct SingleComponentEntry<E, M = F32Only, D = NoController> {
+    factory: PluginFactoryWrapper<ComponentFactory<E, M, D>>,
 }
 
-struct ComponentFactory<C, M, D> {
+type ExportProcessor<E> = <<E as ClapExport>::Component as Component>::Processor;
+
+struct ComponentFactory<E, M, D> {
     descriptor: PluginDescriptor,
-    marker: PhantomData<ChassisPlugin<C, M, D>>,
+    marker: PhantomData<ChassisPlugin<E, M, D>>,
 }
 
 trait Precision {
@@ -199,18 +208,18 @@ impl Precision for F32AndF64 {
     const F64: bool = true;
 }
 
-impl<C, M, D> Entry for SingleComponentEntry<C, M, D>
+impl<E, M, D> Entry for SingleComponentEntry<E, M, D>
 where
-    C: ClapComponent,
+    E: ClapExport,
     M: Precision + 'static,
-    D: ClapController<C> + 'static,
-    ChassisPlugin<C, M, D>:
-        for<'a> Plugin<Shared<'a> = ChassisShared, MainThread<'a> = ChassisMainThread<'a, C, D>>,
+    D: ClapController<E::Component> + 'static,
+    ChassisPlugin<E, M, D>:
+        for<'a> Plugin<Shared<'a> = ChassisShared, MainThread<'a> = ChassisMainThread<'a, E, D>>,
 {
     fn new(_: Option<&std::ffi::CStr>) -> Result<Self, EntryLoadError> {
         Ok(Self {
             factory: PluginFactoryWrapper::new(ComponentFactory {
-                descriptor: C::CLAP_DESCRIPTOR.into_plugin_descriptor(),
+                descriptor: E::CLAP_DESCRIPTOR.into_plugin_descriptor(),
                 marker: PhantomData,
             }),
         })
@@ -221,13 +230,13 @@ where
     }
 }
 
-impl<C, M, D> PluginFactoryImpl for ComponentFactory<C, M, D>
+impl<E, M, D> PluginFactoryImpl for ComponentFactory<E, M, D>
 where
-    C: ClapComponent,
+    E: ClapExport,
     M: Precision + 'static,
-    D: ClapController<C> + 'static,
-    ChassisPlugin<C, M, D>:
-        for<'a> Plugin<Shared<'a> = ChassisShared, MainThread<'a> = ChassisMainThread<'a, C, D>>,
+    D: ClapController<E::Component> + 'static,
+    ChassisPlugin<E, M, D>:
+        for<'a> Plugin<Shared<'a> = ChassisShared, MainThread<'a> = ChassisMainThread<'a, E, D>>,
 {
     fn plugin_count(&self) -> u32 {
         1
@@ -248,13 +257,14 @@ where
         // Clack runs this initializer in plugin.init on the main thread.
         // Only projections become shared; the definition need not be Send.
         Some(PluginInstance::new_with_initializer::<
-            ChassisPlugin<C, M, D>,
+            ChassisPlugin<E, M, D>,
             _,
         >(host, &self.descriptor, |host| {
-            let component = BoundComponent::new(C::default()).map_err(PluginError::from)?;
-            let shared = new_shared::<C, D>(&component)?;
+            let component =
+                BoundComponent::new(E::create_component()).map_err(PluginError::from)?;
+            let shared = new_shared::<E, D>(&component)?;
             Ok((shared, move |shared: &'a ChassisShared| {
-                new_main_thread::<C, D>(component, shared, M::F64, host)
+                new_main_thread::<E, D>(component, shared, M::F64, host)
             }))
         }))
     }
@@ -312,8 +322,8 @@ impl ChassisShared {
 }
 
 /// Main-thread owner of the format-independent Chassis component definition.
-pub struct ChassisMainThread<'host, C, D = NoController> {
-    component: BoundComponent<C>,
+pub struct ChassisMainThread<'host, E: ClapExport, D = NoController> {
+    component: BoundComponent<E::Component>,
     audio: ClapAudioConfiguration,
     notes: Arc<ClapEventPorts>,
     shared: Arc<ClapStateProjection>,
@@ -347,15 +357,15 @@ where
     _precision: PhantomData<fn() -> M>,
 }
 
-impl<C, D> Plugin for ChassisPlugin<C, F32Only, D>
+impl<E, D> Plugin for ChassisPlugin<E, F32Only, D>
 where
-    C: ClapComponent,
-    D: ClapController<C>,
-    C::Processor: ChassisProcess<f32> + Send + 'static,
+    E: ClapExport,
+    D: ClapController<E::Component>,
+    ExportProcessor<E>: ChassisProcess<f32> + Send + 'static,
 {
-    type AudioProcessor<'a> = ChassisAudioProcessor<'a, C::Processor, F32Only>;
+    type AudioProcessor<'a> = ChassisAudioProcessor<'a, ExportProcessor<E>, F32Only>;
     type Shared<'a> = ChassisShared;
-    type MainThread<'a> = ChassisMainThread<'a, C, D>;
+    type MainThread<'a> = ChassisMainThread<'a, E, D>;
 
     fn declare_extensions(builder: &mut PluginExtensions<Self>, shared: Option<&Self::Shared<'_>>) {
         builder.register::<PluginAudioPorts>();
@@ -372,15 +382,15 @@ where
     }
 }
 
-impl<C, D> Plugin for ChassisPlugin<C, F32AndF64, D>
+impl<E, D> Plugin for ChassisPlugin<E, F32AndF64, D>
 where
-    C: ClapComponent,
-    D: ClapController<C>,
-    C::Processor: ChassisProcess<f32> + ChassisProcess<f64> + Send + 'static,
+    E: ClapExport,
+    D: ClapController<E::Component>,
+    ExportProcessor<E>: ChassisProcess<f32> + ChassisProcess<f64> + Send + 'static,
 {
-    type AudioProcessor<'a> = ChassisAudioProcessor<'a, C::Processor, F32AndF64>;
+    type AudioProcessor<'a> = ChassisAudioProcessor<'a, ExportProcessor<E>, F32AndF64>;
     type Shared<'a> = ChassisShared;
-    type MainThread<'a> = ChassisMainThread<'a, C, D>;
+    type MainThread<'a> = ChassisMainThread<'a, E, D>;
 
     fn declare_extensions(builder: &mut PluginExtensions<Self>, shared: Option<&Self::Shared<'_>>) {
         builder.register::<PluginAudioPorts>();
@@ -433,60 +443,60 @@ fn projected_runtime<C: Component>(
     Ok((runtime, custom_generation))
 }
 
-fn new_shared<C, D>(component: &BoundComponent<C>) -> Result<ChassisShared, PluginError>
+fn new_shared<E, D>(component: &BoundComponent<E::Component>) -> Result<ChassisShared, PluginError>
 where
-    C: ClapComponent,
-    D: ClapController<C>,
+    E: ClapExport,
+    D: ClapController<E::Component>,
 {
     let schema = component.schema();
 
     let notes =
-        ClapEventPorts::new(schema.event_ports(), C::CLAP_NOTE_PORTS).map_err(PluginError::from)?;
+        ClapEventPorts::new(schema.event_ports(), E::CLAP_NOTE_PORTS).map_err(PluginError::from)?;
     if notes.has_input_dialect(chassis_runtime::events::EventDialect::Notes)
-        && C::CLAP_MAX_NOTE_EVENTS == 0
+        && E::CLAP_MAX_NOTE_EVENTS == 0
     {
         return Err(PluginError::Message(
             "CLAP note input requires a positive event bound",
         ));
     }
-    if C::CLAP_MAX_NOTE_EVENTS > C::CLAP_MAX_INPUT_EVENTS {
+    if E::CLAP_MAX_NOTE_EVENTS > E::CLAP_MAX_INPUT_EVENTS {
         return Err(PluginError::Message(
             "CLAP note event bound exceeds total input event bound",
         ));
     }
     if (notes.has_input_dialect(chassis_runtime::events::EventDialect::Midi1)
         || notes.has_input_dialect(chassis_runtime::events::EventDialect::Ump))
-        && C::CLAP_MAX_MIDI_EVENTS == 0
+        && E::CLAP_MAX_MIDI_EVENTS == 0
     {
         return Err(PluginError::Message(
             "CLAP MIDI input requires a positive event bound",
         ));
     }
     if notes.has_input_dialect(chassis_runtime::events::EventDialect::Midi1)
-        && C::CLAP_MAX_INPUT_SYSEX_BYTES == 0
+        && E::CLAP_MAX_INPUT_SYSEX_BYTES == 0
     {
         return Err(PluginError::Message(
             "CLAP MIDI 1 input requires a positive SysEx byte bound",
         ));
     }
-    if C::CLAP_MAX_MIDI_EVENTS > C::CLAP_MAX_INPUT_EVENTS {
+    if E::CLAP_MAX_MIDI_EVENTS > E::CLAP_MAX_INPUT_EVENTS {
         return Err(PluginError::Message(
             "CLAP MIDI event bound exceeds total input event bound",
         ));
     }
-    if !schema.parameters().is_empty() && C::CLAP_MAX_PARAMETER_EVENTS == 0 {
+    if !schema.parameters().is_empty() && E::CLAP_MAX_PARAMETER_EVENTS == 0 {
         return Err(PluginError::Message(
             "CLAP parameter projection requires a positive event bound",
         ));
     }
-    if C::CLAP_MAX_PARAMETER_EVENTS > C::CLAP_MAX_INPUT_EVENTS {
+    if E::CLAP_MAX_PARAMETER_EVENTS > E::CLAP_MAX_INPUT_EVENTS {
         return Err(PluginError::Message(
             "CLAP parameter event bound exceeds total input event bound",
         ));
     }
-    let parameters = ClapStateProjection::new(schema.parameters(), C::CLAP_PARAMETER_IDS)
+    let parameters = ClapStateProjection::new(schema.parameters(), E::CLAP_PARAMETER_IDS)
         .map_err(PluginError::from)?
-        .with_input_event_bound(C::CLAP_MAX_INPUT_EVENTS);
+        .with_input_event_bound(E::CLAP_MAX_INPUT_EVENTS);
     let defaults = parameters
         .prepare_state(component.defaults())
         .map_err(|error| state_error(&error))?;
@@ -511,18 +521,18 @@ where
     })
 }
 
-fn new_main_thread<'a, C, D>(
-    component: BoundComponent<C>,
+fn new_main_thread<'a, E, D>(
+    component: BoundComponent<E::Component>,
     shared: &ChassisShared,
     supports_f64: bool,
     host: HostMainThreadHandle<'a>,
-) -> Result<ChassisMainThread<'a, C, D>, PluginError>
+) -> Result<ChassisMainThread<'a, E, D>, PluginError>
 where
-    C: ClapComponent,
-    D: ClapController<C>,
+    E: ClapExport,
+    D: ClapController<E::Component>,
 {
     let schema = component.schema();
-    let mut audio = ClapAudioConfiguration::new(schema.audio_ports(), C::CLAP_AUDIO_PORTS)
+    let mut audio = ClapAudioConfiguration::new(schema.audio_ports(), E::CLAP_AUDIO_PORTS)
         .map_err(PluginError::from)?;
     if !schema.audio_io_policy().accepts(audio.audio_io()) {
         return Err(PluginError::Message(
@@ -536,8 +546,11 @@ where
         .outbox
         .as_ref()
         .map(|_| {
-            ControllerState::<D>::new::<C>(component.definition(), schema.parameters().len())
-                .map(RefCell::new)
+            ControllerState::<D>::new::<E::Component>(
+                component.definition(),
+                schema.parameters().len(),
+            )
+            .map(RefCell::new)
         })
         .transpose()?;
     let host_params = shared
@@ -563,10 +576,10 @@ where
     Ok(main_thread)
 }
 
-impl<'host, C, D> PluginMainThread<'host, ChassisShared> for ChassisMainThread<'host, C, D>
+impl<'host, E, D> PluginMainThread<'host, ChassisShared> for ChassisMainThread<'host, E, D>
 where
-    C: ClapComponent,
-    D: ClapController<C>,
+    E: ClapExport,
+    D: ClapController<E::Component>,
 {
     fn on_main_thread(&self) {
         let Some(outbox) = &self.outbox else {
@@ -582,7 +595,7 @@ where
             return;
         };
         let (requested, panic) =
-            controller.run::<C>(&self.shared, outbox, self.host_params.is_some());
+            controller.run::<E::Component>(&self.shared, outbox, self.host_params.is_some());
         drop(controller);
         // Host callbacks may reenter. Publish and release every controller borrow first.
         if outbox.has_pending()
@@ -603,35 +616,36 @@ where
     }
 }
 
-fn activate_processor<'a, C, P, M, D>(
+fn activate_processor<'a, E, P, M, D>(
     host: HostAudioProcessorHandle<'a>,
-    main_thread: &ChassisMainThread<'_, C, D>,
+    main_thread: &ChassisMainThread<'_, E, D>,
     shared: &'a ChassisShared,
     audio_config: PluginAudioConfiguration,
 ) -> Result<ChassisAudioProcessor<'a, P, M>, PluginError>
 where
-    C: ClapComponent<Processor = P>,
-    D: ClapController<C>,
+    E: ClapExport,
+    E::Component: Component<Processor = P>,
+    D: ClapController<E::Component>,
     P: Processor,
 {
-    let process = map_process_config(audio_config, C::CLAP_MAX_PARAMETER_EVENTS)?
-        .with_max_note_events(C::CLAP_MAX_NOTE_EVENTS)
-        .with_max_output_note_events(C::CLAP_MAX_OUTPUT_NOTE_EVENTS)
+    let process = map_process_config(audio_config, E::CLAP_MAX_PARAMETER_EVENTS)?
+        .with_max_note_events(E::CLAP_MAX_NOTE_EVENTS)
+        .with_max_output_note_events(E::CLAP_MAX_OUTPUT_NOTE_EVENTS)
         .with_midi_input_limits(MidiEventLimits::new(
-            C::CLAP_MAX_MIDI_EVENTS,
-            C::CLAP_MAX_INPUT_SYSEX_BYTES,
+            E::CLAP_MAX_MIDI_EVENTS,
+            E::CLAP_MAX_INPUT_SYSEX_BYTES,
         ))
         .with_midi_output_limits(MidiEventLimits::new(
-            C::CLAP_MAX_OUTPUT_MIDI_EVENTS,
-            C::CLAP_MAX_OUTPUT_SYSEX_BYTES,
+            E::CLAP_MAX_OUTPUT_MIDI_EVENTS,
+            E::CLAP_MAX_OUTPUT_SYSEX_BYTES,
         ));
     let (runtime, activation_custom_generation) =
         projected_runtime(&main_thread.component, shared)?;
 
     let input = InputScratch::new(
-        C::CLAP_MAX_PARAMETER_EVENTS,
-        C::CLAP_MAX_NOTE_EVENTS,
-        C::CLAP_MAX_INPUT_EVENTS,
+        E::CLAP_MAX_PARAMETER_EVENTS,
+        E::CLAP_MAX_NOTE_EVENTS,
+        E::CLAP_MAX_INPUT_EVENTS,
         process.midi_input_limits(),
     )?;
     let mut control_values = Vec::new();
@@ -695,10 +709,10 @@ where
     Ok(processor)
 }
 
-impl<C, D> PluginAudioPortsImpl for ChassisMainThread<'_, C, D>
+impl<E, D> PluginAudioPortsImpl for ChassisMainThread<'_, E, D>
 where
-    C: ClapComponent,
-    D: ClapController<C>,
+    E: ClapExport,
+    D: ClapController<E::Component>,
 {
     fn count(&self, is_input: bool) -> u32 {
         self.audio.count(if is_input {
@@ -720,10 +734,10 @@ where
     }
 }
 
-impl<C, D> PluginNotePortsImpl for ChassisMainThread<'_, C, D>
+impl<E, D> PluginNotePortsImpl for ChassisMainThread<'_, E, D>
 where
-    C: ClapComponent,
-    D: ClapController<C>,
+    E: ClapExport,
+    D: ClapController<E::Component>,
 {
     fn count(&self, is_input: bool) -> u32 {
         self.notes.count(is_input)
@@ -736,20 +750,20 @@ where
     }
 }
 
-impl<C, D> PluginLatencyImpl for ChassisMainThread<'_, C, D>
+impl<E, D> PluginLatencyImpl for ChassisMainThread<'_, E, D>
 where
-    C: ClapComponent,
-    D: ClapController<C>,
+    E: ClapExport,
+    D: ClapController<E::Component>,
 {
     fn get(&self) -> u32 {
         self.latency.load(Ordering::Acquire)
     }
 }
 
-impl<C, D> PluginMainThreadParams for ChassisMainThread<'_, C, D>
+impl<E, D> PluginMainThreadParams for ChassisMainThread<'_, E, D>
 where
-    C: ClapComponent,
-    D: ClapController<C>,
+    E: ClapExport,
+    D: ClapController<E::Component>,
 {
     fn count(&self) -> u32 {
         u32::try_from(self.shared.bindings().len()).unwrap_or(u32::MAX)
@@ -835,10 +849,10 @@ where
     }
 }
 
-impl<C, D> PluginRenderImpl for ChassisMainThread<'_, C, D>
+impl<E, D> PluginRenderImpl for ChassisMainThread<'_, E, D>
 where
-    C: ClapComponent,
-    D: ClapController<C>,
+    E: ClapExport,
+    D: ClapController<E::Component>,
 {
     fn has_hard_realtime_requirement(&self) -> bool {
         false
@@ -850,10 +864,10 @@ where
     }
 }
 
-impl<C, D> PluginStateImpl for ChassisMainThread<'_, C, D>
+impl<E, D> PluginStateImpl for ChassisMainThread<'_, E, D>
 where
-    C: ClapComponent,
-    D: ClapController<C>,
+    E: ClapExport,
+    D: ClapController<E::Component>,
 {
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
         let identity = self
@@ -956,20 +970,21 @@ where
     }
 }
 
-impl<'a, C, P, D> PluginAudioProcessor<'a, ChassisShared, ChassisMainThread<'a, C, D>>
+impl<'a, E, P, D> PluginAudioProcessor<'a, ChassisShared, ChassisMainThread<'a, E, D>>
     for ChassisAudioProcessor<'a, P, F32Only>
 where
-    C: ClapComponent<Processor = P>,
-    D: ClapController<C>,
+    E: ClapExport,
+    E::Component: Component<Processor = P>,
+    D: ClapController<E::Component>,
     P: ChassisProcess<f32> + Processor + Send + 'static,
 {
     fn activate(
         host: HostAudioProcessorHandle<'a>,
-        main_thread: &ChassisMainThread<'_, C, D>,
+        main_thread: &ChassisMainThread<'_, E, D>,
         shared: &'a ChassisShared,
         audio_config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
-        activate_processor::<C, P, F32Only, D>(host, main_thread, shared, audio_config)
+        activate_processor::<E, P, F32Only, D>(host, main_thread, shared, audio_config)
     }
 
     fn process(
@@ -981,7 +996,7 @@ where
         self.process_block::<f32>(process, audio, &mut events)
     }
 
-    fn deactivate(mut self, _main_thread: &ChassisMainThread<'_, C, D>) {
+    fn deactivate(mut self, _main_thread: &ChassisMainThread<'_, E, D>) {
         let _ = self.runtime.deactivate();
     }
 
@@ -994,20 +1009,21 @@ where
     }
 }
 
-impl<'a, C, P, D> PluginAudioProcessor<'a, ChassisShared, ChassisMainThread<'a, C, D>>
+impl<'a, E, P, D> PluginAudioProcessor<'a, ChassisShared, ChassisMainThread<'a, E, D>>
     for ChassisAudioProcessor<'a, P, F32AndF64>
 where
-    C: ClapComponent<Processor = P>,
-    D: ClapController<C>,
+    E: ClapExport,
+    E::Component: Component<Processor = P>,
+    D: ClapController<E::Component>,
     P: ChassisProcess<f32> + ChassisProcess<f64> + Processor + Send + 'static,
 {
     fn activate(
         host: HostAudioProcessorHandle<'a>,
-        main_thread: &ChassisMainThread<'_, C, D>,
+        main_thread: &ChassisMainThread<'_, E, D>,
         shared: &'a ChassisShared,
         audio_config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
-        activate_processor::<C, P, F32AndF64, D>(host, main_thread, shared, audio_config)
+        activate_processor::<E, P, F32AndF64, D>(host, main_thread, shared, audio_config)
     }
 
     fn process(
@@ -1023,7 +1039,7 @@ where
         }
     }
 
-    fn deactivate(mut self, _main_thread: &ChassisMainThread<'_, C, D>) {
+    fn deactivate(mut self, _main_thread: &ChassisMainThread<'_, E, D>) {
         let _ = self.runtime.deactivate();
     }
 
@@ -1435,7 +1451,13 @@ mod tests {
         }
     }
     impl<const COUNT: u32> Processor for UmpOnly<COUNT> {}
-    impl<const COUNT: u32> ClapComponent for UmpOnly<COUNT> {
+    impl<const COUNT: u32> ClapExport for UmpOnly<COUNT> {
+        type Component = Self;
+
+        fn create_component() -> Self {
+            Self
+        }
+
         const CLAP_DESCRIPTOR: ClapDescriptor = ClapDescriptor {
             features: &[c"note-effect"],
             version: env!("CARGO_PKG_VERSION"),

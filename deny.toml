@@ -34,6 +34,7 @@ exceptions = [
     { allow = ["AGPL-3.0-or-later"], crate = "chassis-runtime" },
     { allow = ["AGPL-3.0-or-later"], crate = "chassis-clap" },
     { allow = ["AGPL-3.0-or-later"], crate = "chassis-clap-conformance" },
+    { allow = ["AGPL-3.0-or-later"], crate = "chassis-conformance-dsp" },
     { allow = ["AGPL-3.0-or-later"], crate = "chassis-clap-delayed-probe" },
     { allow = ["AGPL-3.0-or-later"], crate = "chassis-clap-note-probe" },
     { allow = ["AGPL-3.0-or-later"], crate = "chassis-clap-midi-probe" },

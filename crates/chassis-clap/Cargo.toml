@@ -23,6 +23,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_System_Threading"] }
 workspace = true
 
 [dev-dependencies]
+chassis-conformance-dsp.workspace = true
 clack-host.workspace = true
 clack-extensions = { workspace = true, features = ["clack-host", "latency", "log"] }
 loom = "0.7.2"

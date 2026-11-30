@@ -7,7 +7,7 @@ use std::{
     convert::Infallible,
 };
 
-use chassis_clap::{ClapAudioPort, ClapComponent, F32AndF64, SingleComponentEntry};
+use chassis_clap::{ClapAudioPort, ClapExport, F32AndF64, SingleComponentEntry};
 use chassis_runtime::{
     audio::{
         AudioIoConfigurationSpec, AudioIoPolicy, AudioPortDescriptor, AudioPortDirection,
@@ -92,7 +92,13 @@ impl Component for TransportProbe {
     }
 }
 impl Processor for TransportProbe {}
-impl ClapComponent for TransportProbe {
+impl ClapExport for TransportProbe {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"audio-effect", c"mono"],
         version: env!("CARGO_PKG_VERSION"),

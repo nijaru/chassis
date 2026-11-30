@@ -15,6 +15,7 @@ use chassis_runtime::{
         GestureToken,
     },
     parameters::ParameterIndex,
+    runtime::Component,
 };
 use clack_plugin::{
     events::{
@@ -26,7 +27,7 @@ use clack_plugin::{
     plugin::PluginError,
 };
 
-use crate::{ClapComponent, parameters::ClapStateProjection};
+use crate::parameters::ClapStateProjection;
 
 mod queue;
 #[cfg(test)]
@@ -43,7 +44,7 @@ use queue::{ControlNotice, NotificationQueue};
 /// context. The host then services a requested main-thread callback. Subsequent
 /// callbacks can be requested explicitly through [`ClapControls::request_callback`].
 /// Host scheduling has no fixed latency guarantee.
-pub trait ClapController<C: ClapComponent>: Sized + 'static {
+pub trait ClapController<C: Component>: Sized + 'static {
     /// Essential notification capacity, including reserved future End records.
     ///
     /// An enabled controller needs at least three records for one discrete edit.
@@ -73,7 +74,7 @@ pub trait ClapController<C: ClapComponent>: Sized + 'static {
 /// Default deployment capability: no product controller or notification queue.
 pub struct NoController;
 
-impl<C: ClapComponent> ClapController<C> for NoController {
+impl<C: Component> ClapController<C> for NoController {
     const MAX_PENDING_NOTIFICATIONS: u32 = 0;
 
     fn new(_component: &C) -> Result<Self, PluginError> {
@@ -355,7 +356,7 @@ pub(crate) struct ControllerState<D> {
 }
 
 impl<D> ControllerState<D> {
-    pub(crate) fn new<C: ClapComponent>(
+    pub(crate) fn new<C: Component>(
         component: &C,
         parameter_count: usize,
     ) -> Result<Self, PluginError>
@@ -370,7 +371,7 @@ impl<D> ControllerState<D> {
         })
     }
 
-    pub(crate) fn run<C: ClapComponent>(
+    pub(crate) fn run<C: Component>(
         &mut self,
         parameters: &ClapStateProjection,
         outbox: &ControlOutbox,

@@ -1,6 +1,6 @@
 //! Actual-entry admission of component-owned state policy and migration.
 
-use chassis_clap::{ClapComponent, SingleComponentEntry};
+use chassis_clap::{ClapExport, SingleComponentEntry};
 use chassis_runtime::{
     parameters::{ChoiceOption, ParameterDescriptor, ParameterStore},
     process::{ActivationConfig, ProcessBlock},
@@ -143,7 +143,13 @@ impl Process<f32> for PolicyProcessor {
         Ok(())
     }
 }
-impl<const KIND: u8> ClapComponent for PolicyProbe<KIND> {
+impl<const KIND: u8> ClapExport for PolicyProbe<KIND> {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self::default()
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"audio-effect", c"stereo"],
         version: env!("CARGO_PKG_VERSION"),
@@ -208,7 +214,13 @@ impl<const PAIR: bool, const ID_BYTES: usize> Component for BudgetProbe<PAIR, ID
         Ok(PolicyProcessor)
     }
 }
-impl<const PAIR: bool, const ID_BYTES: usize> ClapComponent for BudgetProbe<PAIR, ID_BYTES> {
+impl<const PAIR: bool, const ID_BYTES: usize> ClapExport for BudgetProbe<PAIR, ID_BYTES> {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"audio-effect", c"stereo"],
         ..chassis_clap::ClapDescriptor::new("test.budget-export", "State Budget")

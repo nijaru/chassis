@@ -264,6 +264,85 @@ fn activate(plugin: &mut PluginInstance<Host>) -> StoppedPluginAudioProcessor<Ho
 }
 
 #[test]
+fn component_state_round_trips_between_direct_embedding_and_clap() {
+    use chassis_conformance_dsp::ConformanceEffect;
+    use chassis_runtime::{
+        audio::{DEFAULT_EFFECT_CONFIGURATION, MAIN_INPUT, MAIN_OUTPUT},
+        automation::ParameterEvents,
+        buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
+        parameters::ParameterValue,
+        process::{ProcessConfig, ProcessContext, ProcessMode},
+        runtime::BoundComponent,
+        state::StateLimits,
+        transport::TransportSnapshot,
+    };
+    use std::num::NonZeroU32;
+
+    let definition = BoundComponent::new(ConformanceEffect::new(1)).unwrap();
+    let mut application = definition.instantiate();
+    let limits = StateLimits::default();
+    application
+        .parameters_mut()
+        .set("trim", ParameterValue::Float(0.25))
+        .unwrap();
+    let direct_state = application.encode_state(limits).unwrap();
+
+    let mut plugin = plugin();
+    let handle = plugin.plugin_handle();
+    let state = handle.get_extension::<PluginState>().unwrap();
+    state.load(&handle, &mut direct_state.as_slice()).unwrap();
+    let mut processor = activate(&mut plugin).start_processing().unwrap();
+    let mut events = EventBuffer::new();
+    set(&mut events, 4, 7002, 0.75);
+    let audio = render_f64(&mut processor, &events, 1.0).unwrap();
+    assert_eq!(
+        audio.map(f64::to_bits),
+        [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75].map(f64::to_bits)
+    );
+    let mut host_state = Vec::new();
+    state
+        .save(&plugin.plugin_handle(), &mut host_state)
+        .unwrap();
+    plugin.deactivate(processor.stop_processing());
+
+    let mut reopened = definition.instantiate();
+    reopened
+        .apply_state_bytes(&definition, &host_state, limits)
+        .unwrap();
+    assert_eq!(reopened.encode_state(limits).unwrap(), host_state);
+    let config = ProcessConfig::new(48_000.0, None, NonZeroU32::new(8).unwrap(), 0).unwrap();
+    reopened
+        .activate(&definition, config, DEFAULT_EFFECT_CONFIGURATION)
+        .unwrap();
+    let input = definition.schema().audio_port_index(&MAIN_INPUT).unwrap();
+    let output = definition.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
+    let (mut left, mut right) = ([1.0_f64; 8], [-1.0_f64; 8]);
+    let mut channels = [(0, &mut left), (1, &mut right)].map(|(index, samples)| {
+        ChannelBuffer::in_place(
+            InputEndpoint::new(input, index),
+            OutputEndpoint::new(output, index),
+            samples,
+            8,
+        )
+        .unwrap()
+    });
+    reopened
+        .process(
+            8,
+            ProcessContext::new(
+                ProcessMode::Offline,
+                &TransportSnapshot::UNKNOWN,
+                ParameterEvents::new(&[], 8, 0).unwrap(),
+            ),
+            &mut channels,
+        )
+        .unwrap();
+    assert_eq!(left.map(f64::to_bits), [0.75; 8].map(f64::to_bits));
+    assert_eq!(right.map(f64::to_bits), [-0.75; 8].map(f64::to_bits));
+    reopened.deactivate().unwrap();
+}
+
+#[test]
 fn exported_bypass_is_timed_persistent_and_allocation_free_at_mixed_event_bound() {
     let mut plugin = plugin();
     let handle = plugin.plugin_handle();

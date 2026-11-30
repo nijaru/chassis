@@ -37,6 +37,7 @@ checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
 name = "chassis-clap"
 version = "0.0.0"
 dependencies = [
+ "chassis-conformance-dsp",
  "chassis-runtime",
  "clack-extensions",
  "clack-host",
@@ -52,7 +53,7 @@ name = "chassis-clap-conformance"
 version = "0.0.0"
 dependencies = [
  "chassis-clap",
- "chassis-runtime",
+ "chassis-conformance-dsp",
 ]
 
 [[package]]
@@ -76,6 +77,13 @@ name = "chassis-clap-note-probe"
 version = "0.0.0"
 dependencies = [
  "chassis-clap",
+ "chassis-runtime",
+]
+
+[[package]]
+name = "chassis-conformance-dsp"
+version = "0.0.0"
+dependencies = [
  "chassis-runtime",
 ]
 

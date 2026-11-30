@@ -1,7 +1,7 @@
 //! Deterministic monophonic native-note qualification instrument, not a product synth.
 
 use chassis_clap::{
-    ClapAudioPort, ClapComponent, ClapNotePort, F32AndF64, SingleComponentEntry, clack_export_entry,
+    ClapAudioPort, ClapExport, ClapNotePort, F32AndF64, SingleComponentEntry, clack_export_entry,
 };
 use chassis_runtime::{
     audio::{
@@ -101,7 +101,13 @@ impl Component for NoteProbe {
     }
 }
 
-impl ClapComponent for NoteProbe {
+impl ClapExport for NoteProbe {
+    type Component = Self;
+
+    fn create_component() -> Self {
+        Self
+    }
+
     const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = chassis_clap::ClapDescriptor {
         features: &[c"instrument", c"stereo"],
         vendor: "Nijaru",
