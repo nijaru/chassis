@@ -4,7 +4,7 @@ use chassis_clap::{ClapComponent, SingleComponentEntry};
 use chassis_runtime::{
     parameters::{ChoiceOption, ParameterDescriptor, ParameterStore},
     process::{ActivationConfig, ProcessBlock},
-    runtime::{Component, ComponentStateError, Process, Processor},
+    runtime::{Component, ComponentStateError, InstanceRuntime, Process, Processor},
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::{StateDocument, StateEntry, StateLimits, StateMigration, StateValue},
 };
@@ -16,6 +16,10 @@ use std::{
     io::Cursor,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+
+const POLICY_COMPONENT_ID: &str = "com.example.effect";
+const HISTORICAL_STATE: &[u8] =
+    include_bytes!("../../chassis-runtime/tests/fixtures/state-v1.chss");
 
 static DEFAULT_COUNT: AtomicUsize = AtomicUsize::new(0);
 static SCHEMA_DRIFT: AtomicBool = AtomicBool::new(false);
@@ -45,7 +49,7 @@ impl StateMigration for RenameGate {
         let mut result =
             StateDocument::new(doc.component_id(), 2).map_err(ComponentStateError::new)?;
         for entry in doc.entries() {
-            let key = if entry.key() == "parameter/old_gate" {
+            let key = if entry.key() == "parameter/old_gain" {
                 "parameter/gate"
             } else {
                 entry.key()
@@ -67,7 +71,7 @@ impl<const KIND: u8> Component for PolicyProbe<KIND> {
             0.0
         };
         ComponentSchema::stereo_effect_with_state(
-            ComponentId::new("test.policy").unwrap(),
+            ComponentId::new(POLICY_COMPONENT_ID).unwrap(),
             StateSchemaVersion::new(2),
             vec![ParameterDescriptor::float("gate", "Gate", 0.0, 1.0, default).unwrap()],
         )
@@ -405,7 +409,7 @@ fn instance(entry: &PluginEntry) -> Result<PluginInstance<Handlers>, PluginInsta
     )
 }
 fn document(schema: u32, key: &str, value: f64) -> Vec<u8> {
-    let mut doc = StateDocument::new("test.policy", schema).unwrap();
+    let mut doc = StateDocument::new(POLICY_COMPONENT_ID, schema).unwrap();
     doc.insert(StateEntry::new(key, StateValue::Float(value)))
         .unwrap();
     doc.encode().unwrap()
@@ -468,7 +472,16 @@ fn accepted_flush_values_save_reopen_and_activate() {
 }
 
 #[test]
-fn load_uses_component_migrations_and_rejects_invalid_parameters_atomically() {
+fn historical_state_migrates_identically_through_runtime_and_clap() {
+    let limits = StateLimits::default();
+    let component = PolicyProbe::<0>::default();
+    let mut runtime = InstanceRuntime::for_component(&component).unwrap();
+    runtime
+        .apply_state_bytes(&component, HISTORICAL_STATE, limits)
+        .unwrap();
+    let expected = document(2, "parameter/gate", 0.25);
+    assert_eq!(runtime.encode_state(limits).unwrap(), expected);
+
     let entry = entry::<0>();
     let mut plugin = instance(&entry).unwrap();
     let state = plugin
@@ -486,22 +499,31 @@ fn load_uses_component_migrations_and_rejects_invalid_parameters_atomically() {
         )
         .unwrap();
     state
-        .load(
-            &plugin.plugin_handle(),
-            &mut Cursor::new(document(1, "parameter/old_gate", 0.25)),
-        )
+        .load(&plugin.plugin_handle(), &mut Cursor::new(HISTORICAL_STATE))
         .unwrap();
-    let accepted = document(2, "parameter/gate", 0.25);
-    assert_eq!(save(&mut plugin, state), accepted);
+    let params = plugin
+        .plugin_handle()
+        .get_extension::<PluginParams>()
+        .unwrap();
+    assert_eq!(
+        params.get_value(&plugin.plugin_handle(), ClapId::new(11)),
+        Some(0.25)
+    );
+    assert_eq!(save(&mut plugin, state), expected);
+
+    let invalid = document(2, "parameter/gate", 1.25);
     assert!(
-        state
-            .load(
-                &plugin.plugin_handle(),
-                &mut Cursor::new(document(2, "parameter/gate", 1.25))
-            )
+        runtime
+            .apply_state_bytes(&component, &invalid, limits)
             .is_err()
     );
-    assert_eq!(save(&mut plugin, state), accepted);
+    assert!(
+        state
+            .load(&plugin.plugin_handle(), &mut Cursor::new(&invalid))
+            .is_err()
+    );
+    assert_eq!(runtime.encode_state(limits).unwrap(), expected);
+    assert_eq!(save(&mut plugin, state), expected);
     plugin.deactivate(processor);
 }
 

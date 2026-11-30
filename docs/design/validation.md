@@ -733,6 +733,14 @@ Treat host state as untrusted bytes. Keep coverage for malformed/truncated/overs
 
 Retain golden fixtures for every released schema. The current CHSS v1 envelope remains provisional pending its explicit compatibility policy and the [state-format promotion gates](state-format.md#v1-promotion-gates-still-open) for selected supported boundaries. An unselected second format is not an initial-core prerequisite.
 
+### Historical CHSS restore and bounded fuzz — 2026-11-30
+
+The [actual-entry regression](../../crates/chassis-clap/tests/host_state_policy.rs) loads the unchanged [CHSS v1 fixture](../../crates/chassis-runtime/tests/fixtures/state-v1.chss) from `5512ae9` via `InstanceRuntime::apply_state_bytes` and through the CLAP state extension on an activated instance. Both migrate the component schema from 1 to 2, renaming `parameter/old_gain` to `parameter/gate` at 0.25, and save identical current bytes. Both reject an out-of-range replacement without changing the save. Changing the migration to match the wrong old key makes the test fail.
+
+On macOS arm64, a disposable AddressSanitizer/libFuzzer target exercised the decoder at `62a8404` with Rust nightly `6c709eb42`, `cargo-fuzz` 0.13.2, and `libfuzzer-sys` 0.4.12. The corpus started with the historical fixture and a mixed-type document covering all seven tags, UTF-8, out-of-order keys, and negative zero. Each input used both default and smaller limits (256 total bytes, 20-byte component ID, 8 entries, 24-byte keys, 128-byte payloads). When decoding succeeded, the target checked size accounting, re-encoding under the same limits, and canonical round trips. A success under the smaller limits also had to agree with the default decoder.
+
+The run reported **11,855,231 inputs in 91 seconds** without a crash or assertion failure (90-second budget, seed `20261130`, maximum generated input 8 KiB). This does not exercise near-default 1 MiB input sizes or substitute for sustained fuzzing or a migration/limits policy.
+
 ## Host matrix
 
 | Host / harness | Platform | Status | Evidence |

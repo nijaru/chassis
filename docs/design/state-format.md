@@ -71,7 +71,7 @@ entry repeated entry_count times
   payload               type-specific bytes
 ```
 
-A checked-in binary v1 fixture now pins the current bytes and must decode and re-encode byte-identically. That makes accidental changes observable, but it does not by itself declare the envelope public/stable.
+The checked-in binary v1 fixture preserves the historical bytes and must decode and re-encode byte-identically. The same bytes now exercise a component schema migration through direct runtime and CLAP restore. See [the migration test and bounded decoder fuzz results](validation.md#historical-chss-restore-and-bounded-fuzz--2026-11-30). These are regression checks, not an envelope stability promise.
 
 ## Canonical encoding
 
@@ -207,7 +207,7 @@ Qualified core evidence includes:
 
 Before declaring CHSS envelope v1 stable:
 
-- run sustained fuzzing/property infrastructure beyond the deterministic adversarial corpus;
+- establish repeatable, sustained fuzzing beyond the deterministic corpus and the bounded decoder smoke;
 - qualify active state-save/load races through deployment publication semantics;
 - test short/partial adapter stream reads and writes;
 - round-trip the same semantic fixtures through the selected supported deployment boundaries; add cross-format comparisons if another adapter is selected;
