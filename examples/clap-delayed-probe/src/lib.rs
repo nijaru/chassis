@@ -1,20 +1,27 @@
 //! Nonzero-latency exported CLAP component used to qualify host PDC alignment.
 //!
-//! The processor delays the main stereo pair by exactly 64 samples at/below
-//! 48 kHz (128 samples at 88.2 kHz and above) using a swap-through ring
-//! buffer, and reports that delay as its activation latency. Hosts that
-//! honor plugin latency compensation render the delayed output aligned with
-//! the source; comparing against the in-process impulse evidence then proves
-//! the PDC path end to end.
+//! The stereo delay reports 64 samples by default (128 at 88.2 kHz and
+//! above). The Long Delay parameter requests reactivation from DSP; the
+//! independent custom state field exercises reactivation on state load.
+//! Neither path changes the active delay before the host reactivates it.
 
 use core::convert::Infallible;
 
 use chassis_clap::{ClapComponent, SingleComponentEntry, clack_export_entry};
 use chassis_runtime::{
     audio::{AudioPortIndex, MAIN_INPUT, MAIN_OUTPUT},
+    parameters::{FloatParameter, ParameterDescriptor, ParameterStore},
     process::{ActivationConfig, ProcessBlock},
-    runtime::{Component, LatencySamples, Process, Processor, TailLength},
+    runtime::{Component, ComponentStateError, LatencySamples, Process, Processor, TailLength},
+    state::{StateEntry, StateValue},
 };
+
+const LONG_DELAY: &str = "long-delay";
+const STATE_LONG_DELAY: &str = "state/long-delay";
+
+fn delay_samples(long: bool) -> u32 {
+    if long { 128 } else { 64 }
+}
 
 struct DelayedProbeEffect;
 
@@ -38,24 +45,52 @@ impl Component for DelayedProbeEffect {
             chassis_runtime::schema::ComponentId::new("org.nijaru.chassis.delayed-probe")
                 .expect("semantic component identity is valid"),
             chassis_runtime::schema::StateSchemaVersion::new(1),
-            vec![],
+            vec![
+                ParameterDescriptor::float(LONG_DELAY, "Long Delay", 0.0, 1.0, 0.0)
+                    .expect("probe parameter is valid"),
+            ],
         )
+    }
+
+    fn default_custom_state(&self) -> Vec<StateEntry> {
+        vec![StateEntry::new(
+            STATE_LONG_DELAY,
+            StateValue::Boolean(false),
+        )]
+    }
+
+    fn validate_custom_state(&self, custom: &[StateEntry]) -> Result<(), ComponentStateError> {
+        match custom {
+            [entry]
+                if entry.key() == STATE_LONG_DELAY
+                    && matches!(entry.value(), StateValue::Boolean(_)) =>
+            {
+                Ok(())
+            }
+            _ => Err(ComponentStateError::UnsupportedCustomState),
+        }
     }
 
     fn activate(
         &self,
         config: &ActivationConfig<'_>,
-        _parameters: &chassis_runtime::parameters::ParameterStore,
-        _custom_state: &[chassis_runtime::state::StateEntry],
+        parameters: &ParameterStore,
+        custom_state: &[StateEntry],
     ) -> Result<Self::Processor, Self::ActivationError> {
-        let samples = if config.process().sample_rate() >= 88_200.0 {
-            128
-        } else {
-            64
-        };
+        let long_delay = parameters
+            .float_parameter(LONG_DELAY)
+            .expect("probe parameter exists");
+        let forced_long = config.process().sample_rate() >= 88_200.0
+            || custom_state[0].value() == &StateValue::Boolean(true);
+        let samples = delay_samples(
+            forced_long || long_delay.value(parameters).expect("schema-local handle") >= 0.5,
+        );
         let length = usize::try_from(samples).expect("probe latency fits usize");
         Ok(DelayedProcessor {
             latency: LatencySamples::new(samples),
+            long_delay,
+            forced_long,
+            restart: false,
             main_input: config
                 .schema()
                 .audio_port_index(&MAIN_INPUT)
@@ -72,6 +107,9 @@ impl Component for DelayedProbeEffect {
 
 struct DelayedProcessor {
     latency: LatencySamples,
+    long_delay: FloatParameter,
+    forced_long: bool,
+    restart: bool,
     main_input: AudioPortIndex,
     main_output: AudioPortIndex,
     delay: [Vec<f32>; 2],
@@ -87,6 +125,10 @@ impl Processor for DelayedProcessor {
         self.latency
     }
 
+    fn restart_requested(&self) -> bool {
+        self.restart
+    }
+
     fn reset(&mut self) {
         for line in &mut self.delay {
             line.fill(0.0);
@@ -100,6 +142,13 @@ impl Process<f32> for DelayedProcessor {
         &mut self,
         block: &mut ProcessBlock<'_, f32>,
     ) -> Result<(), chassis_runtime::runtime::ProcessError> {
+        let long = self.forced_long
+            || self
+                .long_delay
+                .value(block.parameters())
+                .expect("schema-local handle")
+                >= 0.5;
+        self.restart |= delay_samples(long) != self.latency.get();
         block.for_each_channel(|mut channel| {
             let is_main = channel
                 .input_endpoint()
@@ -153,8 +202,8 @@ impl ClapComponent for DelayedProbeEffect {
             "Chassis Delayed Probe",
         )
     };
-    const CLAP_PARAMETER_IDS: &'static [(&'static str, u32)] = &[];
-    const CLAP_MAX_PARAMETER_EVENTS: u32 = 64;
+    const CLAP_PARAMETER_IDS: &'static [(&'static str, u32)] = &[(LONG_DELAY, 0)];
+    const CLAP_MAX_PARAMETER_EVENTS: u32 = 512;
 }
 
 clack_export_entry!(SingleComponentEntry<DelayedProbeEffect>);

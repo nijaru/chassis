@@ -33,6 +33,80 @@ local function clear_fades(item)
   end
 end
 
+local function verify_restart(track, item)
+  local fx = add_fx(track, 'Chassis Delayed Probe', 'com.nijaru.chassis.delayed-probe')
+  local guid = r.TrackFX_GetFXGUID(track, fx)
+  assert(guid and guid ~= '')
+  local control
+  for i = 0, r.TrackFX_GetNumParams(track, fx) - 1 do
+    local ok, name = r.TrackFX_GetParamName(track, fx, i)
+    if ok and name == 'Long Delay' then control = i end
+  end
+  assert(control, 'REAPER did not enumerate Long Delay')
+  local function config(key)
+    local ok, value = r.TrackFX_GetNamedConfigParm(track, fx, key)
+    assert(ok, 'REAPER did not expose ' .. key)
+    return value
+  end
+  local states
+  if case == 'restart-state' then
+    local file = assert(io.open(dir .. '/delay-states.txt'))
+    states = {assert(file:read('*l')), assert(file:read('*l'))}
+    file:close()
+  end
+
+  assert(r.SetMediaItemInfo_Value(item, 'B_LOOPSRC', 1))
+  assert(r.SetMediaItemInfo_Value(item, 'D_LENGTH', 10))
+  assert(r.SetMediaTrackInfo_Value(track, 'I_PERFFLAGS', 2))
+  local steps = {{64, 0}, {128, 1}, {64, 0}}
+  local step, last_position = 1, 0
+  local deadline
+  local tick
+  tick = checked(function()
+    assert(r.GetPlayState() & 1 ~= 0, 'transport stopped during restart test')
+    assert(r.TrackFX_GetFXGUID(track, fx) == guid, 'FX replaced during restart test')
+    assert(r.TrackFX_GetEnabled(track, fx) and not r.TrackFX_GetOffline(track, fx),
+      'FX disabled or taken offline')
+    local position = r.GetPlayPositionEx(0)
+    local expected, value = table.unpack(steps[step])
+    local pdc = tonumber(config('pdc'))
+    if r.time_precise() >= deadline then
+      local accepted = states and (config('clap_chunk') == states[value + 1])
+        or not states and (r.TrackFX_GetParamNormalized(track, fx, control) == value)
+      error(string.format('%s: expected PDC %d, found %s; edit visible: %s',
+        case, expected, tostring(pdc), tostring(accepted)))
+    end
+    if pdc == expected and position > last_position + 0.05 then
+      assert(r.TrackFX_GetParamNormalized(track, fx, control) == (states and 0 or value),
+        'unexpected Long Delay parameter')
+      if states then
+        assert(config('clap_chunk') == states[value + 1], 'unexpected saved CHSS after recall')
+      end
+      report:write(string.format('PDC %d at %.3fs, same enabled FX\n', pdc, position))
+      step, last_position = step + 1, position
+      if step > #steps then
+        r.OnStopButton()
+        finish('OK')
+        return
+      end
+      local next_value = steps[step][2]
+      if states then
+        assert(r.TrackFX_SetNamedConfigParm(track, fx, 'clap_chunk', states[next_value + 1]))
+      else
+        assert(r.TrackFX_SetParamNormalized(track, fx, control, next_value))
+      end
+      deadline = r.time_precise() + 2
+    end
+    r.defer(tick)
+  end)
+  r.defer(checked(function()
+    r.SetEditCurPos(0, false, false)
+    r.OnPlayButton()
+    deadline = r.time_precise() + 2
+    r.defer(tick)
+  end))
+end
+
 checked(function()
   assert(r.GetResourcePath() == dir .. '/profile', 'Not the isolated REAPER profile')
   report:write(r.GetAppVersion(), '\n')
@@ -46,7 +120,12 @@ checked(function()
   assert(r.GetSetProjectInfo_String(0, 'RENDER_FORMAT', 'ZXZhdyAAAQ==', true)) -- IEEE float WAV
   local track = assert(r.GetTrack(0, 0), 'Expected CLI input track')
   assert(r.CountTracks(0) == 1 and r.CountTrackMediaItems(track) == 1)
-  clear_fades(r.GetTrackMediaItem(track, 0))
+  local item = r.GetTrackMediaItem(track, 0)
+  clear_fades(item)
+  if case == 'restart-dsp' or case == 'restart-state' then
+    verify_restart(track, item)
+    return
+  end
   if case == 'dry' then save(case); finish('OK'); return end
 
   if case == 'pdc48' or case == 'pdc96' then

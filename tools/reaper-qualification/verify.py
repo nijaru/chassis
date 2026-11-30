@@ -19,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FRAME = struct.Struct("<ff")
 PROJECTS = ("dry", "automation", "active", "preset", "pdc48", "pdc96")
+RESTARTS = ("restart-dsp", "restart-state")
 
 
 def run_reaper(command, *args, timeout=30):
@@ -120,7 +121,12 @@ def verify(args, work):
     shutil.copyfile(HERE / script.name, script)
     sources = {rate: write_input(work / f"input{rate}.wav", rate) for rate in (48000, 96000)}
     blobs = []
-    for case in PROJECTS:
+    delay_states = [work / f"delay-{n}.chss" for n in range(2)]
+    subprocess.run([state_checker, "--write-delay-states", *delay_states], check=True)
+    (work / "delay-states.txt").write_bytes(
+        b"\n".join(base64.b64encode(path.read_bytes()) for path in delay_states) + b"\n"
+    )
+    for case in (*PROJECTS, *RESTARTS):
         rate = 96000 if case == "pdc96" else 48000
         (work / "case.txt").write_text(case + "\n", encoding="utf-8")
         result = work / "result.txt"
@@ -132,6 +138,8 @@ def verify(args, work):
             raise RuntimeError(f"{case}: {report}")
         print(case + ": " + report.removesuffix("\nOK\n"), flush=True)
 
+        if case in RESTARTS:
+            continue
         rpp = work / f"{case}.rpp"
         if case in ("active", "preset"):
             project = rpp.read_text(encoding="utf-8")
