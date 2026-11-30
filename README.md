@@ -26,10 +26,19 @@ Pin a Chassis commit in your `Cargo.toml`. Use `chassis-runtime` for direct embe
 ```toml
 [dependencies]
 chassis-runtime = { git = "https://github.com/nijaru/chassis", rev = "<commit SHA>" }
-chassis-clap = { git = "https://github.com/nijaru/chassis", rev = "<same commit SHA>" }
+# For CLAP deployment, also add:
+# chassis-clap = { git = "https://github.com/nijaru/chassis", rev = "<same commit SHA>" }
 ```
 
-The CLAP adapter uses the audited Clack sources from that checkout; consumers do not need Cargo `[patch]` entries. See the [authoring guide](docs/design/authoring-api.md) and the [conformance export](examples/clap-conformance/src/lib.rs) for entry points. The pin fixes Chassis and Clack source; keep your `Cargo.lock` for the rest of the graph. It does not promise API or state compatibility across Chassis revisions.
+For a first direct embedding, use [the stereo gain example](crates/chassis-runtime/examples/embedded_gain.rs) from your pinned revision as your `src/main.rs`. It renders caller-owned buffers with a sample-timed gain change, then saves and restores that gain in a fresh instance. To try it from this checkout:
+
+```sh
+cargo run --locked -p chassis-runtime --example embedded_gain
+```
+
+For a plugin instead, see the [CLAP conformance export](examples/clap-conformance/src/lib.rs). The adapter uses the audited Clack sources from the pinned checkout; you do not need Cargo `[patch]` entries. Keep your `Cargo.lock` for the rest of the dependency graph. A pin does not promise API or state compatibility across Chassis revisions.
+
+The [authoring guide](docs/design/authoring-api.md) explains which work belongs in setup, processing, and state handling.
 
 ## Workspace
 

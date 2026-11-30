@@ -55,25 +55,9 @@ The ownership split is the durable contract; exact convenience API spelling rema
 
 ## Runtime construction
 
-The format-independent path is:
+The runnable [stereo gain example](../../crates/chassis-runtime/examples/embedded_gain.rs) defines a component, resolves dense port and parameter identities, activates stereo I/O, and processes caller-owned buffers with a gain step at frame 2. It then restores the saved parameter into a fresh instance before activation. It uses only the public `chassis-runtime` API; no device, host, or CLAP adapter is involved.
 
-```rust,ignore
-let mut runtime = InstanceRuntime::for_component(&component)?;
-runtime.activate(&component, process_config, audio_configuration)?;
-
-// non-realtime control path
-runtime.parameters_mut().set("gain", ParameterValue::Float(0.5))?;
-
-// stable for one active lifetime
-let latency = runtime.active_latency();
-
-// realtime path supplied by a plugin/device/graph/embedding boundary
-runtime.process(frame_count, context, buffers)?;
-
-runtime.deactivate()?;
-```
-
-`for_component(...)` is the only public construction path: it validates component-owned complete defaults. Schema-only and proof-order constructor families are removed.
+`InstanceRuntime::for_component(...)` validates the component's complete defaults. Activation establishes the I/O and processing bounds. Set up ports and handle state serialization off the audio thread; pass borrowed event and buffer views into each block.
 
 ## Component schema authority
 

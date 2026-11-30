@@ -23,6 +23,8 @@ Linux:
 
 - `cargo fmt --all -- --check`;
 - `cargo test --workspace --locked` and `cargo test -p chassis-runtime --features shared-preparation --locked`;
+- `python3 .github/scripts/check-external-clap.py` (separate Cargo root builds the pinned conformance export and verifies vendored Clack resolution);
+- `cargo run --locked -p chassis-runtime --example embedded_gain` (public runtime authoring smoke: timed stereo render and same-schema state reopen);
 - `bash .github/scripts/check-prepared-unload.sh` (native C host and release fixture);
 - `cargo clippy --workspace --all-features --all-targets --locked -- -D warnings`;
 - bounded Loom publication and control-delivery models;
