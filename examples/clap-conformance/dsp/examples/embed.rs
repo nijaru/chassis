@@ -1,6 +1,6 @@
 //! Use the CLAP fixture's DSP in a Rust application without CLAP or a host.
 
-use std::{env, error::Error, fs, num::NonZeroU32, path::PathBuf};
+use std::{env, error::Error, fs, io::Read, num::NonZeroU32, path::PathBuf};
 
 use chassis_conformance_dsp::{ConformanceEffect, ConformanceProcessor};
 use chassis_runtime::{
@@ -61,8 +61,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let limits = StateLimits::default();
     let mut reopened = bound.instantiate();
     if let Some(StateFile::Restore(path)) = state_file {
-        // Restore only the prior writer's bytes; do not seed the expected gain here.
-        reopened.apply_state_bytes(&bound, &fs::read(path)?, limits)?;
+        // Read at most one excess byte so the decoder can reject oversized files.
+        let mut saved = Vec::new();
+        fs::File::open(path)?
+            .take(u64::try_from(limits.max_total_bytes)? + 1)
+            .read_to_end(&mut saved)?;
+        reopened.apply_state_bytes(&bound, &saved, limits)?;
     } else {
         let mut direct = bound.instantiate();
         direct.activate(&bound, config, DEFAULT_EFFECT_CONFIGURATION)?;
