@@ -12,7 +12,7 @@ use crate::{
         AudioEndpointError, AudioIoConfiguration, AudioIoConfigurationError, AudioPortDescriptor,
         AudioPortIndex, AudioPortKey, ConfiguredAudioPort, ResolvedAudioIoConfiguration,
     },
-    automation::ParameterEventChange,
+    automation::{ParameterEventChange, ParameterEvents},
     buffer::ChannelBuffer,
     controls::{self, ControlError, ControlObservation, GestureProtocol, ParameterControls},
     events::{
@@ -193,9 +193,9 @@ pub trait Processor {
     /// Resource compatibility is not semantic validity: every admitted control
     /// combination remains valid state. Keep processing defined and bounded with
     /// the current activation's resources and latency intact until deactivation.
-    /// Deployment adapters inspect this after a completed block and publish its
-    /// parameter endpoints before requesting a host restart. Control or state changes
-    /// received between blocks are observed on the next process call. This request
+    /// The runtime samples this realtime-safe hook before completing a block
+    /// and latches a request until deactivation. Adapters publish completed
+    /// parameter endpoints before requesting a host restart. This request
     /// does not guarantee that the host will restart immediately.
     #[must_use]
     fn restart_requested(&self) -> bool {
@@ -446,12 +446,17 @@ where
 pub enum InstanceLifecycleError {
     /// No active processor exists for the requested operation.
     NotActive,
+    /// The processor is still owned but must be deactivated before reuse.
+    ActivationFailed,
 }
 
 impl fmt::Display for InstanceLifecycleError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotActive => formatter.write_str("component instance is not active"),
+            Self::ActivationFailed => {
+                formatter.write_str("component activation failed; deactivate before reuse")
+            }
         }
     }
 }
@@ -463,6 +468,8 @@ impl std::error::Error for InstanceLifecycleError {}
 pub enum InstanceProcessError {
     /// No processor is active.
     NotActive,
+    /// A prior failure ended this activation. Deactivate before processing again.
+    ActivationFailed,
     /// The supplied prepared state belongs to another or a revoked request.
     StalePreparedState,
     /// A process-time audio endpoint is illegal for this activation.
@@ -481,6 +488,7 @@ impl fmt::Display for InstanceProcessError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotActive => formatter.write_str("component instance is not active"),
+            Self::ActivationFailed => InstanceLifecycleError::ActivationFailed.fmt(formatter),
             Self::StalePreparedState => formatter.write_str("prepared state is no longer current"),
             Self::InvalidAudioEndpoint(error) => {
                 write!(formatter, "invalid audio endpoint: {error}")
@@ -496,7 +504,7 @@ impl fmt::Display for InstanceProcessError {
 impl std::error::Error for InstanceProcessError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::NotActive | Self::StalePreparedState => None,
+            Self::NotActive | Self::ActivationFailed | Self::StalePreparedState => None,
             Self::InvalidAudioEndpoint(error) => Some(error),
             Self::InvalidBlock(error) => Some(error),
             Self::InvalidNoteEvents(error) => Some(error),
@@ -518,6 +526,8 @@ struct ActiveRuntime<P> {
     audio_buffers: AudioBufferValidation,
     latency: LatencySamples,
     tail: TailLength,
+    failed: bool,
+    restart_requested: bool,
     frozen_controls: Option<FrozenControls>,
     preparation: Option<NonZeroU64>,
     #[cfg(feature = "shared-preparation")]
@@ -525,7 +535,40 @@ struct ActiveRuntime<P> {
     processor: P,
 }
 
+// Guard the part of a callback that can mutate product history. Unwind or an
+// early return leaves the activation failed without unwinding through a new
+// boundary, reclaiming resources, or acquiring a lock.
+struct ProcessorMutation<'a> {
+    failed: &'a mut bool,
+    #[cfg(feature = "shared-preparation")]
+    shared_gate: Option<&'a crate::prepared::shared::PreparationGate>,
+}
+
+impl ProcessorMutation<'_> {
+    fn complete(self) {
+        *self.failed = false;
+    }
+}
+
+impl Drop for ProcessorMutation<'_> {
+    fn drop(&mut self) {
+        #[cfg(feature = "shared-preparation")]
+        if *self.failed
+            && let Some(gate) = self.shared_gate
+        {
+            gate.close();
+        }
+    }
+}
+
 impl<P> ActiveRuntime<P> {
+    fn check_process(&self) -> Result<(), InstanceProcessError> {
+        if self.failed {
+            return Err(InstanceProcessError::ActivationFailed);
+        }
+        Ok(())
+    }
+
     fn invalidate_preparation(&mut self) {
         self.preparation = None;
         #[cfg(feature = "shared-preparation")]
@@ -735,6 +778,22 @@ where
         self.active.is_some()
     }
 
+    /// Check whether the owned activation is usable without entering product code.
+    ///
+    /// A failed run is still active for metadata, ownership and deactivation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InstanceLifecycleError::NotActive`] when inactive or
+    /// [`InstanceLifecycleError::ActivationFailed`] when the run has ended.
+    pub fn check_processing(&self) -> Result<(), InstanceLifecycleError> {
+        match &self.active {
+            None => Err(InstanceLifecycleError::NotActive),
+            Some(active) if active.failed => Err(InstanceLifecycleError::ActivationFailed),
+            Some(_) => Ok(()),
+        }
+    }
+
     /// Return the current activation configuration when active.
     #[must_use]
     pub fn active_config(&self) -> Option<ActivationConfig<'_>> {
@@ -768,14 +827,15 @@ where
     ///
     /// Accepted custom-state changes request restart immediately. This runtime
     /// request remains set until deactivation, even if later loads restore the
-    /// previous state. The processor may independently request restart; current
-    /// resources and the frozen DSP parameter projection remain valid until that
-    /// transition. Incoming base automation is checked but withheld meanwhile;
-    /// accepted modulation still updates the desired held input for reactivation.
+    /// previous state. A restart requested by DSP is latched on successful block
+    /// completion. This query never enters the processor. Incoming base automation
+    /// is checked but withheld while custom resources are frozen; accepted
+    /// modulation still updates the desired held input for reactivation.
+    /// An ended activation does not report a normal restart request.
     #[must_use]
     pub fn restart_requested(&self) -> bool {
         self.active.as_ref().is_some_and(|active| {
-            active.frozen_controls.is_some() || active.processor.restart_requested()
+            !active.failed && (active.frozen_controls.is_some() || active.restart_requested)
         })
     }
 
@@ -838,6 +898,8 @@ where
             audio_buffers,
             latency,
             tail,
+            failed: false,
+            restart_requested: false,
             frozen_controls: None,
             preparation: None,
             #[cfg(feature = "shared-preparation")]
@@ -851,15 +913,30 @@ where
     ///
     /// # Errors
     ///
-    /// Returns [`InstanceLifecycleError::NotActive`] when inactive.
+    /// Returns [`InstanceLifecycleError::NotActive`] when inactive or
+    /// [`InstanceLifecycleError::ActivationFailed`] after a prior failure.
+    ///
+    /// # Panics
+    ///
+    /// A panic from the reset or tail hook ends the activation and propagates.
     pub fn reset(&mut self) -> Result<(), InstanceLifecycleError> {
         let active = self
             .active
             .as_mut()
             .ok_or(InstanceLifecycleError::NotActive)?;
+        if active.failed {
+            return Err(InstanceLifecycleError::ActivationFailed);
+        }
         active.invalidate_preparation();
+        active.failed = true;
+        let mutation = ProcessorMutation {
+            failed: &mut active.failed,
+            #[cfg(feature = "shared-preparation")]
+            shared_gate: active.shared_preparation.as_deref(),
+        };
         active.processor.reset();
         active.tail = active.processor.tail();
+        mutation.complete();
         Ok(())
     }
 
@@ -870,8 +947,8 @@ where
     ///
     /// # Errors
     ///
-    /// Returns [`InstanceProcessError::NotActive`] when inactive or a validated
-    /// process-boundary error before product DSP runs.
+    /// Returns the same lifecycle, validation and product errors as
+    /// [`Self::process_source`].
     pub fn process<S>(
         &mut self,
         frame_count: u32,
@@ -909,12 +986,15 @@ where
     /// [`InstanceProcessError::InvalidMidiEvents`] for incompatible event-port
     /// capabilities. Product failure returns
     /// [`InstanceProcessError::Processor`] before querying tail or retaining any
-    /// endpoints; continued DSP after a product error is not guaranteed.
+    /// endpoints. The activation ends and further blocks return
+    /// [`InstanceProcessError::ActivationFailed`]. Preflight rejection does not
+    /// end the activation.
     ///
     /// # Panics
     ///
-    /// Product processor panics propagate to the caller without retaining endpoints.
-    /// A deployment must contain them at its foreign-function boundary.
+    /// Panics during product processing or its metadata hooks end the activation
+    /// without retaining endpoints. They propagate to the caller; a deployment
+    /// must contain them at its foreign-function boundary.
     pub fn process_source<S>(
         &mut self,
         frame_count: u32,
@@ -933,7 +1013,7 @@ where
     /// Returns the same validation/product errors as [`Self::process_source`].
     /// A product error retains neither completed tail nor base/modulation
     /// endpoints. Audio, output events, and processor history may already have
-    /// changed; terminate the processing run rather than assume recovery.
+    /// changed. Deactivate before starting a new run.
     pub fn process_source_with_output<S>(
         &mut self,
         frame_count: u32,
@@ -967,6 +1047,7 @@ where
             active,
         } = self;
         let active = active.as_mut().ok_or(InstanceProcessError::NotActive)?;
+        active.check_process()?;
         let ActiveRuntime {
             process,
             audio_ports,
@@ -974,6 +1055,8 @@ where
             audio_buffers,
             latency: _,
             tail,
+            failed,
+            restart_requested,
             frozen_controls,
             preparation,
             #[cfg(feature = "shared-preparation")]
@@ -1001,6 +1084,12 @@ where
             .validate_ports(schema.event_ports())
             .map_err(InstanceProcessError::InvalidMidiEvents)?;
 
+        *failed = true;
+        let mutation = ProcessorMutation {
+            failed,
+            #[cfg(feature = "shared-preparation")]
+            shared_gate: shared_preparation.as_deref(),
+        };
         // All admission has succeeded against the selected store. Return the
         // displaced generation in the caller's packet rather than dropping it.
         if let Some((candidate, install)) = replacement {
@@ -1050,18 +1139,12 @@ where
             .map_err(InstanceProcessError::Processor)?;
         let completed_tail = processor.tail();
         if frozen_controls.is_none() {
+            *restart_requested = *restart_requested || processor.restart_requested();
             parameters.retain_automation_endpoints(context.parameter_events());
         }
-        // Held external input is not superseded by a custom-state load. Keep
-        // its desired endpoint even while old DSP consumes a frozen snapshot.
-        for event in context.parameter_events().iter() {
-            if let ParameterEventChange::Modulate { amount } = event.change() {
-                let position = usize::try_from(event.parameter().get())
-                    .expect("validated parameter index fits usize");
-                modulation[position] = amount;
-            }
-        }
+        retain_modulation_endpoints(modulation, context.parameter_events());
         *tail = completed_tail;
+        mutation.complete();
         Ok(())
     }
 
@@ -1084,5 +1167,17 @@ where
         active.close_preparation();
         drop(active.processor);
         Ok(())
+    }
+}
+
+fn retain_modulation_endpoints(modulation: &mut [f64], events: ParameterEvents<'_>) {
+    // Held external input survives a custom-state load, even while old DSP
+    // consumes a frozen snapshot.
+    for event in events.iter() {
+        if let ParameterEventChange::Modulate { amount } = event.change() {
+            let position = usize::try_from(event.parameter().get())
+                .expect("validated parameter index fits usize");
+            modulation[position] = amount;
+        }
     }
 }

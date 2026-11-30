@@ -336,7 +336,7 @@ fn completion_uses_prepared_endpoints_and_failure_publishes_neither_field() {
         pair(runtime.parameters()),
         (1.0_f64.to_bits(), Some(1.0_f64.to_bits()))
     );
-    for failure in [Failure::Process, Failure::Tail] {
+    for failure in [Failure::Process, Failure::Tail, Failure::Restart] {
         let component = BoundComponent::new(Definition {
             mapping: Mapping::Square,
             failure,
@@ -355,11 +355,23 @@ fn completion_uses_prepared_endpoints_and_failure_publishes_neither_field() {
                 result,
                 Ok(Err(InstanceProcessError::Processor(_)))
             )),
-            Failure::Tail => assert!(result.is_err()),
+            Failure::Tail | Failure::Restart => assert!(result.is_err()),
             Failure::None => unreachable!(),
         }
         assert_eq!(pair(runtime.parameters()), before);
+        // The malformed run may have changed history even though its durable
+        // control pair was not committed. A valid retry must not touch DSP.
+        assert_eq!(
+            render(&mut runtime, &[]),
+            Err(InstanceProcessError::ActivationFailed)
+        );
+        assert_eq!(
+            runtime.reset(),
+            Err(chassis_runtime::runtime::InstanceLifecycleError::ActivationFailed)
+        );
         runtime.deactivate().unwrap();
+        activate(&mut runtime, &component);
+        assert_eq!(pair(runtime.parameters()), before);
     }
 }
 

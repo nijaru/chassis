@@ -334,7 +334,6 @@ where
     runtime: InstanceRuntime<P>,
     host: HostAudioProcessorHandle<'a>,
     restart_sent: bool,
-    reset_failed: bool,
     host_tail: Option<HostTail>,
     shared: &'a ChassisShared,
     input: InputScratch,
@@ -656,7 +655,6 @@ where
         host_tail: host.get_extension::<HostTail>(),
         host,
         restart_sent: false,
-        reset_failed: false,
         shared,
         input,
         control_values,
@@ -1079,26 +1077,18 @@ where
     }
 
     fn reset_runtime(&mut self) {
-        if self.reset_failed || self.shared.parameters.check_healthy().is_err() {
-            return;
+        // The runtime records a failed run before a reset panic reaches Clack.
+        // CLAP reset cannot report failure, and a failed run has no new tail.
+        if self.shared.parameters.check_healthy().is_ok() && self.runtime.reset().is_ok() {
+            self.publish_tail();
         }
-        // CLAP reset is void. If Clack contains an unwind after partial history
-        // mutation, leave this activation unusable rather than resume damaged DSP.
-        self.reset_failed = true;
-        self.runtime
-            .reset()
-            .expect("CLAP reset has an active runtime");
-        self.publish_tail();
-        self.reset_failed = false;
     }
 
     fn ensure_processing_usable(&self) -> Result<(), PluginError> {
-        if self.reset_failed {
-            return Err(PluginError::Message(
-                "Chassis reset failed; deactivate before reuse",
-            ));
-        }
-        self.shared.parameters.check_healthy().map_err(sync_error)
+        self.shared.parameters.check_healthy().map_err(sync_error)?;
+        self.runtime.check_processing().map_err(|_| {
+            PluginError::Message("Chassis activation is unusable; deactivate before reuse")
+        })
     }
 
     fn publish_tail(&mut self) {

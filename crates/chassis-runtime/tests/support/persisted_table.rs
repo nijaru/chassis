@@ -316,6 +316,10 @@ fn dsp_failure_after_adoption_keeps_the_new_generation_without_timed_endpoints()
     assert!(matches!(result, Err(InstanceProcessError::Processor(_))));
     assert_eq!(output, [[7.0, 3.0]; 2]);
     assert!(prepared.is_adopted());
+    assert_eq!(
+        render(&mut runtime, &[], Some(&mut prepared)).0,
+        Err(InstanceProcessError::ActivationFailed)
+    );
     assert_eq!(runtime.state_document().unwrap(), candidate);
     assert_eq!(runtime.modulation(INDEX), Some(0.125));
     assert_eq!(

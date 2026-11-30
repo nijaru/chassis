@@ -48,6 +48,8 @@ impl PreparationTicket {
 pub enum PreparationError {
     /// No active processor can adopt resources.
     Inactive,
+    /// The active processor failed and cannot adopt more resources.
+    ActivationFailed,
     /// The active processor is keeping its old custom resources until restart.
     ReactivationPending,
     /// The ticket targets another or a superseded request.
@@ -68,6 +70,7 @@ impl fmt::Display for PreparationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Inactive => "resource preparation requires an active processor",
+            Self::ActivationFailed => "component activation failed; deactivate before reuse",
             Self::ReactivationPending => "custom resources are pending reactivation",
             Self::Stale => "resource preparation ticket is stale",
             Self::Incompatible => "prepared resource is incompatible with this activation",

@@ -79,7 +79,7 @@ Unused editor, worker, telemetry, graph, or device facilities impose no hidden p
 
 `chassis-runtime` forbids unsafe code. Necessary adapter unsafe code must have narrow explicit validity/alias/lifetime/threading invariants and matching verification. Untrusted bytes, host/device metadata, and FFI inputs are validated at boundaries; impossible internal states are bugs, not occasions for silent success-shaped fallback.
 
-Panics never unwind through foreign ABI callbacks. Pinned Clack contains activation/process/reset panics; failed activation permits reuse, but process failure terminates the run. A CLAP reset panic disables further DSP, reset, and processing starts until deactivation and fresh activation. Arbitrary DSP state is not promised reusable after a process or reset panic.
+Panics never unwind through foreign ABI callbacks. Pinned Clack contains activation/process/reset panics. Failed activation leaves the instance inactive and permits retry. After DSP returns an error or unwinds during processing or reset, the runtime retains the processor for off-audio destruction but refuses further DSP and reset. CLAP also refuses another processing start. Recovery requires deactivation and fresh activation; a block rejected before DSP does not end the activation.
 
 Prepared-resource publication, reclamation, tasks, and telemetry are specified in [runtime services](design/runtime-services.md).
 

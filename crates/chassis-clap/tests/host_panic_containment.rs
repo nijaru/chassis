@@ -416,7 +416,12 @@ fn process_panic_becomes_host_processing_failure_and_deactivates_cleanly() {
             .is_err()
     );
 
-    plugin.deactivate(processor.stop_processing());
+    let failure = processor
+        .stop_processing()
+        .start_processing()
+        .err()
+        .expect("a process panic must prevent starting the same activation again");
+    plugin.deactivate(failure.into_stopped_processor());
 }
 
 static RESET_CALLS: AtomicU32 = AtomicU32::new(0);

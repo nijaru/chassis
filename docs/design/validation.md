@@ -716,10 +716,12 @@ Pinned validator/fuzz additionally exercises lifecycle sequencing.
 Pinned Clack wraps plugin FFI handlers in `std::panic::catch_unwind`. Chassis executable evidence establishes:
 
 - an activation panic is caught, reported as activation failure, and the plugin remains inactive/reusable;
-- a process panic is caught and returned to the host as processing failure;
-- the host can then stop and deactivate cleanly.
+- a process panic is caught and returned to the host as processing failure; the host can stop and deactivate, but cannot start the same activation again;
+- reset and post-reset tail panics leave the last published tail intact and prevent DSP, reset and processing starts in both precision wrappers until fresh activation.
 
-Do not infer that arbitrary DSP state is valid for continued processing after a panic. Process failure should terminate that processing run.
+Direct-runtime tests distinguish retriable preflight rejection from terminal DSP, tail and restart-hook failure. They check that a prepared-state load already adopted before a failure remains saveable, without any timed endpoints from the failed block. The shared-publisher test measures zero callback allocations and frees when DSP fails and when a later block is refused. The publisher rejects new requests and the retired resource remains available off audio.
+
+The failure-lifecycle change passed the workspace suite with all features (399 cases, including the separately run long Loom case), strict Clippy and API docs, dependency checks, and the native prepared-resource shutdown probe on macOS arm64. The four release bundles also passed the pinned CLI validator with zero failures or warnings and passed five-second fuzz runs. The CLAP host fixture exercised both restart sources; these headless results do not refresh REAPER qualification.
 
 Test-only allocator instrumentation uses `GlobalAlloc` forwarding with explicit safety comments and does not alter the production unsafe boundary.
 

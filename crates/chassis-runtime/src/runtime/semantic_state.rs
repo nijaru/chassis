@@ -446,15 +446,6 @@ impl<C: Component> BoundComponent<C> {
 }
 
 impl<P: Processor> InstanceRuntime<P> {
-    pub(super) fn state_candidate<C: Component<Processor = P>>(
-        &self,
-        component: &BoundComponent<C>,
-        document: &StateDocument,
-    ) -> Result<ValidatedState, StateValidationError> {
-        self.check_component(component)?;
-        component.admit_state(document)
-    }
-
     /// Replace complete state after framework and component validation.
     ///
     /// Changed custom state freezes active DSP's pre-load controls/resources
@@ -474,7 +465,8 @@ impl<P: Processor> InstanceRuntime<P> {
     where
         C: Component<Processor = P>,
     {
-        let candidate = self.state_candidate(component, document)?;
+        self.check_component(component)?;
+        let candidate = component.admit_state(document)?;
         self.install_state(candidate);
         Ok(())
     }
@@ -534,10 +526,10 @@ impl<P: Processor> InstanceRuntime<P> {
         Ok(())
     }
 
-    fn check_component<C>(&self, component: &BoundComponent<C>) -> Result<(), StateValidationError>
-    where
-        C: Component<Processor = P>,
-    {
+    pub(super) fn check_component<C: Component<Processor = P>>(
+        &self,
+        component: &BoundComponent<C>,
+    ) -> Result<(), StateValidationError> {
         if !Arc::ptr_eq(&self.custom_state.schema, &component.defaults.custom.schema) {
             return Err(StateValidationError::ComponentBindingMismatch);
         }

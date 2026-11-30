@@ -104,6 +104,7 @@ enum Failure {
     None,
     Process,
     Tail,
+    Restart,
 }
 struct Definition {
     mapping: Mapping,
@@ -196,6 +197,14 @@ impl Component for Definition {
     }
 }
 impl Processor for Dsp {
+    fn restart_requested(&self) -> bool {
+        assert!(
+            !(self.processed && matches!(self.failure, Failure::Restart)),
+            "injected restart query failure"
+        );
+        false
+    }
+
     fn tail(&self) -> chassis_runtime::runtime::TailLength {
         assert!(
             !(self.processed && matches!(self.failure, Failure::Tail)),
@@ -537,7 +546,7 @@ fn completion_invalidates_only_successful_plain_endpoints() {
         }));
         match failure {
             Failure::Process => assert!(result.unwrap().is_err()),
-            Failure::Tail => assert!(result.is_err()),
+            Failure::Tail | Failure::Restart => assert!(result.is_err()),
             Failure::None => unreachable!(),
         }
         assert_eq!(

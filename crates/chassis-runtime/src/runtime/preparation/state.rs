@@ -132,15 +132,14 @@ impl<P: PreparedStateProcessor> InstanceRuntime<P> {
     /// runtime access, not the shared transient publisher.
     ///
     /// # Errors
-    /// The activation must be live, not frozen, and not using a shared
+    /// The activation must be usable, not frozen, and not using a shared
     /// publisher. The complete document must pass ordinary state validation.
     pub fn begin_state_preparation<C: Component<Processor = P>>(
         &mut self,
         component: &BoundComponent<C>,
         document: &StateDocument,
     ) -> Result<StatePreparation<P::StateResource>, StatePreparationError> {
-        let candidate = self
-            .state_candidate(component, document)
+        self.check_component(component)
             .map_err(StatePreparationError::State)?;
         let active = self
             .active
@@ -151,6 +150,9 @@ impl<P: PreparedStateProcessor> InstanceRuntime<P> {
         active
             .check_preparation_mode()
             .map_err(StatePreparationError::Preparation)?;
+        let candidate = component
+            .admit_state(document)
+            .map_err(StatePreparationError::State)?;
         let compatible = Box::new(active.processor.state_resource_policy());
         let ticket = PreparationTicket::issue().map_err(StatePreparationError::Preparation)?;
         active.preparation = Some(ticket.id());
@@ -170,8 +172,9 @@ impl<P: PreparedStateProcessor> InstanceRuntime<P> {
     /// # Errors
     /// Returns [`InstanceProcessError::StalePreparedState`] for an already
     /// adopted, revoked, superseded, or foreign packet. Other admission errors
-    /// leave the packet pending. A product error after adoption does not roll
-    /// it back, and does not retain timed endpoints or a new tail snapshot.
+    /// leave the packet pending. A product error after adoption ends the
+    /// activation without rolling back the load or retaining timed endpoints
+    /// or a new tail snapshot.
     ///
     /// # Panics
     /// As for ordinary processing, a product panic requires abandoning the
@@ -191,6 +194,7 @@ impl<P: PreparedStateProcessor> InstanceRuntime<P> {
             .active
             .as_ref()
             .ok_or(InstanceProcessError::NotActive)?;
+        active.check_process()?;
         if change
             .ticket
             .as_ref()

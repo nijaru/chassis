@@ -3,6 +3,42 @@ use chassis_runtime::prepared::PreparedReturn;
 use std::{thread, time::Instant};
 
 #[test]
+fn failed_run_closes_shared_publication_without_reclaiming_resources() {
+    let component = BoundComponent::new(Definition {
+        fail: true,
+        ..Definition::default()
+    })
+    .unwrap();
+    let mut runtime = runtime(&component);
+    let mut publisher = runtime.attach_prepared_publisher().unwrap();
+    let ticket = publisher.begin_preparation().unwrap();
+    publisher
+        .try_stage(ticket, component.definition().prepare(&[3.0, 7.0]))
+        .unwrap();
+    // render checks callback allocation and reclamation on both paths.
+    assert!(matches!(
+        render(&mut runtime, ProcessMode::Realtime, &[]).0,
+        Err(InstanceProcessError::Processor(_))
+    ));
+    assert_eq!(
+        render(&mut runtime, ProcessMode::Realtime, &[]).0,
+        Err(InstanceProcessError::ActivationFailed)
+    );
+    assert!(matches!(
+        publisher.begin_preparation(),
+        Err(PreparationError::Closed)
+    ));
+    let retired = publisher
+        .take_return()
+        .expect("return survives DSP failure");
+    assert!(matches!(&retired, PreparedReturn::Retired(_)));
+    assert_eq!(component.definition().drops.load(Ordering::Relaxed), 0);
+    drop(retired);
+    runtime.deactivate().unwrap();
+    assert_eq!(component.definition().drops.load(Ordering::Relaxed), 2);
+}
+
+#[test]
 #[allow(clippy::float_cmp, reason = "table entries are exact copied values")]
 fn control_hands_objects_to_an_audio_owned_runtime_and_gets_one_return_per_submission() {
     let definition = BoundComponent::new(Definition::default()).unwrap();

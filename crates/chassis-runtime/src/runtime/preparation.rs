@@ -13,6 +13,9 @@ use crate::prepared::{PreparedPublisher, shared::AudioPreparation};
 
 impl<P> ActiveRuntime<P> {
     fn check_preparation_mode(&self) -> Result<(), PreparationError> {
+        if self.failed {
+            return Err(PreparationError::ActivationFailed);
+        }
         if self.frozen_controls.is_some() {
             return Err(PreparationError::ReactivationPending);
         }
@@ -31,8 +34,8 @@ impl<P: PreparedProcessor> InstanceRuntime<P> {
     /// is no longer available for this activation.
     ///
     /// # Errors
-    /// The runtime must be active, not waiting for reactivation, and not
-    /// already attached. Cancel and collect any locally staged or retired
+    /// The runtime must have a usable activation, not waiting for reactivation
+    /// and not already attached. Cancel and collect any locally staged or retired
     /// objects before attaching. A successful attach invalidates local tickets.
     #[cfg(feature = "shared-preparation")]
     pub fn attach_prepared_publisher(
@@ -60,8 +63,8 @@ impl<P: PreparedProcessor> InstanceRuntime<P> {
     /// preparation inputs, scheduling and any worker lifetime.
     ///
     /// # Errors
-    /// Inactive runtimes and runtimes keeping old custom resources until
-    /// reactivation cannot accept requests. Ticket identity cannot wrap.
+    /// Inactive runtimes, failed activations, and runtimes keeping old custom
+    /// resources until reactivation cannot accept requests. Ticket identity cannot wrap.
     pub fn begin_preparation(&mut self) -> Result<PreparationTicket, PreparationError> {
         let active = self.active.as_mut().ok_or(PreparationError::Inactive)?;
         active.check_preparation_mode()?;
@@ -75,26 +78,24 @@ impl<P: PreparedProcessor> InstanceRuntime<P> {
     /// The active object changes only when DSP adopts it in an admitted block.
     ///
     /// # Errors
-    /// Returns ownership for a stale or incompatible completion, or when the
-    /// runtime is inactive or keeping old custom resources until reactivation.
+    /// Returns ownership if the activation cannot accept preparation or the
+    /// completion is stale or incompatible.
     pub fn stage_prepared(
         &mut self,
         ticket: PreparationTicket,
         resource: Box<P::Resource>,
     ) -> Result<Option<Box<P::Resource>>, RejectedPreparation<P::Resource>> {
         let id = ticket.id();
-        let reason = match &mut self.active {
+        let reason = match self.active.as_mut() {
             None => PreparationError::Inactive,
-            Some(active) if active.frozen_controls.is_some() => {
-                PreparationError::ReactivationPending
-            }
-            #[cfg(feature = "shared-preparation")]
-            Some(active) if active.shared_preparation.is_some() => PreparationError::SharedAttached,
-            Some(active) if active.preparation != Some(id) => PreparationError::Stale,
-            Some(active) if !active.processor.preparation_policy()(&resource) => {
-                PreparationError::Incompatible
-            }
-            Some(active) => return Ok(active.processor.prepared_slot().stage(id, resource)),
+            Some(active) => match active.check_preparation_mode() {
+                Err(reason) => reason,
+                Ok(()) if active.preparation != Some(id) => PreparationError::Stale,
+                Ok(()) if !active.processor.preparation_policy()(&resource) => {
+                    PreparationError::Incompatible
+                }
+                Ok(()) => return Ok(active.processor.prepared_slot().stage(id, resource)),
+            },
         };
         Err(RejectedPreparation {
             reason,
@@ -105,9 +106,13 @@ impl<P: PreparedProcessor> InstanceRuntime<P> {
 
     /// Take one retired or superseded object on the control side for reuse or
     /// destruction. A current, not-yet-adopted result is not removed. Call again
-    /// to drain a stale result if both slots were occupied.
+    /// to drain a stale result if both slots were occupied. A failed activation
+    /// retains all remaining processor-owned objects until deactivation.
     pub fn take_unused_prepared(&mut self) -> Option<Box<P::Resource>> {
         let active = self.active.as_mut()?;
+        if active.failed {
+            return None;
+        }
         active
             .processor
             .prepared_slot()
