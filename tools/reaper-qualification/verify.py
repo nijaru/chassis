@@ -20,6 +20,7 @@ ROOT = HERE.parents[1]
 FRAME = struct.Struct("<ff")
 PROJECTS = ("dry", "automation", "active", "preset", "pdc48", "pdc96")
 RESTARTS = ("restart-dsp", "restart-state")
+CASES = (*PROJECTS, *RESTARTS)
 
 
 def run_reaper(command, *args, timeout=30):
@@ -121,12 +122,14 @@ def verify(args, work):
     shutil.copyfile(HERE / script.name, script)
     sources = {rate: write_input(work / f"input{rate}.wav", rate) for rate in (48000, 96000)}
     blobs = []
-    delay_states = [work / f"delay-{n}.chss" for n in range(2)]
-    subprocess.run([state_checker, "--write-delay-states", *delay_states], check=True)
-    (work / "delay-states.txt").write_bytes(
-        b"\n".join(base64.b64encode(path.read_bytes()) for path in delay_states) + b"\n"
-    )
-    for case in (*PROJECTS, *RESTARTS):
+    cases = args.cases or CASES
+    if "restart-state" in cases:
+        delay_states = [work / f"delay-{n}.chss" for n in range(2)]
+        subprocess.run([state_checker, "--write-delay-states", *delay_states], check=True)
+        (work / "delay-states.txt").write_bytes(
+            b"\n".join(base64.b64encode(path.read_bytes()) for path in delay_states) + b"\n"
+        )
+    for case in cases:
         rate = 96000 if case == "pdc96" else 48000
         (work / "case.txt").write_text(case + "\n", encoding="utf-8")
         result = work / "result.txt"
@@ -155,15 +158,20 @@ def verify(args, work):
         for render in renders:
             run_reaper(reaper, "-renderproject", work / f"{render}.rpp")
             check_render(work / f"{render}.wav", sources[rate])
-    subprocess.run([state_checker, *blobs], check=True)
-    print("Active and preset saves match the canonical CHSS document.")
+    if blobs:
+        subprocess.run([state_checker, *blobs], check=True)
+        print(f"Canonical CHSS verified for: {', '.join(path.stem for path in blobs)}.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reaper", type=Path, default=Path("/Applications/REAPER.app/Contents/MacOS/REAPER"))
     parser.add_argument("--output-device", required=True, help="Name of a CoreAudio output device")
+    parser.add_argument("--case", dest="cases", action="append", choices=CASES,
+                        help="Run only this case (repeatable; default: run all cases)")
     args = parser.parse_args()
+    if args.cases and len(set(args.cases)) != len(args.cases):
+        parser.error("each --case can be selected only once")
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         parser.error("this smoke test targets macOS arm64")
     args.reaper = args.reaper.resolve()

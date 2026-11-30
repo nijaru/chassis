@@ -368,6 +368,7 @@ fn coherent_pairs_are_read_from_both_sources_with_the_custom_epoch() {
 }
 
 #[test]
+#[ignore = "exhaustive Loom model; the dedicated CI job runs it with --ignored"]
 fn accepted_root_snapshot_never_mixes_values_and_custom_epoch() {
     loom::model(|| {
         let publication = Arc::new(PublicationModel::new());

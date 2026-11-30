@@ -31,10 +31,8 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: 1.98.0
         run: python3 .github/scripts/check-external-runtime.py
-      - name: Test workspace
-        run: cargo +1.98.0 test --workspace --locked
-      - name: Test shared prepared-resource ownership
-        run: cargo +1.98.0 test -p chassis-runtime --features shared-preparation --locked
+      - name: Test workspace with all features
+        run: cargo +1.98.0 test --workspace --all-features --locked
       - name: Qualify the native prepared-resource unload fence
         timeout-minutes: 2
         run: RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-prepared-unload.sh
@@ -53,8 +51,8 @@ jobs:
         run: rustup toolchain install 1.98.0 --profile minimal
       - name: Test workspace
         run: cargo +1.98.0 test --workspace --locked
-      - name: Test shared prepared-resource ownership
-        run: cargo +1.98.0 test -p chassis-runtime --features shared-preparation --locked --test realtime_alloc live_table::shared
+      - name: Test shared prepared-resource ownership and live composition
+        run: cargo +1.98.0 test -p chassis-runtime --features shared-preparation --locked --test realtime_alloc -- live_table::shared linked_composition::live_latency
       - name: Check all targets and features
         run: cargo +1.98.0 check --workspace --all-features --all-targets --locked
       - name: Qualify the native prepared-resource unload fence
@@ -85,8 +83,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust 1.98.0
         run: rustup toolchain install 1.98.0 --profile minimal
-      - name: Model publication ordering
-        run: cargo +1.98.0 test -p chassis-clap --test publication_loom --locked
+      - name: Run exhaustive publication model
+        run: cargo +1.98.0 test -p chassis-clap --test publication_loom --locked -- --ignored
 
   clippy:
     runs-on: ubuntu-latest

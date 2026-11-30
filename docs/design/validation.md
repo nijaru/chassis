@@ -47,18 +47,18 @@ On macOS arm64 with Rust 1.98.0: 398 all-feature workspace tests, strict Clippy 
 Linux:
 
 - `cargo fmt --all -- --check`;
-- `cargo test --workspace --locked` and `cargo test -p chassis-runtime --features shared-preparation --locked`;
+- `cargo test --workspace --all-features --locked` (one functional pass, including shared preparation);
 - `python3 .github/scripts/check-external-runtime.py` (copy the public gain example from the exact commit, resolve only the pinned runtime from a separate Cargo root, and render and reopen state in release mode);
 - `bash .github/scripts/check-prepared-unload.sh` (native C host and release fixture);
 - `cargo clippy --workspace --all-features --all-targets --locked -- -D warnings`;
 - warning-denied `cargo doc --locked --no-deps --all-features -p chassis-runtime -p chassis-clap`;
-- bounded Loom publication and control-delivery models;
+- Loom publication and control-delivery models; the exhaustive root-snapshot model runs only in the dedicated Linux job (`cargo test -p chassis-clap --locked --test publication_loom -- --ignored` locally);
 - `cargo deny check`;
 - `cargo machete`.
 
 macOS and Windows:
 
-- `cargo test --workspace --locked` and the `shared-preparation` table fixture;
+- `cargo test --workspace --locked` plus the shared preparation and live-latency composition fixtures with `shared-preparation` enabled;
 - `cargo check --workspace --all-features --all-targets --locked`;
 - native unload probe on macOS only; Windows does not run a loader test.
 
@@ -803,6 +803,8 @@ RUSTUP_TOOLCHAIN=1.98.0 python3 tools/reaper-qualification/verify.py \
   --output-device 'MacBook Pro Speakers'
 ```
 
+Omit `--case` for the full smoke. To retest both live restart paths with only two launches, append `--case restart-dsp --case restart-state`. For save/reopen without the render matrix, select `--case active` (automation) or `--case preset` (state only). Each selected case retains its original assertions and timeouts.
+
 On Mac15,9 (M3 Max, macOS 26.7.3 build 25G342), REAPER 7.86/macOS-arm64 loaded the release artifacts from `1ceb9277dccf96f9696ed3c9045b596a1e14aaff`, built with Rust 1.98.0. All eight stereo float renders matched every sample:
 
 - **Dry and automated:** the no-FX render matched the input. Trim started at 0.25 and changed to 0.75 and 0.5 at exactly frames 24,000 and 36,000 of a 48 kHz render. A project saved while that envelope was playing produced the same audio after reopening in a new process.
@@ -812,6 +814,8 @@ On Mac15,9 (M3 Max, macOS 26.7.3 build 25G342), REAPER 7.86/macOS-arm64 loaded t
 All eight renders and both CHSS checks passed again at `6571462`, `e6d5d60`, and `04b09b7`. At `04b09b7` all four macOS release bundles passed the pinned validator without failures or warnings and passed five-second, two-worker fuzz runs.
 
 The smoke now also runs two independent live cases with the [delayed probe](../../examples/clap-delayed-probe/src/lib.rs). At `04b09b7`, both went from **64 → 128 → 64** samples of reported PDC while playback advanced and the same FX slot remained enabled and online. `restart-dsp` moves the Long Delay control across its activation threshold. `restart-state` recalls two documents generated with the workspace CHSS codec, keeps the parameter at zero, and compares the host's returned CHSS byte-for-byte. That case cannot trigger the processor request by changing a parameter: an active processor retains its original custom-state selection. Removing only the corresponding restart request in each disposable control build left the edit visible but kept reported PDC at 64 for the two-second observation. Neither live case measures audio continuity, and the FX GUID does not establish native instance identity. The separate earlier probes below traced that identity.
+
+The focused two-launch smoke repeated both live cases on the `37027fa` runtime and CLAP code after the state-admission and failure-lifecycle changes. REAPER 7.86 on macOS arm64 again reported **64 → 128 → 64** on the same enabled FX slot during advancing playback. State recall also matched the canonical CHSS readback. The two cases took about 11 seconds including build and packaging. A separate `--case active` run saved the project while playing, decoded its canonical CHSS, and reopened it for a bit-exact 48,000-frame render. The other seven renders and restart-suppression controls were not repeated.
 
 ### External CLAP build and REAPER scan — 2026-11-30
 
