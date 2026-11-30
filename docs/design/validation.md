@@ -646,6 +646,20 @@ Across matched cases, the median ratio of current to old mean p50 was **0.98× b
 
 Single runs on the same compiler narrowed the change to `ddea6d9` (timed normalized trajectories). At 128 frames, stereo f32, no events, direct-runtime p50 went from **1.475 / 2.611 µs** (shared / independent, scalar-provenance revision `5f8febd`) to **2.684 / 5.143 µs**. The benchmark only uses plain events and modulation, so paying this cost does not require a normalized event. Profile the common cursor path before changing the adapter, the alias classifier or the author-facing API; the revision comparison does not identify the responsible function.
 
+### Constant-span cursor evaluation — 2026-11-30
+
+A separate six-second macOS sample of the `e39e1d7` benchmark put `FloatParameterCursor::value_at` at the top of the leaf-frame counts. Inlining the existing body did not materially help. An event-free-only shortcut recovered idle cost but left some dense stepped cases slower. The shipped cursor instead remembers the exclusive end of a constant interval after finding the next relevant step or exhausting the stream. Held queries still validate offsets; ramps still interpolate and map as before. No new API, allocation, or event index is needed. The cursor grew from 80 to 88 bytes on arm64.
+
+Compared `e39e1d7` with `6571462c64b935f417627c85d68af0a657b5b642` on the same machine, compiler, and profile as the matched M4 check. Both builds passed all 228 preflights. The run order was old, new, new, old. Across matched paths the median p50 ratio was **0.983× bare DSP, 0.515× direct runtime, 0.540× CLAP**. Repeat differences had median/p95 of 1.70%/10.74% before and 0.24%/1.66% after. Representative 128-frame stereo + stereo-sidechain shared results, in **µs/callback** across both precisions and runs:
+
+| Events | Direct runtime: old → new | CLAP: old → new |
+| --- | --- | --- |
+| 0 | 2.772–3.187 → 1.486–1.500 | 2.889–3.295 → 1.635–1.647 |
+| 12 | 3.063–3.411 → 1.606–1.621 | 3.359–3.706 → 1.907–1.928 |
+| 64 | 3.372–3.689 → 1.929–1.943 | 4.208–4.593 → 2.791–2.795 |
+
+A separate cursor-only probe verified every value against a 128-frame reference. Median batch-average cost per query was 4.22–4.28 ns before and 4.24 ns after for a plain linear ramp, and 10.53–11.22 ns before and 9.50–11.43 ns after for a normalized ramp with square mapping. It did not establish a ramp speedup. The useful-DSP matrix measures stepped controls and modulation, not DAW timing or individual callback tails.
+
 **Superseded no-op baseline:** on 2026-09-03, Mac15,9 / M3 Max / arm64, macOS 26.6.2, rustc 1.98.0 (88d9e12ae 2026-08-18), the former stereo + sidechain no-op harness reported 49–53 ns without events and 477–499 ns with 64 events; two runs' medians agreed within roughly 4%. That workload and raw-alias boundary differ from the current implementation. Those numbers cannot establish current control/DSP costs or support the former conclusion that there was no material cost to optimize.
 
 ## Lifecycle / negative space
@@ -705,7 +719,7 @@ Implemented semantics:
 
 The deliberate delayed probe reports 64 samples at 48 kHz and its stereo impulse emerges exactly at sample 64.
 
-The [REAPER smoke](#reaper-786-smoke--2026-11-30) checks sample-exact PDC with the exported probe at 48 and 96 kHz, including uncompensated controls. The real-host response to a plug-in-requested restart that changes latency remains open.
+The [REAPER smoke](#reaper-786-smoke--2026-11-30) checks sample-exact PDC with the exported probe at 48 and 96 kHz, including uncompensated controls. The separate [requested-restart probe](#reaper-requested-restart--2026-11-30) checks in-place reactivation and reported PDC changes during playback.
 
 Additional-format parity is a gate for a selected adapter, not a prerequisite for the initial core; see [cross-format qualification](#cross-format-differential-gate).
 
@@ -745,7 +759,15 @@ On Mac15,9 (M3 Max, macOS 26.7.3 build 25G342), REAPER 7.86/macOS-arm64 loaded t
 - **State without automation:** an edit to 0.25 during playback was saved without an envelope. The new process rendered the entire project with that gain, not the 0.5 default. The active automation and state-only saves both contained the expected canonical CHSS document with Trim 0.25, decoded using the workspace codec.
 - **PDC:** REAPER mixed the delayed and dry tracks to exactly `2*x[n]` at both 48 and 96 kHz. With PDC disabled on the wet track, the same projects rendered `x[n]+x[n-delay]`, with delay 64 and 128 samples respectively. The negative control rules out a silently bypassed or missing delay plug-in.
 
-These checks cover this host/version and these fixtures. Separate renders at different rates are not proof that REAPER honors a plug-in-requested live restart; the existing `host_restart.rs` exercises that protocol only in-process. Refresh the smoke after relevant artifact changes instead of treating the automated Rust and format gates as substitutes.
+All eight renders and both CHSS checks passed again at `6571462`. Independently, the four macOS release bundles passed the pinned and patched validator (zero failures or warnings) and separate five-second, two-worker fuzz runs. These checks cover this host/version and these fixtures; none substitutes for another. Separate renders at different rates do not exercise live restart.
+
+### REAPER requested restart — 2026-11-30
+
+On the same REAPER 7.86/macOS arm64 setup, a disposable CLAP built from `6571462` with Rust 1.98.0 used the same delay pattern as [`host_restart.rs`](../../crates/chassis-clap/tests/host_restart.rs). A Boolean control chose 64 or 128 samples at activation. The processor continued using its old delay and requested restart when processing saw the other setting. Only activation and destruction logged instance identity, delay and whether the processor had detected a change.
+
+With the transport playing at 48 kHz, two ReaScript parameter edits took REAPER's `TrackFX_GetNamedConfigParm` result for `pdc` from **64 → 128 → 64**. Each preceding activation was destroyed after detecting the change; each replacement used the same instance identity. The script did not stop playback or toggle the FX offline. In the control build, suppressing `Processor::restart_requested()` left the edit visible and the change detected in DSP, but REAPER stayed at 64 samples and did not reactivate, even after the script stopped transport.
+
+This qualifies the processor-requested transition on that REAPER build. It does not measure the live audio around the transition, prove a gapless restart, or qualify state-load-triggered restart in a DAW. State-load restart is still covered in-process.
 
 ## Cross-format differential gate
 
