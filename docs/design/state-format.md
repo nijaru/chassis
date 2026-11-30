@@ -203,6 +203,14 @@ Qualified core evidence includes:
 - migrated complete byte load;
 - complete-state export and activation visibility.
 
+## Candidate reader and writer policy
+
+This is the policy to qualify before freezing v1, not a compatibility promise for pre-release builds.
+
+- **Envelope compatibility.** The writer emits canonical CHSS v1. Within a future stable v1 line, readers must accept files from its earlier writers that fit the supported limits. Reject unknown envelope versions, reserved flags, unknown value tags and trailing bytes; do not guess, skip fields, or partially restore. A new incompatible encoding needs a different envelope version and a separate decision about retaining the v1 reader. Older readers need not understand future envelopes.
+- **Limits are part of the boundary.** The current default contract is 1 MiB total, 1,024 UTF-8 bytes for component identity, 4,096 entries, 4,096 UTF-8 bytes per key, and 1 MiB per payload. The complete envelope counts toward the total. CLAP uses those bounds for both load and save; embeddings may pass explicit `StateLimits`, so a file allowed by one embedding is not automatically allowed by another. Lowering a stable default can make previously emitted files unreadable.
+- **Component compatibility is separate.** Match the semantic component ID before migration. Accept the current complete schema or run the component's adjacent migrations from the older schema. Reject a newer schema, a missing migration or an invalid result without replacing live state. A component shipping a different schema must retain migration fixtures for every schema it supports. CHSS does not infer a renamed key or promise compatibility for product-owned byte payloads.
+
 ## v1 promotion gates still open
 
 The current evidence includes [active state publication](validation.md#active-state-save-evidence), [partial CLAP stream tests](../../crates/chassis-clap/tests/stream_descriptor.rs), and the [same historical fixture through runtime and CLAP](validation.md#historical-chss-restore-and-bounded-fuzz--2026-11-30). Keep those checks revision-scoped. If another adapter is selected, compare its round trips against the supported paths.

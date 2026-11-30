@@ -35,6 +35,7 @@ Linux:
 - `cargo run --locked -p chassis-runtime --example embedded_gain` (public runtime authoring smoke: timed stereo render and same-schema state reopen);
 - `bash .github/scripts/check-prepared-unload.sh` (native C host and release fixture);
 - `cargo clippy --workspace --all-features --all-targets --locked -- -D warnings`;
+- warning-denied `cargo doc --locked --no-deps --all-features -p chassis-runtime -p chassis-clap`;
 - bounded Loom publication and control-delivery models;
 - `cargo deny check`;
 - `cargo machete`.
@@ -750,7 +751,7 @@ Retain golden fixtures for every released schema. The current CHSS v1 envelope r
 
 ### Historical CHSS restore and bounded fuzz — 2026-11-30
 
-The [actual-entry regression](../../crates/chassis-clap/tests/host_state_policy.rs) loads the unchanged [CHSS v1 fixture](../../crates/chassis-runtime/tests/fixtures/state-v1.chss) from `5512ae9` via `InstanceRuntime::apply_state_bytes` and through the CLAP state extension on an activated instance. Both migrate the component schema from 1 to 2, renaming `parameter/old_gain` to `parameter/gate` at 0.25, and save identical current bytes. Both reject an out-of-range replacement without changing the save. Changing the migration to match the wrong old key makes the test fail.
+The [actual-entry regression](../../crates/chassis-clap/tests/host_state_policy.rs) loads the unchanged [CHSS v1 fixture](../../crates/chassis-runtime/tests/fixtures/state-v1.chss) from `5512ae9` via `InstanceRuntime::apply_state_bytes` and through the CLAP state extension on an activated instance. Both migrate the component schema from 1 to 2, renaming `parameter/old_gain` to `parameter/gate` at 0.25, and save identical current bytes. Both reject unsupported envelope versions, other component identities, newer component schemas, and out-of-range replacements without changing the accepted save. The direct runtime additionally checks the error phase, and the activated CLAP test checks the visible value after each rejection. Changing the migration to match the wrong old key makes the test fail.
 
 On macOS arm64, a disposable AddressSanitizer/libFuzzer target exercised the decoder at `62a8404` with Rust nightly `6c709eb42`, `cargo-fuzz` 0.13.2, and `libfuzzer-sys` 0.4.12. The corpus started with the historical fixture and a mixed-type document covering all seven tags, UTF-8, out-of-order keys, and negative zero. Each input used both default and smaller limits (256 total bytes, 20-byte component ID, 8 entries, 24-byte keys, 128-byte payloads). When decoding succeeded, the target checked size accounting, re-encoding under the same limits, and canonical round trips. A success under the smaller limits also had to agree with the default decoder.
 
@@ -758,7 +759,7 @@ The run reported **11,855,231 inputs in 91 seconds** without a crash or assertio
 
 The maintained [decoder fuzz workspace](../../tools/chss-fuzz/README.md) adds a `near_limit` target. Each compact recipe starts from a valid document exactly at the default total limit, then mutates metadata or payload bytes and can truncate or extend the input by up to 256 bytes. The oracle checks canonical round trips for accepted documents and requires `TotalSizeTooLarge` for any over-limit input. In a disposable build that skipped the size check at 1 MiB plus one byte, the oracle caught the resulting wrong error.
 
-With the same nightly and sanitizer on macOS arm64, the maintained targets exercised the codec at `8783e88`: `decode` ran **22,229,269 inputs** (maximum 8 KiB; seeded with the historical fixture) and `near_limit` ran **378,479 recipes** (maximum 128 recipe bytes; started from an empty corpus). Both ran for 181 seconds with seed `20261201`, a five-second per-case timeout and a 1,024 MiB fuzzer RSS limit. Neither found a crash or assertion failure. These are bounded regression runs, not a per-decode memory measurement, sustained fuzzing across platforms, or a compatibility policy.
+With the same nightly and sanitizer on macOS arm64, the maintained targets exercised the codec at `8783e88`: `decode` ran **22,229,269 inputs** (maximum 8 KiB; seeded with the historical fixture) and `near_limit` ran **378,479 recipes** (maximum 128 recipe bytes; started from an empty corpus). Both ran for 181 seconds with seed `20261201`, a five-second per-case timeout and a 1,024 MiB fuzzer RSS limit. Neither found a crash or assertion failure. A follow-up pre-release run at `68eb3e8` kept the same targets, bounds, toolchain and platform, changed the seed to `20261207`, and raised the budget to 300 seconds per target. It finished **46,838,765 raw inputs and 706,918 near-limit recipes**, each in 301 seconds, without findings. These are bounded regression runs, not a per-decode memory measurement, sustained fuzzing across platforms, or a compatibility promise.
 
 ## Host matrix
 

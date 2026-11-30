@@ -77,6 +77,7 @@ M4 consolidates milestone evidence and completes the [core stability gates](road
 - after adapter changes, rebuild/package all exported fixtures and run the pinned validator plus bounded fuzz;
 - rerun the [REAPER smoke](design/validation.md#reaper-786-smoke--2026-11-30) after relevant changes. Keep [processor-requested](design/validation.md#reaper-requested-restart--2026-11-30) and [state-load-triggered](design/validation.md#reaper-state-load-restart--2026-11-30) latency restart separate from one another and from in-process state/publication races. Neither proves gapless live audio;
 - record representative performance with exact workloads and conditions, without turning microbenchmarks into cross-framework or production guarantees;
+- resolve the [definition-lifetime hole](design/open-questions.md#component-definition-lifetime) before freezing the runtime or CLAP authoring API; an equal schema does not prove equivalent state policy;
 - review compatibility fixtures, supported capabilities/platforms, compiler policy and the separate API/state-format commitments before any stability claim.
 
 Only then select a narrow extension from the roadmap. Do not start editor rendering, devices/standalone, a graph scheduler, hosting, media pipelines, or another production format as a substitute for closing these gates. Existing CLAP integration feedback continues throughout core work.

@@ -4,9 +4,15 @@ use chassis_clap::{ClapComponent, SingleComponentEntry};
 use chassis_runtime::{
     parameters::{ChoiceOption, ParameterDescriptor, ParameterStore},
     process::{ActivationConfig, ProcessBlock},
-    runtime::{Component, ComponentStateError, InstanceRuntime, Process, Processor},
+    runtime::{
+        Component, ComponentStateError, InstanceRuntime, Process, Processor, StateLoadError,
+        StateValidationError,
+    },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
-    state::{StateDocument, StateEntry, StateLimits, StateMigration, StateValue},
+    state::{
+        StateDecodeError, StateDocument, StateEntry, StateLimits, StateMigration,
+        StateMigrationError, StateValue,
+    },
 };
 use clack_extensions::{params::PluginParams, state::PluginState};
 use clack_host::{
@@ -471,6 +477,55 @@ fn accepted_flush_values_save_reopen_and_activate() {
     reopened.deactivate(processor);
 }
 
+enum RejectedState {
+    Envelope,
+    Identity,
+    FutureSchema,
+    Value,
+}
+
+impl RejectedState {
+    fn cases() -> [(Self, Vec<u8>); 4] {
+        let mut envelope = HISTORICAL_STATE.to_vec();
+        envelope[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+        let mut identity = HISTORICAL_STATE.to_vec();
+        identity[16] = b'x'; // First byte of the v1 component identity; keep its length.
+        [
+            (Self::Envelope, envelope),
+            (Self::Identity, identity),
+            (Self::FutureSchema, document(3, "parameter/gate", 0.75)),
+            (Self::Value, document(2, "parameter/gate", 1.25)),
+        ]
+    }
+
+    fn check(self, error: &StateLoadError) {
+        assert!(
+            matches!(
+                (self, error),
+                (
+                    Self::Envelope,
+                    StateLoadError::Decode(StateDecodeError::UnsupportedEnvelopeVersion(u16::MAX))
+                ) | (
+                    Self::Identity,
+                    StateLoadError::Validation(
+                        StateValidationError::ComponentIdentityMismatch { .. }
+                    )
+                ) | (
+                    Self::FutureSchema,
+                    StateLoadError::Migration(StateMigrationError::SchemaTooNew {
+                        actual: 3,
+                        target: 2
+                    })
+                ) | (
+                    Self::Value,
+                    StateLoadError::Validation(StateValidationError::InvalidParameterValue { .. })
+                )
+            ),
+            "state rejected in the wrong phase: {error:?}"
+        );
+    }
+}
+
 #[test]
 fn historical_state_migrates_identically_through_runtime_and_clap() {
     let limits = StateLimits::default();
@@ -511,19 +566,24 @@ fn historical_state_migrates_identically_through_runtime_and_clap() {
     );
     assert_eq!(save(&mut plugin, state), expected);
 
-    let invalid = document(2, "parameter/gate", 1.25);
-    assert!(
-        runtime
-            .apply_state_bytes(&component, &invalid, limits)
-            .is_err()
-    );
-    assert!(
-        state
-            .load(&plugin.plugin_handle(), &mut Cursor::new(&invalid))
-            .is_err()
-    );
-    assert_eq!(runtime.encode_state(limits).unwrap(), expected);
-    assert_eq!(save(&mut plugin, state), expected);
+    for (case, bytes) in RejectedState::cases() {
+        case.check(
+            &runtime
+                .apply_state_bytes(&component, &bytes, limits)
+                .unwrap_err(),
+        );
+        assert!(
+            state
+                .load(&plugin.plugin_handle(), &mut Cursor::new(&bytes))
+                .is_err()
+        );
+        assert_eq!(runtime.encode_state(limits).unwrap(), expected);
+        assert_eq!(save(&mut plugin, state), expected);
+        assert_eq!(
+            params.get_value(&plugin.plugin_handle(), ClapId::new(11)),
+            Some(0.25)
+        );
+    }
     plugin.deactivate(processor);
 }
 
