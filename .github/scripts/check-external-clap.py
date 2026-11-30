@@ -1,7 +1,9 @@
-"""Release-build the conformance plug-in as an external Cargo Git consumer."""
+"""Build and package a conformance plug-in from an external Cargo root."""
 
+import argparse
 import json
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -31,6 +33,11 @@ def check_sources(metadata, revision):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--validator", type=Path, help="Run this clap-validator on the package"
+    )
+    args = parser.parse_args()
     revision = git("rev-parse", "HEAD").decode().strip()
     dependency = f'{{ git = "{ROOT.as_uri()}", rev = "{revision}" }}'
     with tempfile.TemporaryDirectory(prefix="chassis-external-clap-") as directory:
@@ -60,11 +67,46 @@ def main():
             ["cargo", "metadata", "--format-version", "1"], cwd=consumer
         )
         check_sources(json.loads(metadata), revision)
-        build = ["cargo", "build", "--release", "--locked"]
-        subprocess.run(
-            [*build, "--target-dir", consumer / "target"], cwd=consumer, check=True
+        build = [
+            "cargo",
+            "build",
+            "--release",
+            "--locked",
+            "--message-format=json-render-diagnostics",
+        ]
+        messages = subprocess.check_output(
+            [*build, "--target-dir", consumer / "target"], cwd=consumer
         )
-        print(f"External CLAP consumer built from {revision} with vendored Clack.")
+        (library,) = [
+            Path(filename)
+            for line in messages.splitlines()
+            if (message := json.loads(line))["reason"] == "compiler-artifact"
+            and "cdylib" in message["target"]["crate_types"]
+            for filename in message["filenames"]
+            if Path(filename).suffix in {".dylib", ".so", ".dll"}
+        ]
+        plugin = consumer / "chassis-external-conformance.clap"
+        subprocess.run(
+            [
+                sys.executable,
+                ROOT / "tools/package-clap.py",
+                library,
+                plugin,
+                "--bundle-id",
+                "org.nijaru.chassis.conformance",
+                "--name",
+                "Chassis Conformance",
+                "--version",
+                "0.0.0",
+            ],
+            check=True,
+        )
+        if args.validator is not None:
+            validator = args.validator.resolve()
+            if sys.platform == "win32" and not validator.suffix:
+                validator = validator.with_suffix(".exe")
+            subprocess.run([validator, "validate", plugin], check=True)
+        print(f"External CLAP consumer packaged from {revision} with vendored Clack.")
 
 
 if __name__ == "__main__":

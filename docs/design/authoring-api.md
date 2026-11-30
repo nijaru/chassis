@@ -283,6 +283,28 @@ Plugin/effect conveniences should be excellent, but they are facades over the ne
 
 The current heterogeneous schema/runtime fixtures did not expose a need for more constructors or a richer I/O-policy language. Treat that as evidence against speculative authoring abstraction until real clients provide pressure.
 
+## Build and package a CLAP plug-in
+
+Start with a separate Cargo project and pin both Chassis crates to the same commit as shown in the [README](../../README.md#use-chassis-from-another-cargo-project). Use the [conformance export](../../examples/clap-conformance/src/lib.rs) from that commit as a starting point. Give your component and export their own stable identities. Add to the consumer manifest:
+
+```toml
+[lib]
+crate-type = ["cdylib"]
+```
+
+Generate the consumer’s `Cargo.lock` with `cargo generate-lockfile` once and keep it. Build on the target platform with the host's architecture. For a crate named `my-effect`, stage the macOS bundle with Python 3.10 or newer:
+
+```sh
+cargo build --release --locked
+python3 /path/to/chassis/tools/package-clap.py \
+  target/release/libmy_effect.dylib target/release/MyEffect.clap \
+  --bundle-id com.example.my-effect --name "My Effect" --version 0.0.0
+```
+
+On Linux use `target/release/libmy_effect.so`. On Windows use `target/release/my_effect.dll` and invoke Python as `python` if needed. The packager wraps the native macOS executable in a bundle; on Linux and Windows it stages a single file named `.clap`. It does not install, sign, or notarize anything. Use a staging path, not a bundle your DAW currently has loaded.
+
+Run `clap-validator validate target/release/MyEffect.clap`, then scan a copy in the intended DAW. A successful build or validator run cannot substitute for that scan and a render/save/reopen check.
+
 ## Tooling direction
 
 Maintain the current export packaging and conformance tools as the core evolves. Further authoring/release tooling needs its own usefulness and maintenance decision; a product-discovery system, installer, signing/notarization pipeline, or template generator is not an initial-core gate.

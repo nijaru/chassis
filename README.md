@@ -36,7 +36,7 @@ For a first direct embedding, use [the stereo gain example](crates/chassis-runti
 cargo run --locked -p chassis-runtime --example embedded_gain
 ```
 
-For a plugin instead, see the [CLAP conformance export](examples/clap-conformance/src/lib.rs). The adapter uses the audited Clack sources from the pinned checkout; you do not need Cargo `[patch]` entries. Keep your `Cargo.lock` for the rest of the dependency graph. A pin does not promise API or state compatibility across Chassis revisions.
+For a plug-in, start with the [CLAP conformance export](examples/clap-conformance/src/lib.rs) and follow [the build and packaging steps](docs/design/authoring-api.md#build-and-package-a-clap-plug-in) to produce a loadable `.clap`. The adapter uses the audited Clack sources from the pinned checkout; you do not need Cargo `[patch]` entries. Keep your `Cargo.lock` for the rest of the dependency graph. A pin does not promise API or state compatibility across Chassis revisions.
 
 The [authoring guide](docs/design/authoring-api.md) explains which work belongs in setup, processing, and state handling.
 

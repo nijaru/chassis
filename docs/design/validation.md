@@ -23,7 +23,6 @@ Linux:
 
 - `cargo fmt --all -- --check`;
 - `cargo test --workspace --locked` and `cargo test -p chassis-runtime --features shared-preparation --locked`;
-- `python3 .github/scripts/check-external-clap.py` (separate Cargo root builds the pinned conformance export and verifies vendored Clack resolution);
 - `cargo run --locked -p chassis-runtime --example embedded_gain` (public runtime authoring smoke: timed stereo render and same-schema state reopen);
 - `bash .github/scripts/check-prepared-unload.sh` (native C host and release fixture);
 - `cargo clippy --workspace --all-features --all-targets --locked -- -D warnings`;
@@ -47,11 +46,12 @@ On Linux, macOS, and Windows:
 2. package the platform-native `.clap` forms;
 3. build `clap-validator` from pinned revision `b2f1d9b79b1d264a5747f46707d72b1aa40a02ef`;
 4. run the validator on all four artifacts;
-5. run a bounded five-second two-worker fuzz pass on each artifact.
+5. build the conformance effect in a separate Cargo root, verify the audited Clack resolution, then package and validate that external artifact;
+6. run a bounded five-second two-worker fuzz pass on each in-workspace artifact.
 
 The recorded validator baseline is **35 passed, 0 failed, 9 intentional skips** for the conformance artifact. The matrix is configured in CI; successful revision-scoped runs and local checks below establish actual coverage. The exported delayed probe (`examples/clap-delayed-probe`) validates at **21 passed, 0 failed, 23 intentional skips** — the skips are parameter/state cases the no-parameter latency probe does not declare — and passes the same bounded fuzz after flushing subnormal delay-line output to zero (initially caught by the fuzzer as subnormal pass-through).
 
-The native-note instrument (`examples/clap-note-probe`) validates at **37 passed, 0 failed, 7 skipped** and passes the same bounded fuzz. Packaging is shared through [the native packaging script](../../.github/scripts/package-clap.sh); the isolated validator includes the reviewed corrections described below.
+The native-note instrument (`examples/clap-note-probe`) validates at **37 passed, 0 failed, 7 skipped** and passes the same bounded fuzz. Packaging is shared through [the native packager](../../tools/package-clap.py); the isolated validator includes the reviewed corrections described below.
 
 The zero-audio MIDI processor (`examples/clap-midi-probe`) validates at **34 passed, 0 failed, 10 skipped**. Its actual-entry tests supply SysEx and MIDI 2/UMP coverage absent from the validator's generated event set.
 
@@ -780,6 +780,12 @@ On Mac15,9 (M3 Max, macOS 26.7.3 build 25G342), REAPER 7.86/macOS-arm64 loaded t
 - **PDC:** REAPER mixed the delayed and dry tracks to exactly `2*x[n]` at both 48 and 96 kHz. With PDC disabled on the wet track, the same projects rendered `x[n]+x[n-delay]`, with delay 64 and 128 samples respectively. The negative control rules out a silently bypassed or missing delay plug-in.
 
 All eight renders and both CHSS checks passed again at `6571462` and `e6d5d60`. At `6571462`, the four macOS release bundles separately passed the pinned and patched validator (zero failures or warnings) and five-second, two-worker fuzz runs. These checks cover this host/version and these fixtures; none substitutes for another. Separate renders at different rates do not exercise live restart.
+
+### External CLAP build and REAPER scan — 2026-11-30
+
+A separate Cargo project used the conformance source from `d62c64e` and pinned both dependencies to that GitHub revision, with no Cargo overrides. The [native packager](../../tools/package-clap.py) staged the resulting macOS arm64 library twice at the same output path. REAPER 7.86 scanned the external bundle in an isolated profile. The 48 kHz automation, active-save/reopen and preset/reopen renders were bit-exact; the saves independently decoded and re-encoded as the expected CHSS. The pinned validator passed **35 tests, 0 failures, 0 warnings, 9 skips**, and the external package passed a separate five-second two-worker fuzz run. The stock eight-render smoke also passed using the new packager.
+
+This exercises the downstream build-to-host path without installing plug-ins or treating signing and distribution as covered. The CLAP Conformance matrix now packages and validates the separate-root consumer on each native runner; real-host evidence remains scoped to REAPER/macOS arm64.
 
 ### REAPER requested restart — 2026-11-30
 

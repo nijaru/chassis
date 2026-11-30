@@ -45,6 +45,13 @@ jobs:
             target/clap-validator/bin/clap-validator validate "target/release/$name.clap"
           done
 
+      - name: Build, package, and validate the pinned external consumer
+        env:
+          RUSTUP_TOOLCHAIN: 1.98.0
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then python=python; else python=python3; fi
+          "$python" .github/scripts/check-external-clap.py --validator target/clap-validator/bin/clap-validator
+
       - name: Bounded CLAP fuzz
         run: |
           for name in chassis-clap-conformance chassis-delayed-probe chassis-note-probe chassis-midi-probe; do

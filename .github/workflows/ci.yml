@@ -27,8 +27,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust 1.98.0
         run: rustup toolchain install 1.98.0 --profile minimal
-      - name: Build a pinned external CLAP consumer
-        run: RUSTUP_TOOLCHAIN=1.98.0 python3 .github/scripts/check-external-clap.py
       - name: Render and reopen the runtime-only gain example
         run: cargo +1.98.0 run --locked -p chassis-runtime --example embedded_gain
       - name: Test workspace
