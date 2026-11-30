@@ -6,7 +6,7 @@ Chassis is a Rust DSP framework for building audio software. The initial target 
 
 Here, the core DSP engine means component execution and its shared lifecycle/resource machinery, not a device engine, multi-node graph, plugin host, or DAW. Stabilize that bounded surface before expanding into higher layers. Existing CLAP deployment remains a maintained integration and qualification boundary; a full editor, standalone application, or second plugin format is not a prerequisite for core stability.
 
-Devices, graphs, hosting, editor/toolkit integration, media pipelines, and standalone bootstrap are possible later extensions, not accepted maintenance commitments. Audio-software categories inform core requirements without making every facility those products use part of Chassis. Each extension needs a separate scope, dependency, qualification, and maintenance decision after the core gates in [the roadmap](roadmap.md#core-stability-gates) are met.
+The broader goal is reusable infrastructure for both cross-platform plug-ins and audio applications. The [application track](roadmap.md#audio-applications) starts by exercising the same DSP through standalone device I/O and offline rendering. Each production layer still needs its own scope, dependency, qualification, and maintenance decision. Graphs, hosting, editor/toolkit integration, and media pipelines need requirements from real applications, not an assumption that Chassis must provide everything they use.
 
 Applications own product algorithms, visual design, documents, and workflows. A DAW can embed Chassis processors without Chassis defining tracks, clips, arrangements, projects, undo, or mixer UX. Chassis is audio-first: bounded observations belong to the core; visualizers and editor adapters may build on them, but a widget toolkit, rendering engine, video pipeline, and audiovisual composition model do not.
 
@@ -29,7 +29,7 @@ Lightweight utilities / reviewed dependencies
 
 The upper layers are extension boundaries, not a promise to implement them. These are logical responsibilities, not a prescribed crate graph. The current production packages are `chassis-runtime` and `chassis-clap`; [package boundaries](design/crate-boundaries.md) explains the actual split. New boundaries require dependency, safety, platform, optionality, or independent-use pressure.
 
-The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. CLAP is the first integration baseline, not the end of desktop plug-in deployment. [VST3 is the next qualification target](roadmap.md#phase-2--cross-platform-plug-in-deployment). Compare a reviewed wrapper with a native adapter against the shared semantics and lifecycle. A wrapper target is not supported merely because it builds; a focused probe can test core assumptions before either route is adopted.
+The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. CLAP is the first integration baseline, not the end of desktop plug-in deployment. [VST3 is the next plug-in format to qualify](roadmap.md#plug-in-deployment). Compare a reviewed wrapper with a native adapter against the shared semantics and lifecycle. A wrapper target is not supported merely because it builds; a focused probe can test core assumptions before either route is adopted.
 
 Keep format, toolkit, device, codec, and OS concepts at their integration boundaries. Do not wrap a dependency merely to hide its name; wrap where Chassis must own stronger semantic or lifecycle guarantees.
 

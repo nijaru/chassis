@@ -1,6 +1,6 @@
 # Roadmap
 
-Chassis's initial target is a complete, correct, and stable DSP execution core, not a broad application framework. [Architecture](architecture.md) owns scope and ownership; [the execution plan](next-runtime-slice.md) orders current work; [validation](design/validation.md) records executed evidence. All APIs and CHSS bytes remain pre-alpha.
+Chassis aims to provide reusable cross-platform audio infrastructure for Rust plug-ins and applications, not full JUCE parity. The first milestone sequence establishes the shared DSP execution core. [Architecture](architecture.md) owns scope and ownership; [the execution plan](next-runtime-slice.md) orders current work; [validation](design/validation.md) records executed evidence. All APIs and CHSS bytes remain pre-alpha.
 
 ## Phase 1 — finish the shared DSP core
 
@@ -97,13 +97,23 @@ Complete these before expanding into higher layers or declaring the initial core
 
 Completeness is relative to this declared boundary, not every future audio capability. Existing implementations and old tests do not freeze weak interfaces: replace them and migrate all callers while pre-alpha. A contract-level decision remains open until implementation and relevant checks support it.
 
-## Phase 2 — cross-platform plug-in deployment
+## Beyond the core — cross-platform audio software
 
-The longer-term goal is a practical Rust alternative to JUCE for building and shipping desktop plug-ins, not parity with every JUCE module. CLAP remains maintained, but CLAP alone does not meet that goal. First qualify VST3 alongside CLAP so authors can ship the same DSP to DAWs that do not load CLAP. Windows and macOS are essential to that deployment target; include Linux where the format and selected hosts can be qualified. Record support by format, OS, architecture, and host rather than calling a successful build cross-platform support.
+Plug-ins and audio applications are two uses of the same DSP core. Each path has its own qualification and maintenance decisions; neither has to wait for the other to cover every workflow. Start with bounded probes to test core assumptions before freezing the API. Add production layers in small slices, without substituting them for the core stability gates.
+
+### Plug-in deployment
+
+CLAP remains maintained, but CLAP alone does not meet the deployment goal. Qualify VST3 next so authors can ship the same DSP to DAWs that do not load CLAP. Windows and macOS are essential to that deployment target; include Linux where the format and selected hosts can be qualified. Record support by format, OS, architecture, and host rather than calling a successful build cross-platform support.
 
 Start with a bounded VST3 probe using the same conformance component. Compare a reviewed CLAP-to-VST3 wrapper with a native projection against actual host behavior: automation timing, layouts and sidechain, state save/reopen, latency changes, and lifecycle failures. Use discrepancies to challenge the core before freezing it, without requiring a production VST3 adapter to finish M4. Select and maintain a route only after reviewing dependencies, redistribution terms, packaging and validator results, and representative real DAW workflows. Keep format-specific limitations outside the shared DSP contract and document unsupported projections explicitly.
 
-Editor attachment and reusable integration with an external toolkit matter for shipping plug-ins with custom interfaces; a Chassis-owned GUI toolkit does not. Evaluate that separately from initial headless VST3 qualification. Audio Unit, standalone/device support, and other extensions follow specific host or product needs. Do not expand the application framework to avoid finishing the core or qualifying the selected plug-in formats.
+Editor attachment and reusable integration with an external toolkit matter for shipping plug-ins with custom interfaces; a Chassis-owned GUI toolkit does not. Evaluate that separately from initial headless VST3 qualification. Audio Unit follows specific macOS host needs.
+
+### Audio applications
+
+Aim to support standalone instruments and effects, audio tools, and reusable engine pieces for larger applications such as DAWs. The first application probe should run an existing DSP component through a real desktop audio device and render it offline without a plug-in host. Exercise setup, device or sample-rate changes, and clean stop and recovery; check timing and underruns separately from offline output. Choose and validate backends by OS and device configuration, not by build success alone. Keep device APIs out of the DSP runtime.
+
+Use that work to find which composition, latency alignment, audio/MIDI I/O, and editor integration belong in reusable layers. Larger workloads can then justify a scheduler, plug-in host, or media pipeline. Those are separate design and maintenance decisions, not requirements to build a whole DAW. Applications still own their project formats, workflows, and UI.
 
 ## Possible directions, not maintenance commitments
 
@@ -112,7 +122,6 @@ Editor attachment and reusable integration with an external toolkit matter for s
 | More DSP utilities or reviewed FFT/resampling/convolution integration | Which reusable numerical contract is needed, why an existing library is insufficient on its own, and who maintains the integration |
 | Editor/toolkit integration and audio visualization | Supported attachment/threading/teardown and observation needs; core gestures do not require a window system, widget library, or renderer |
 | Audio Unit | Which macOS host workflows justify support beyond CLAP and VST3; wrapper versus native adapter, signing and distribution, and sustained host qualification |
-| Audio/MIDI devices and standalone bootstrap | Supported backends/platforms, actual configuration and clock mapping, loss/recovery and xruns |
 | Graph execution and PDC | A separate composition/scheduling contract, topology and latency publication, cycle policy, processor-history preservation, and measured execution cost |
 | Plugin hosting | Discovery/crash handling, lifecycle/editor/state integration, third-party failure boundaries and isolation policy |
 | Media, streaming, range rendering and analysis jobs | Seek/history semantics, cache and I/O budgets, underrun policy, cancellation, output integrity and repeatability; not one universal block-processing trait |

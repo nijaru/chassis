@@ -71,7 +71,7 @@ Apply these checks to each M1–M3 slice, then consolidate across the complete s
 
 ## 5. Qualify and review the declared core
 
-The exit target is an SDK downstream developers can ship against, not merely a tested Git pin. It covers direct Rust DSP embedding and CLAP plug-in authoring, not a device engine, scheduler, DAW document model, or plug-in host. M4 consolidates the [core stability gates](roadmap.md#core-stability-gates). Keep missing evidence explicit:
+The core exit target is an SDK downstream developers can ship against, not merely a tested Git pin. M4 covers direct Rust DSP embedding and CLAP plug-in authoring. It does not require device I/O, a scheduler, or a plug-in host, and it is not the endpoint for application support. M4 consolidates the [core stability gates](roadmap.md#core-stability-gates). Keep missing evidence explicit:
 
 - exercise independent Cargo consumers of the same reusable DSP library: direct render/recall without CLAP and native CLAP export without a forwarding component; verify state moves in both directions;
 - run current Rust/dependency gates and focused allocation, concurrency, failure and unsafe-boundary checks;
@@ -82,6 +82,6 @@ The exit target is an SDK downstream developers can ship against, not merely a t
 - run the [SDK upgrade rehearsal](design/validation.md#sdk-upgrade-rehearsal) independently of same-revision restore. For the first supported revision, retain the unmodified consumer and component-state fixtures for future candidates. Do not turn pre-alpha revisions into promised baselines;
 - review Rust API and state-format commitments separately. Approving a baseline, version, publication, or commercial terms is a separate decision.
 
-A bounded VST3 probe can inform core design before compatibility decisions. The [next deployment target](roadmap.md#phase-2--cross-platform-plug-in-deployment) is VST3 alongside CLAP, but production deployment work does not replace the core gates. Do not start editor rendering, devices/standalone, a graph scheduler, hosting, or media pipelines as a substitute for closing them.
+Bounded [VST3](roadmap.md#plug-in-deployment) and [standalone device](roadmap.md#audio-applications) probes can inform core design before compatibility decisions. Neither production deployment work nor application-layer expansion replaces the core gates.
 
 No product migration, version milestone, publication, or deployment is implied by this plan.
