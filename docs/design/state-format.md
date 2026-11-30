@@ -205,15 +205,9 @@ Qualified core evidence includes:
 
 ## v1 promotion gates still open
 
-Before declaring CHSS envelope v1 stable:
+The current evidence includes [active state publication](validation.md#active-state-save-evidence), [partial CLAP stream tests](../../crates/chassis-clap/tests/stream_descriptor.rs), and the [same historical fixture through runtime and CLAP](validation.md#historical-chss-restore-and-bounded-fuzz--2026-11-30). Keep those checks revision-scoped. If another adapter is selected, compare its round trips against the supported paths.
 
-- use the [repeatable decoder fuzz targets](../../tools/chss-fuzz/README.md) for sustained campaigns beyond the bounded runs recorded so far;
-- qualify active state-save/load races through deployment publication semantics;
-- test short/partial adapter stream reads and writes;
-- round-trip the same semantic fixtures through the selected supported deployment boundaries; add cross-format comparisons if another adapter is selected;
-- establish initial versioned compatibility fixtures and a migration/limits policy, then retain deterministic fixtures for every released product schema.
-
-The parser should remain small enough for manual review; fuzzing supplements rather than replaces reasoning.
+Before promising CHSS compatibility, decide which envelope versions readers will accept, the bounds that accompany that promise, and how released component schemas are migrated and tested. Use the [repeatable decoder targets](../../tools/chss-fuzz/README.md) for sustained campaigns beyond the recorded bounded runs. Keep deterministic fixtures for every released component schema; fuzzing supplements rather than replaces review.
 
 ## Dependency position
 

@@ -15,6 +15,15 @@ Framework correctness must be observable and reproducible. Keep separate evidenc
 
 A stronger claim requires matching evidence. One build, validator pass, or successful DAW load does not imply the others.
 
+## Scope for pinned daily development
+
+| Path | What is exercised | Where the evidence stops |
+| --- | --- | --- |
+| Direct Rust embedding | Caller-owned buffers; effects, instruments and event-only processors; sample-timed controls; sequential offline rendering; same-schema state; prepared resources and off-audio reclamation. Start with the [gain example](../../crates/chassis-runtime/examples/embedded_gain.rs). | No device I/O, graph scheduler, random-access render, or project format. `shared-preparation` is opt-in for a transient handoff; persisted live adoption needs exclusive access. |
+| CLAP plug-in | Separate-root Git build, native package and pinned validator on Linux, macOS and Windows; tested REAPER 7.86 workflow on macOS arm64. | Validator platforms do not imply tested DAWs. Live CLAP resource changes use host restart; the restart tests do not guarantee gapless audio. No VST3/AU or signing/distribution claim. |
+| Realtime limits | Supply the actual frame, topology and event/byte bounds at setup. The allocation fixtures measure bounded admitted and rejected cases; the useful-DSP benchmark covers specified workloads and reports batch averages. | This is not a deadline or maximum-track-count guarantee. A process failure can leave partial audio/history; discard the failed run rather than resume it. |
+| Compiler and state | Rust 1.98.0 is the CI baseline, not an MSRV. Same-pin save/reopen and the historical schema migration are exercised. Direct embeddings choose their `StateLimits`; CLAP uses the [default bounds](state-format.md#bounds-and-hostile-input), including 1 MiB total. | Pin the source and keep the lockfile. API and CHSS changes across pins are not covered by a compatibility promise. No release, version, or publication follows from this evidence. |
+
 ## Automated headless gates
 
 ### Rust CI
@@ -785,7 +794,9 @@ All eight renders and both CHSS checks passed again at `6571462` and `e6d5d60`. 
 
 A separate Cargo project used the conformance source from `d62c64e` and pinned both dependencies to that GitHub revision, with no Cargo overrides. The [native packager](../../tools/package-clap.py) staged the resulting macOS arm64 library twice at the same output path. REAPER 7.86 scanned the external bundle in an isolated profile. The 48 kHz automation, active-save/reopen and preset/reopen renders were bit-exact; the saves independently decoded and re-encoded as the expected CHSS. The pinned validator passed **35 tests, 0 failures, 0 warnings, 9 skips**, and the external package passed a separate five-second two-worker fuzz run. The stock eight-render smoke also passed using the new packager.
 
-This exercises the downstream build-to-host path without installing plug-ins or treating signing and distribution as covered. The CLAP Conformance matrix now packages and validates the separate-root consumer on each native runner; real-host evidence remains scoped to REAPER/macOS arm64.
+A separate short session check used the same external bundle and 16 playing tracks with anticipative FX disabled. ReaScript alternated Trim 0.25 and 0.75 through `clap_chunk`, verified each state immediately by reading it back, and made **1,600 recalls in 8.889 seconds** of advancing playback. The project saved during playback held eight of each state; a fresh process rendered the mix bit-exactly against the summed gain. This checks repeated recall, instance isolation and project restore, not live audio continuity or an xrun threshold.
+
+These runs exercise the downstream build-to-host path without installing plug-ins or treating signing and distribution as covered. The CLAP Conformance matrix now packages and validates the separate-root consumer on each native runner; real-host evidence remains scoped to REAPER/macOS arm64.
 
 ### REAPER requested restart — 2026-11-30
 

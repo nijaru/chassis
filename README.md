@@ -67,7 +67,7 @@ Product-facing core APIs contain no plugin-format, GUI-toolkit, device-backend, 
 
 Small DSP helpers can complement the runtime without forcing every filter or ramp into a full component. A comprehensive algorithm catalog is not an initial goal; substantial algorithms and integrations should reuse reviewed libraries rather than create unnecessary maintenance.
 
-Recorded host and performance results, their scope, and remaining qualification work are in the [validation guide](docs/design/validation.md).
+See the [pinned daily-development scope](docs/design/validation.md#scope-for-pinned-daily-development) for tested workflows and limits. The [validation guide](docs/design/validation.md) keeps real-host, performance, and conformance results separate.
 
 - [Architecture](docs/architecture.md)
 - [Roadmap / core stability gates](docs/roadmap.md)
