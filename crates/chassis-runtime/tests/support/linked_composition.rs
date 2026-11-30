@@ -22,6 +22,10 @@ use chassis_runtime::{
 
 use super::HeapProbe;
 
+#[cfg(feature = "shared-preparation")]
+#[path = "linked_composition/live_latency.rs"]
+mod live_latency;
+
 const FRAMES: u32 = 8;
 const CONFIGURATION: [ConfiguredAudioPort; 3] = [
     ConfiguredAudioPort::new(MAIN_INPUT, ChannelLayout::Stereo),

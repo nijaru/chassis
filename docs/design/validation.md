@@ -725,6 +725,12 @@ The [REAPER smoke](#reaper-786-smoke--2026-11-30) checks sample-exact PDC with t
 
 Additional-format parity is a gate for a selected adapter, not a prerequisite for the initial core; see [cross-format qualification](#cross-format-differential-gate).
 
+### Live parallel merge in a direct embedding
+
+The [allocation fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs), enabled by `shared-preparation`, uses caller-owned SPSC lanes to replace one active branch and its dry delay together. The old plan keeps processing while a worker is late. The caller prepares a newer activation with a different reported latency, installs both branches at the next block boundary, and discards the now-stale worker result. The upstream gain instance is not replaced: timed steps and their committed values carry across the edit.
+
+Both stereo outputs match a sample oracle and all four measured callbacks allocate and free nothing. The displaced, stale and final plans are destroyed on the control thread. A disposable build that kept the old dry compensation failed the oracle. This fixture resets both delay histories at the switch; it does not demonstrate gapless replacement, an arbitrary graph, or general plan scheduling.
+
 ## State/adversarial tests
 
 Treat host state as untrusted bytes. Keep coverage for malformed/truncated/oversized input, invalid types/numerics, wrong product/schema, unknown parameters, migration chains, resource exhaustion, and failed loads leaving live state unchanged.

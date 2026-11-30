@@ -64,7 +64,7 @@ Owners: [authoring](design/authoring-api.md), [buffers](design/process-buffers.m
 
 Apply these checks to each M1–M3 slice, then consolidate across the complete supported subset in M4. Authoring usability and bounded execution costs are not postponed until final qualification.
 
-- Exercise an effect with linked channels/sidechain, an instrument, an event-only processor, and the resource-backed workload through public APIs. Include direct embedding/composition without building a graph subsystem.
+- Exercise an effect with linked channels/sidechain, an instrument, an event-only processor, and the resource-backed workload through public APIs. Include direct embedding/composition without building a graph subsystem; the [live parallel merge fixture](design/validation.md#live-parallel-merge-in-a-direct-embedding) tests the handoff boundary when a branch changes latency.
 - Preserve the [matched control workload checks](design/validation.md#constant-span-cursor-evaluation--2026-11-30), including raw aliases and independent trajectory cursors. Profiling supported reusing known constant intervals inside the existing cursor, not a new span API or event index. Measure ramps separately when changing their evaluation.
 - Add a small helper where it removes repeated DSP plumbing without hiding costs. Kernels such as ramps or meters do not need a component schema; a filter/oscillator/FFT catalog, graph DSL, macros, and an umbrella crate are not completion gates.
 - Remove superseded paths, tests and documentation as interfaces change. Pre-alpha compatibility shims are unnecessary.
