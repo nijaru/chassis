@@ -98,7 +98,7 @@ With `shared-preparation`, the exclusive setup owner can attach a `PreparedPubli
 
 There is **one outstanding credit** across two capacity-one SPSC slots. Successful staging spends it; taking a return restores it. `Busy` returns both the ticket and the object. A later request can supersede queued work but cannot spend its credit. At DSP entry in an admitted block, `PreparedSlot::for_block` checks at most one queued result: one atomic claim either installs it and sends back the old object, or sends back the unadopted object. The claim is the cutoff for concurrent cancellation or supersession. The return cannot overflow because the producer cannot submit until the previous return has been consumed. The callback does not allocate, release an endpoint, run compatibility policy, wait, or destroy either object.
 
-Reset and every accepted complete load revoke the current ticket; a load that starts the restart gate closes the publisher for that activation. A failed load or a scalar edit does not revoke the request. This does not make `apply_state` concurrent: the owner still needs exclusive non-RT access. Deactivation, destruction, and dropping the publisher close new claims. Outstanding ownership can remain queued when processing stops. End submissions, end process/reset access, and destroy both endpoint owners off audio; do not depend on another callback for reclamation. The embedding must also join or fence workers and dispose of their results before unloading code. Neither a ticket nor a closed publisher is an unload fence.
+Reset and every accepted complete load revoke the current ticket; a load that starts the restart gate closes the publisher for that activation. A failed load or a scalar edit does not revoke the request. This does not make `apply_state` concurrent: the owner still needs exclusive non-RT access. Deactivation, destruction, and dropping the publisher close new claims. Outstanding ownership can remain queued when processing stops. End submissions, end process/reset access, and destroy both endpoint owners off audio; do not depend on another callback for reclamation. The embedding must also [fence workers and reclaim their results before unloading code](#dynamic-library-shutdown-fence). Neither a ticket nor a closed publisher is an unload fence.
 
 Both paths above are for **transient** resources only. Never use them to change an object identified by persisted custom state.
 
@@ -141,6 +141,12 @@ No task calls directly into freed editor/MainThread/Processor state. Results pub
 
 Offline rendering cannot depend on wall-clock races. Data required for deterministic output must be prepared before rendering or behind an explicit non-RT barrier.
 
+### Dynamic-library shutdown fence
+
+The embedding owns the loader reference. It closes new work and ends process/reset access before reclaiming the activation off audio. A worker may finish after that point: join or fence it and dispose of the result, including product destructors, while code is still mapped. Reclaim unread returns and any abandoned input too. End entry through host-owned control threads and let their thread-exit cleanup finish before releasing the loader reference. A stale ticket protects an instance, not the code or allocations a result can still reference.
+
+The [native shutdown probe](validation.md#prepared-resource-shutdown-and-m3-exit--2026-11-30) exercises this order with a late worker and an unread retired object. The host releases its loader reference only after successful teardown. Loader retention, including thread-local retention on macOS, is not a safety mechanism or evidence of physical unload. This probe does not add a CLAP worker or executor.
+
 ## Main-thread scheduling
 
 Adapters may expose a semantic main-thread scheduling capability where the host/platform supports it. The adapter owns the definition of the host's legal main/control thread; product code must not guess from OS thread IDs.
@@ -163,4 +169,4 @@ Likewise, do not use new algebraic/fast-math-style floating point operations mer
 
 ## Implementation boundary
 
-The [execution plan](../next-runtime-slice.md#3-close-prepared-resource-ownership) still owns any shared persisted path and qualification of the unload fence for deployments that let work outlive an instance. Executor implementations, analyzer streams, denormal guards, and bypass DSP helpers remain separate decisions.
+Reuse the direct-embedding lifetime contract, not its qualification results, for deployments that let work outlive an instance. Shared persisted publication needs a concrete client before it enters the plan. Executor implementations, analyzer streams, denormal guards, and bypass DSP helpers remain separate decisions.

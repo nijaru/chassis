@@ -23,6 +23,7 @@ Linux:
 
 - `cargo fmt --all -- --check`;
 - `cargo test --workspace --locked` and `cargo test -p chassis-runtime --features shared-preparation --locked`;
+- `bash .github/scripts/check-prepared-unload.sh` (native C host and release fixture);
 - `cargo clippy --workspace --all-features --all-targets --locked -- -D warnings`;
 - bounded Loom publication and control-delivery models;
 - `cargo deny check`;
@@ -31,7 +32,8 @@ Linux:
 macOS and Windows:
 
 - `cargo test --workspace --locked` and the `shared-preparation` table fixture;
-- `cargo check --workspace --all-features --all-targets --locked`.
+- `cargo check --workspace --all-features --all-targets --locked`;
+- native unload probe on macOS only; Windows does not run a loader test.
 
 Dependency-policy tooling is pinned in CI to `cargo-deny` 0.20.2 and `cargo-machete` 0.9.2.
 
@@ -54,6 +56,14 @@ The zero-audio MIDI processor (`examples/clap-midi-probe`) validates at **34 pas
 These gates do not establish production DAW behavior or representative performance.
 
 Hosted workflows and local results are separate evidence. Before publication, hosted jobs were rejected and local checks supplied the interim record. Consult the actual workflow run for the revision under review before claiming Linux/macOS/Windows coverage. The dated validator, host, and benchmark results below are baselines, not automatic qualification of later commits.
+
+### Prepared-resource shutdown and M3 exit — 2026-11-30
+
+Run `bash .github/scripts/check-prepared-unload.sh` with a native C compiler and Rust toolchain (CI uses Rust 1.98.0). The [probe](../../crates/chassis-runtime/examples/prepared-unload/probe.rs) is a release `cdylib` using the public shared-preparation API. A [native C host](../../crates/chassis-runtime/examples/prepared-unload/host.c) loads it and runs control work on a host-owned thread. A separate audio thread adopts a replacement in a real stereo block and exits. Control leaves the displaced object unread in the return lane, destroys the activation while a worker is blocked, then lets the worker finish. The closed publisher returns the late object. Drop witnesses require destruction of the active, late, and unread objects on the control thread, in that order. The host joins that thread before closing the loader reference. A failed probe exits without releasing the fixture. A disposable mutation that leaked the late object failed this fence before loader release.
+
+Linux (arm64, Debian Bookworm with Rust 1.100.1 locally) performed two actual load/shutdown/unload cycles in one process. Each cycle checks that `RTLD_NOLOAD` first sees and then no longer sees the image; the second load checks that module state starts fresh. On macOS 26.7.3 arm64 with Rust 1.98.0, the default build passed the worker/result fence but dyld retained the image after `dlclose`. The binary contains Mach-O thread-local descriptors from statically linked Rust `std`, consistent with [dyld's unload policy](https://github.com/apple-oss-distributions/dyld/blob/fd8d0c4d52320ebf64db34f3cb280310d905c5ae/common/MachOAnalyzer.cpp#L2829-L2847). A second macOS build linked the same toolchain's `std` dylib separately and passed both actual unload cycles. That linkage is for qualification only; the default macOS artifact is not claimed to unmap.
+
+Together with the direct and shared table fixtures below, this establishes **M3's bounded direct-embedding exit**: compatible replacement, state/controls pairing, supersession, off-audio reclamation, and a late-worker shutdown pattern. It does not qualify concurrent persisted publication, native Windows unload, or a production/CLAP module with background workers. CLAP still uses reactivation for resource changes; real DAW and representative cost evidence belong to M4.
 
 ### Live persisted replacement in direct embedding — 2026-11-29
 

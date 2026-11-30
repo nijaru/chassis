@@ -31,6 +31,9 @@ jobs:
         run: cargo +1.98.0 test --workspace --locked
       - name: Test shared prepared-resource ownership
         run: cargo +1.98.0 test -p chassis-runtime --features shared-preparation --locked
+      - name: Qualify the native prepared-resource unload fence
+        timeout-minutes: 2
+        run: RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-prepared-unload.sh
 
   portable-test:
     name: portable-test (${{ matrix.os }})
@@ -50,6 +53,10 @@ jobs:
         run: cargo +1.98.0 test -p chassis-runtime --features shared-preparation --locked --test realtime_alloc live_table::shared
       - name: Check all targets and features
         run: cargo +1.98.0 check --workspace --all-features --all-targets --locked
+      - name: Qualify the native prepared-resource unload fence
+        if: runner.os == 'macOS'
+        timeout-minutes: 2
+        run: RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-prepared-unload.sh
 
   dependency-policy:
     runs-on: ubuntu-latest

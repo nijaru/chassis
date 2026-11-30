@@ -13,5 +13,11 @@ shared-preparation = ["dep:rtrb"]
 [dependencies]
 rtrb = { version = "=0.4.1", optional = true, default-features = false }
 
+[[example]]
+name = "prepared-unload"
+path = "examples/prepared-unload/probe.rs"
+crate-type = ["cdylib"]
+required-features = ["shared-preparation"]
+
 [lints]
 workspace = true
