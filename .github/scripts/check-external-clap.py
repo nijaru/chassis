@@ -44,12 +44,21 @@ def check_sources(metadata, revision):
             )
 
 
-def run_embedding(dsp, dependency, revision):
+def pin(revision):
+    return f'{{ git = "{ROOT.as_uri()}", rev = "{revision}" }}'
+
+
+def copy_dsp(revision, destination):
+    copy_committed(revision, FIXTURE / "dsp/src", destination / "src")
+    copy_committed(revision, FIXTURE / "dsp/examples", destination / "examples")
+
+
+def run_embedding(dsp, revision, *example_args):
     manifest = dsp / "Cargo.toml"
     manifest.write_text(
         '[package]\nname = "chassis-conformance-dsp"\nversion = "0.0.0"\n'
         'edition = "2024"\npublish = false\n\n[dependencies]\n'
-        f"chassis-runtime = {dependency}\n",
+        f"chassis-runtime = {pin(revision)}\n",
         encoding="utf-8",
     )
     metadata = subprocess.check_output(["cargo", "metadata", "--format-version", "1"], cwd=dsp)
@@ -59,7 +68,7 @@ def run_embedding(dsp, dependency, revision):
             or not (dependencies[0][1] or "").endswith(f"#{revision}")):
         raise SystemExit(f"expected runtime-only embedding at {revision}, got {dependencies}")
     subprocess.run(["cargo", "run", "--release", "--locked", "--example", "embed",
-                    "--target-dir", dsp / "target"], cwd=dsp, check=True)
+                    "--target-dir", dsp / "target", "--", *example_args], cwd=dsp, check=True)
 
 
 def main():
@@ -67,32 +76,54 @@ def main():
     parser.add_argument(
         "--validator", type=Path, help="Run this clap-validator on the package"
     )
+    parser.add_argument(
+        "--baseline",
+        help="Replay an earlier commit's unchanged DSP and plug-in sources against HEAD, "
+             "restoring state saved by the baseline SDK. Requires the baseline's embed "
+             "example to support --save and --restore.",
+    )
     args = parser.parse_args()
     revision = git("rev-parse", "HEAD").decode().strip()
-    dependency = f'{{ git = "{ROOT.as_uri()}", rev = "{revision}" }}'
+    baseline = None if args.baseline is None else git(
+        "rev-parse", "--verify", "--end-of-options", f"{args.baseline}^{{commit}}"
+    ).decode().strip()
+    if baseline == revision:
+        parser.error("--baseline must differ from HEAD; omit it for a same-revision check")
+    fixture_revision = baseline or revision
     with tempfile.TemporaryDirectory(prefix="chassis-external-clap-") as directory:
         consumer = Path(directory).resolve()
         if consumer.is_relative_to(ROOT):
             raise SystemExit(
                 "Set TMPDIR outside the Chassis checkout for the consumer test."
             )
-        (consumer / "Cargo.toml").write_text(
+        plugin_root = consumer / "plugin"
+        plugin_root.mkdir()
+        (plugin_root / "Cargo.toml").write_text(
             '[package]\nname = "chassis-external-conformance"\nversion = "0.0.0"\n'
             'edition = "2024"\npublish = false\n\n[lib]\ncrate-type = ["cdylib"]\n\n'
-            f"[dependencies]\nchassis-clap = {dependency}\n"
+            f"[dependencies]\nchassis-clap = {pin(revision)}\n"
             'chassis-conformance-dsp = { path = "dsp" }\n',
             encoding="utf-8",
         )
-        # Use exactly the fixture from the commit Cargo will fetch, not unstaged files.
-        dsp = consumer / "dsp"
-        copy_committed(revision, FIXTURE / "src", consumer / "src")
-        copy_committed(revision, FIXTURE / "dsp/src", dsp / "src")
-        copy_committed(revision, FIXTURE / "dsp/examples", dsp / "examples")
-        run_embedding(dsp, dependency, revision)
+        # In an upgrade, only the SDK pin moves; the downstream source stays put.
+        dsp = plugin_root / "dsp"
+        copy_committed(fixture_revision, FIXTURE / "src", plugin_root / "src")
+        copy_dsp(fixture_revision, dsp)
+        if baseline is None:
+            run_embedding(dsp, revision)
+        else:
+            previous = consumer / "previous"
+            saved = consumer / "baseline.chss"
+            copy_dsp(baseline, previous)
+            run_embedding(previous, baseline, "--save", saved)
+            if not saved.is_file() or saved.stat().st_size == 0:
+                raise SystemExit("baseline embed did not write state; --save support is required")
+            run_embedding(dsp, revision, "--restore", saved)
+            print(f"Unchanged Rust consumer restored state from {baseline} on {revision}.", flush=True)
 
         # Use the consumer's own root manifest and lockfile, with no Chassis overrides.
         metadata = subprocess.check_output(
-            ["cargo", "metadata", "--format-version", "1"], cwd=consumer
+            ["cargo", "metadata", "--format-version", "1"], cwd=plugin_root
         )
         check_sources(json.loads(metadata), revision)
         build = [
@@ -103,7 +134,7 @@ def main():
             "--message-format=json-render-diagnostics",
         ]
         messages = subprocess.check_output(
-            [*build, "--target-dir", consumer / "target"], cwd=consumer
+            [*build, "--target-dir", plugin_root / "target"], cwd=plugin_root
         )
         (library,) = [
             Path(filename)
@@ -134,7 +165,7 @@ def main():
             if sys.platform == "win32" and not validator.suffix:
                 validator = validator.with_suffix(".exe")
             subprocess.run([validator, "validate", plugin], check=True)
-        print(f"External CLAP consumer packaged from {revision} with vendored Clack.")
+        print(f"External CLAP consumer {fixture_revision} packaged against {revision} with vendored Clack.")
 
 
 if __name__ == "__main__":

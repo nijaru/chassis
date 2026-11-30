@@ -89,6 +89,17 @@ The zero-audio MIDI processor (`examples/clap-midi-probe`) validates at **34 pas
 
 These gates do not establish production DAW behavior or representative performance.
 
+### SDK upgrade rehearsal
+
+For a candidate, rerun the external consumer check with an earlier local Git commit that includes the conformance `embed --save/--restore` example:
+
+```sh
+RUSTUP_TOOLCHAIN=1.98.0 python3 .github/scripts/check-external-clap.py \
+  --baseline <earlier-commit> --validator target/clap-validator/bin/clap-validator
+```
+
+The baseline's runtime writes state after a timed edit. HEAD must compile the baseline's unchanged consumer sources, restore those bytes in a fresh instance, and render the recalled gain exactly. The unchanged CLAP export must also package and validate against HEAD. This checks the direct-runtime restore across pins and the CLAP authoring API; it does not check an old DAW session or substitute for the separate historical component migration test. The baseline is chosen for each review, not fixed as a supported pre-alpha version. The same-revision CI check still runs without `--baseline`.
+
 Hosted workflows and local results are separate evidence. Before publication, hosted jobs were rejected and local checks supplied the interim record. Consult the actual workflow run for the revision under review before claiming Linux/macOS/Windows coverage. The dated validator, host, and benchmark results below are baselines, not automatic qualification of later commits.
 
 ### Prepared-resource shutdown and M3 exit — 2026-11-30
