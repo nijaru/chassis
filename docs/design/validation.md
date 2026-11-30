@@ -91,11 +91,11 @@ These gates do not establish production DAW behavior or representative performan
 
 ### SDK upgrade rehearsal
 
-For a candidate, rerun the external consumer check with an earlier local Git commit that includes the conformance `embed --save/--restore` example:
+For a candidate, rerun the external consumer check with an earlier Git commit that includes the conformance `embed --save/--restore` example (first available at `7c48cd7`). With `--github`, both SDK revisions must already be available from the public Git URL in the README; omit it to test unpublished commits from the local clone.
 
 ```sh
 RUSTUP_TOOLCHAIN=1.98.0 python3 .github/scripts/check-external-clap.py \
-  --baseline <earlier-commit> --validator target/clap-validator/bin/clap-validator
+  --github --baseline <earlier-commit> --validator target/clap-validator/bin/clap-validator
 ```
 
 The baseline's runtime writes state after a timed edit. HEAD must compile the baseline's unchanged consumer sources, restore those bytes in a fresh instance, and render the recalled gain exactly. The unchanged CLAP export must also package and validate against HEAD. This checks the direct-runtime restore across pins and the CLAP authoring API; it does not check an old DAW session or substitute for the separate historical component migration test. The baseline is chosen for each review, not fixed as a supported pre-alpha version. The same-revision CI check still runs without `--baseline`.

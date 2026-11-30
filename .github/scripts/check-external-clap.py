@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = Path("examples/clap-conformance")
+PUBLIC_GIT = "https://github.com/nijaru/chassis"
 
 
 def git(*args):
@@ -24,11 +25,16 @@ def copy_committed(revision, directory, destination):
         output.write_bytes(git("show", f"{revision}:{source}"))
 
 
-def check_sources(metadata, revision):
+def pinned(source, git_url, revision):
+    prefix = f"git+{PUBLIC_GIT}?" if git_url == PUBLIC_GIT else "git+file:"
+    return bool(source and source.startswith(prefix) and source.endswith(f"#{revision}"))
+
+
+def check_sources(metadata, git_url, revision):
     packages = metadata["packages"]
     (adapter,) = [p for p in packages if p["name"] == "chassis-clap"]
     source = adapter["source"] or ""
-    if not source.startswith("git+") or not source.endswith(f"#{revision}"):
+    if not pinned(source, git_url, revision):
         raise SystemExit(f"chassis-clap is not from the pinned Git revision: {source}")
     (runtime,) = [p for p in packages if p["name"] == "chassis-runtime"]
     if runtime["source"] != source:
@@ -44,8 +50,8 @@ def check_sources(metadata, revision):
             )
 
 
-def pin(revision):
-    return f'{{ git = "{ROOT.as_uri()}", rev = "{revision}" }}'
+def pin(git_url, revision):
+    return f'{{ git = "{git_url}", rev = "{revision}" }}'
 
 
 def copy_dsp(revision, destination):
@@ -53,19 +59,19 @@ def copy_dsp(revision, destination):
     copy_committed(revision, FIXTURE / "dsp/examples", destination / "examples")
 
 
-def run_embedding(dsp, revision, *example_args):
+def run_embedding(dsp, git_url, revision, *example_args):
     manifest = dsp / "Cargo.toml"
     manifest.write_text(
         '[package]\nname = "chassis-conformance-dsp"\nversion = "0.0.0"\n'
         'edition = "2024"\npublish = false\n\n[dependencies]\n'
-        f"chassis-runtime = {pin(revision)}\n",
+        f"chassis-runtime = {pin(git_url, revision)}\n",
         encoding="utf-8",
     )
     metadata = subprocess.check_output(["cargo", "metadata", "--format-version", "1"], cwd=dsp)
     dependencies = [(p["name"], p["source"]) for p in json.loads(metadata)["packages"]
                     if (p["name"], p["source"]) != ("chassis-conformance-dsp", None)]
     if (len(dependencies) != 1 or dependencies[0][0] != "chassis-runtime"
-            or not (dependencies[0][1] or "").endswith(f"#{revision}")):
+            or not pinned(dependencies[0][1], git_url, revision)):
         raise SystemExit(f"expected runtime-only embedding at {revision}, got {dependencies}")
     subprocess.run(["cargo", "run", "--release", "--locked", "--example", "embed",
                     "--target-dir", dsp / "target", "--", *example_args], cwd=dsp, check=True)
@@ -82,7 +88,12 @@ def main():
              "restoring state saved by the baseline SDK. Requires the baseline's embed "
              "example to support --save and --restore.",
     )
+    parser.add_argument(
+        "--github", action="store_true",
+        help="Fetch SDK dependencies from the public GitHub URL instead of the local clone",
+    )
     args = parser.parse_args()
+    git_url = PUBLIC_GIT if args.github else ROOT.as_uri()
     revision = git("rev-parse", "HEAD").decode().strip()
     baseline = None if args.baseline is None else git(
         "rev-parse", "--verify", "--end-of-options", f"{args.baseline}^{{commit}}"
@@ -101,7 +112,7 @@ def main():
         (plugin_root / "Cargo.toml").write_text(
             '[package]\nname = "chassis-external-conformance"\nversion = "0.0.0"\n'
             'edition = "2024"\npublish = false\n\n[lib]\ncrate-type = ["cdylib"]\n\n'
-            f"[dependencies]\nchassis-clap = {pin(revision)}\n"
+            f"[dependencies]\nchassis-clap = {pin(git_url, revision)}\n"
             'chassis-conformance-dsp = { path = "dsp" }\n',
             encoding="utf-8",
         )
@@ -110,22 +121,22 @@ def main():
         copy_committed(fixture_revision, FIXTURE / "src", plugin_root / "src")
         copy_dsp(fixture_revision, dsp)
         if baseline is None:
-            run_embedding(dsp, revision)
+            run_embedding(dsp, git_url, revision)
         else:
             previous = consumer / "previous"
             saved = consumer / "baseline.chss"
             copy_dsp(baseline, previous)
-            run_embedding(previous, baseline, "--save", saved)
+            run_embedding(previous, git_url, baseline, "--save", saved)
             if not saved.is_file() or saved.stat().st_size == 0:
                 raise SystemExit("baseline embed did not write state; --save support is required")
-            run_embedding(dsp, revision, "--restore", saved)
+            run_embedding(dsp, git_url, revision, "--restore", saved)
             print(f"Unchanged Rust consumer restored state from {baseline} on {revision}.", flush=True)
 
         # Use the consumer's own root manifest and lockfile, with no Chassis overrides.
         metadata = subprocess.check_output(
             ["cargo", "metadata", "--format-version", "1"], cwd=plugin_root
         )
-        check_sources(json.loads(metadata), revision)
+        check_sources(json.loads(metadata), git_url, revision)
         build = [
             "cargo",
             "build",
