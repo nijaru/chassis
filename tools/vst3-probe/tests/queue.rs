@@ -1,5 +1,8 @@
 //! In-process host fixtures for VST3 queue and audio processor vtables.
 
+#[cfg(feature = "native-host")]
+#[path = "support/native_host.rs"]
+mod native_host;
 #[path = "support/processor.rs"]
 mod processor;
 #[path = "support/processor_cases.rs"]

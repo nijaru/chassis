@@ -896,9 +896,19 @@ The [state cases](../../tools/vst3-probe/tests/support/state_cases.rs) save comp
 
 The sequential reader consumes at most the 1 MiB CHSS budget plus one byte, treats `kResultOk` with zero bytes as EOF as Steinberg's `MemoryStream` does, and propagates any other status. It rejects bad reported counts, truncation, trailing bytes, and invalid parameter values without replacing state or the previous source anchor. Writes also reject no progress and impossible counts; a host stream can contain a partial prefix after failure, but instance state is unchanged. An injected admission panic returns `kInternalError` without committing state or unwinding across the vtable. Reinterpreting `kResultFalse` as EOF let a complete candidate commit after a reported stream failure and failed the regression.
 
-A successful plain load preserves the exact `0.3` gain and clears the old exact source coordinate. The probe rejects an implicit ramp until the source supplies a new explicit offset-zero point. That restriction is not a production VST3 rule: the SDK allows the host to omit the point. A real controller/host handoff must establish the anchor without serializing it in CHSS or silently round-tripping the plain value through the mapping. No active/concurrent load, SDK host, or DAW is covered.
+A successful plain load preserves the exact `0.3` gain and clears the old exact source coordinate. Without a newly seeded origin, these Rust host cases reject an implicit ramp until the source supplies a new explicit offset-zero point. The SDK allows the host to omit that point; the [native restore case](#vst3-native-host-restore-probe) tests a separate handoff. No active or concurrent load is covered.
 
 All 13 probe cases passed locally on macOS arm64 with Rust 1.98.0 in release mode and under strict-provenance Miri (`75a3786afb`). At `892cfba`, the isolated probe passed in [Rust CI](https://github.com/nijaru/chassis/actions/runs/47070252992) on Linux, macOS, and Windows. [CLAP packaging, validation, and fuzzing](https://github.com/nijaru/chassis/actions/runs/47070253001) also passed on all three platforms.
+
+### VST3 native host restore probe
+
+Run `RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-vst3-native-host.sh`. The [C++ host fixture](../../tools/vst3-probe/tests/native-host.cpp) uses Steinberg's pinned interface headers, queries the Rust component for `IAudioProcessor`, and calls the actual VST3 state, controller, queue, and processing vtables. The host sends one CHSS preset to `IComponent::setState` and `IEditController::setComponentState` through short reads. It takes its starting position from `getParamNormalized`; a failed controller restore leaves that presentation unchanged.
+
+The processor computes the same representative off the callback at activation. It is a new source origin agreed for this restore, not reconstructed provenance. Event-free output and CHSS remain exact at plain gain `0.3`, which does not survive a normalized round trip under this mapping. The first ramp contains only a point at sample 3. The fixture checks both stereo outputs against a normalized interpolation from sample −1 followed by square-law mapping (absolute tolerance `4e-16`). The next implicit ramp starts from the first completed endpoint, not the restore seed. The final CHSS matches the expected plain endpoint byte for byte.
+
+The native case passed locally on macOS arm64 with Rust 1.98.0 and Apple clang 21. Removing the restore seed failed the first implicit ramp check. All 13 Rust-only cases still passed in release mode and under strict-provenance Miri (`75a3786afb`); Miri does not execute the C++ case.
+
+This is an in-process C++ host, not a Steinberg validator or DAW. It controls restore order and agrees to start automation from the controller presentation. Whether a real host follows that order or supplies a different automation origin is still untested. The fixture bypasses unrelated component lifecycle calls, and does not qualify cross-thread handoff, active recall, or package loading.
 
 ## Release evidence
 

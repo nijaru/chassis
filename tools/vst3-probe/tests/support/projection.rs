@@ -20,6 +20,12 @@ use vst3::{
 pub const MAX_FRAMES: u32 = 8;
 pub const TRIM_ID: ParamID = 7002;
 
+#[cfg(feature = "native-host")]
+pub(super) fn trim_position(store: &super::ParameterStore) -> Option<f64> {
+    let trim = store.float_parameter("trim").ok()?.index();
+    store.normalized_value(trim).ok()
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     AudioShape,
@@ -108,6 +114,8 @@ impl<'a> HostQueue<'a> {
 
 pub struct Projection<P: Processor> {
     pub runtime: InstanceRuntime<P>,
+    // A newly agreed host position after restore, not preceding DSP history.
+    pub restore_anchor: Option<f64>,
     trim: ParameterIndex,
     input: AudioPortIndex,
     output: AudioPortIndex,
@@ -125,6 +133,7 @@ impl<P: Process<f64>> Projection<P> {
         let output = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
         Self {
             runtime,
+            restore_anchor: None,
             trim,
             input,
             output,
@@ -146,7 +155,8 @@ impl<P: Process<f64>> Projection<P> {
                 .runtime
                 .parameters()
                 .normalized_coordinate(self.trim)
-                .map_err(|_| Error::WrongParameter)?;
+                .map_err(|_| Error::WrongParameter)?
+                .or(self.restore_anchor);
             queue.project(frames, self.trim, anchor, &mut events)?
         } else {
             0
@@ -170,6 +180,11 @@ impl<P: Process<f64>> Projection<P> {
         );
         self.runtime
             .process(frames, context, &mut channels)
-            .map_err(Error::Runtime)
+            .map_err(Error::Runtime)?;
+        if len != 0 {
+            // Successful automation publishes its own exact source coordinate.
+            self.restore_anchor = None;
+        }
+        Ok(())
     }
 }

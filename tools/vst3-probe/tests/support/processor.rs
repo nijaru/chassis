@@ -106,6 +106,18 @@ where
         };
     }
 
+    #[cfg(feature = "native-host")]
+    pub fn activate_restored(&self)
+    where
+        C::ActivationError: std::fmt::Debug,
+    {
+        let anchor =
+            super::projection::trim_position(self.state.borrow().projection.runtime.parameters())
+                .expect("admitted trim has a source presentation");
+        self.activate();
+        self.state.borrow_mut().projection.restore_anchor = Some(anchor);
+    }
+
     pub fn deactivate(&self) {
         let mut state = self.state.borrow_mut();
         let Phase::Active {
@@ -116,6 +128,7 @@ where
             panic!("fixture must stop before deactivation");
         };
         state.projection.runtime.deactivate().unwrap();
+        state.projection.restore_anchor = None;
         state.phase = Phase::Configured(config);
         let payload = state.panic.take();
         drop(state);
