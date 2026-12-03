@@ -876,7 +876,9 @@ Run the [isolated queue probe](../../tools/vst3-probe/README.md) with `cargo +1.
 
 The fixture admits at most eight frames and eight compact records per block. Strict, distinct offsets leave room for an explicit zero anchor whenever the incoming queue omits zero. The accepted maximum anchored case records no calling-thread allocation or deallocation. Invalid counts are rejected without fetching points; malformed points and an unseeded implicit anchor leave input audio and state unchanged. An injected DSP failure returns the runtime error, preserves the previous endpoint and CHSS, and prevents further DSP in that activation. The failure result here is a Rust `Result`, not the host's VST3 `tresult`.
 
-All five cases passed on macOS arm64 with Rust 1.98.0 in release mode and with strict-provenance Miri (`75a3786afb`). A mutation that used the −1 value at offset zero instead of clipping the segment failed the shared reference at sample 0. The test fixture does not exercise a C++ or DAW host, `IAudioProcessor` entry, audio ABI buffers, state streams, or a packaged VST3. Host callback cost and threading are also outside the proof.
+All five cases passed locally on macOS arm64 with Rust 1.98.0 in release mode and with strict-provenance Miri (`75a3786afb`). A mutation that used the −1 value at offset zero instead of clipping the segment failed the shared reference at sample 0. At `d3036ca`, the release probe passed in [Rust CI](https://github.com/nijaru/chassis/actions/runs/47024861667) on Linux, macOS, and Windows, and [CLAP packaging, validator, and fuzz checks](https://github.com/nijaru/chassis/actions/runs/47024861537) passed on all three platforms.
+
+The test fixture does not exercise a C++ or DAW host, `IAudioProcessor` entry, audio ABI buffers, state streams, or a packaged VST3. Host callback cost and threading are also outside the proof.
 
 ## Release evidence
 
