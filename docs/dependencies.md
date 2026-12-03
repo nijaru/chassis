@@ -92,7 +92,7 @@ Dependencies are acceptable at non-realtime edges much more readily than on the 
 | `clack-extensions` from same revision | CLAP extension wrappers | MIT OR Apache-2.0 | audio/note ports, latency, parameters, render mode, state, and host tail notification; local snapshot getter replaces unsafe live-DSP tail access |
 | `clap-sys` 0.5.0 | raw CLAP ABI | MIT OR Apache-2.0 | direct adapter dependency for the shared-snapshot tail vtable; already used transitively by Clack |
 | CLAP SDK | CLAP ABI specification | MIT | compatible |
-| `clap-wrapper` | project CLAP into VST3/AU/AAX/standalone | MIT | preferred initial projection candidate; validate semantics per target |
+| `clap-wrapper` | project CLAP into VST3/AU/AAX/standalone | MIT | not adopted; [v0.18.0 fails the timed VST3 source screen](research/vst3-wrapper-screen.md) |
 | Steinberg VST3 SDK | VST3 SDK | MIT | compatible |
 | Apple AudioUnitSDK | AUv2 SDK | Apache-2.0 | compatible |
 | Iced | GUI adapter candidate | MIT | compatible; keep out of headless/core dependency graph |

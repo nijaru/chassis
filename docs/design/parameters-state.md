@@ -67,7 +67,7 @@ Default numeric stepped **text** truncates toward zero after checking the unroun
 
 Formatting propagates writer failure even if a policy swallows `fmt::Error`. Callers must discard partial output on failure. CLAP additionally rejects embedded NULs and insufficient buffer capacity rather than accepting Clack's silently truncated output. Choice admission checks each option's actual formatted text is nonempty, NUL-free, and parses to the original stable identity; custom policy may disambiguate or replace otherwise unusable raw labels.
 
-CLAP retains its plain-unit ranges and stepped-double truncation in process/flush/display. Its text callbacks delegate to this same policy, but CLAP offers no hook to project an arbitrary framework normalized taper into a host's generic knob. Do not remap host automation or persisted values to imitate one. The [conformance configurations](../../examples/clap-conformance/src/trim_control.rs) separate percent text (`TrimControl`) from square-law normalization (`TrimMapping`) while DSP/state remain linear gain.
+CLAP retains its plain-unit ranges and stepped-double truncation in process/flush/display. Its text callbacks delegate to this same policy, but CLAP offers no hook to project an arbitrary framework normalized taper into a host's generic knob. Do not remap host automation or persisted values to imitate one. The [conformance configurations](../../examples/clap-conformance/dsp/src/trim_control.rs) separate percent text (`TrimControl`) from square-law normalization (`TrimMapping`) while DSP/state remain linear gain.
 
 ## Normalized scalar provenance
 

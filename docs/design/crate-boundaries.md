@@ -9,6 +9,8 @@
 | `chassis-conformance-dsp` | Shared trim/bypass DSP for a runtime-only embedding and a CLAP export | Unpublished test fixture that exercises a component in a separate crate from its deployment |
 | `chassis-clap-conformance` | Exported automation/state qualification fixture | Unpublished plug-in built on the runtime-only fixture; no duplicate component |
 | `chassis-clap-delayed-probe` | Exported latency/PDC qualification fixture | Test artifact, not an authoring library |
+| `chassis-clap-note-probe` | Exported native-note, expression, and voice-feedback instrument | Test artifact, not an authoring library |
+| `chassis-clap-midi-probe` | Exported MIDI 1/SysEx and MIDI 2/UMP event processor | Test artifact, not an authoring library |
 
 `chassis-runtime` replaces the unpublished `chassis-core` package. The old name described its place in a dependency graph; the new name describes what callers use. The rename adds no layer, facade, or compatibility alias.
 
