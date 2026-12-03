@@ -886,7 +886,9 @@ The [process cases](../../tools/vst3-probe/tests/support/processor_cases.rs) cal
 
 Four cases cover malformed setup and blocks, alias/list rejection, sample output parity, and DSP failure. The bounded copy adapter rejects writable overlap except exact corresponding pairs; rejected blocks leave audio, output flags, and state untouched. Returned DSP failure and an injected unwind return non-success `tresult`s without writing the partially rendered scratch to host buffers or committing the endpoint. The failed run refuses further processing and restart, then recovers on fresh activation. The caught panic payload is reclaimed during control-side deactivation. Replacing the returned error with `kResultOk` failed the error-status regression.
 
-All nine queue and process tests passed on macOS arm64 with Rust 1.98.0 in release mode and with strict-provenance Miri (`75a3786afb`). The fixture does not qualify the full `IComponent` lifecycle, `IBStream`, bus layouts beyond stereo, zero-frame flush, cross-thread host behavior, deadlines, a C++ host, a DAW, or a packaged VST3.
+All nine queue and process tests passed locally on macOS arm64 with Rust 1.98.0 in release mode and with strict-provenance Miri (`75a3786afb`). At `62d3c57`, the probe passed in [Rust CI](https://github.com/nijaru/chassis/actions/runs/47028459705) on Linux, macOS, and Windows; [CLAP packaging, validator, and fuzz checks](https://github.com/nijaru/chassis/actions/runs/47028459715) also passed on all three platforms.
+
+The fixture does not qualify the full `IComponent` lifecycle, `IBStream`, bus layouts beyond stereo, zero-frame flush, cross-thread host behavior, deadlines, a C++ host, a DAW, or a packaged VST3.
 
 ## Release evidence
 
