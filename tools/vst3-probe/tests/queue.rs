@@ -6,6 +6,8 @@ mod processor;
 mod processor_cases;
 #[path = "support/projection.rs"]
 mod projection;
+#[path = "support/state_stream.rs"]
+mod state_stream;
 #[path = "../../../examples/clap-conformance/dsp/qualification/trim.rs"]
 mod trim_reference;
 

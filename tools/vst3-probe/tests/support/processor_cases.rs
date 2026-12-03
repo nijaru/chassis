@@ -14,6 +14,9 @@ use vst3::{
     },
 };
 
+#[path = "state_cases.rs"]
+mod state_cases;
+
 use super::{
     processor::{AudioProcessor, F64, OFFLINE},
     *,
@@ -71,20 +74,18 @@ fn setup(max: i32) -> ProcessSetup {
     }
 }
 
-fn configured<C>(bound: &BoundComponent<C>, max: i32) -> ComWrapper<AudioProcessor<C::Processor>>
+fn configured<C>(definition: C, max: i32) -> ComWrapper<AudioProcessor<C>>
 where
-    C: Component,
-    C::Processor: Process<f64> + 'static,
+    C: Component + 'static,
+    C::Processor: Process<f64>,
     C::ActivationError: std::fmt::Debug,
 {
-    let fixture = ComWrapper::new(AudioProcessor::new(Projection::new(instantiate(
-        bound, true,
-    ))));
+    let fixture = ComWrapper::new(AudioProcessor::new(definition, true));
     let audio: ComRef<'_, IAudioProcessor> = fixture.as_com_ref().unwrap();
     let mut config = setup(max);
     // SAFETY: Serialized call into the live fixture with initialized config.
     assert_eq!(unsafe { audio.setupProcessing(&raw mut config) }, kResultOk);
-    fixture.activate(bound);
+    fixture.activate();
     fixture
 }
 
@@ -133,7 +134,10 @@ fn processor_vtable_matches_shared_reference_with_disjoint_and_exact_in_place_au
         .into_iter()
         .flat_map(|alias| PARTITIONS.map(|p| (alias, p)))
     {
-        let fixture = configured(&bound, i32::try_from(MAX_FRAMES).unwrap());
+        let fixture = configured(
+            ConformanceEffect::new(1),
+            i32::try_from(MAX_FRAMES).unwrap(),
+        );
         let audio: ComRef<'_, IAudioProcessor> = fixture.as_com_ref().unwrap();
         // SAFETY: Serialized start on the live, activated fixture.
         assert_eq!(unsafe { audio.setProcessing(1) }, kResultOk);
@@ -185,9 +189,7 @@ fn processor_vtable_matches_shared_reference_with_disjoint_and_exact_in_place_au
 #[test]
 fn setup_rejects_unsupported_precision_and_invalid_blocks_do_not_end_activation() {
     let bound = BoundComponent::new(ConformanceEffect::new(1)).unwrap();
-    let fixture = ComWrapper::new(AudioProcessor::new(Projection::new(instantiate(
-        &bound, true,
-    ))));
+    let fixture = ComWrapper::new(AudioProcessor::new(ConformanceEffect::new(1), true));
     let audio: ComRef<'_, IAudioProcessor> = fixture.as_com_ref().unwrap();
     // SAFETY: Live fixture, same-thread capability and setup calls, local descriptors.
     unsafe {
@@ -215,7 +217,7 @@ fn setup_rejects_unsupported_precision_and_invalid_blocks_do_not_end_activation(
         let mut valid = setup(4);
         assert_eq!(audio.setupProcessing(&raw mut valid), kResultOk);
     }
-    fixture.activate(&bound);
+    fixture.activate();
     let input = [[1.0_f64; 5], [-0.5; 5]];
     let mut output = [[-99.0_f64; 5]; 2];
     let inputs = input.each_ref().map(|c| c.as_ptr().cast_mut());
@@ -271,7 +273,7 @@ fn setup_rejects_unsupported_precision_and_invalid_blocks_do_not_end_activation(
 #[test]
 fn invalid_aliases_and_parameter_lists_are_rejected_before_touching_output() {
     let bound = BoundComponent::new(ConformanceEffect::new(1)).unwrap();
-    let fixture = configured(&bound, 4);
+    let fixture = configured(ConformanceEffect::new(1), 4);
     let audio: ComRef<'_, IAudioProcessor> = fixture.as_com_ref().unwrap();
     let mut samples = [[1.0_f64; 5], [-0.5; 5]];
     let mut output = [[-99.0_f64; 5]; 2];
@@ -349,8 +351,8 @@ fn failed_dsp_returns_unsuccessful_status_and_only_reactivation_recovers() {
         (Fault::Return, kResultFalse, 0),
         (Fault::Panic(Arc::clone(&drops)), kInternalError, 1),
     ] {
-        let bound = BoundComponent::new(FailSecond(ConformanceEffect::new(1), fault)).unwrap();
-        let fixture = configured(&bound, 4);
+        let bound = BoundComponent::new(ConformanceEffect::new(1)).unwrap();
+        let fixture = configured(FailSecond(ConformanceEffect::new(1), fault), 4);
         let audio: ComRef<'_, IAudioProcessor> = fixture.as_com_ref().unwrap();
         let first = Changes::one(vec![(3, 0.5)]);
         let second = Changes::one(vec![(3, 0.75)]);
@@ -391,7 +393,7 @@ fn failed_dsp_returns_unsuccessful_status_and_only_reactivation_recovers() {
             fixture.deactivate();
             assert_eq!(drops.load(Ordering::Relaxed), reclaimed);
 
-            fixture.activate(&bound);
+            fixture.activate();
             assert_eq!(audio.setProcessing(1), kResultOk);
             let outputs = output.each_mut().map(|c| c.as_mut_ptr());
             assert_eq!(

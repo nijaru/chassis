@@ -183,7 +183,7 @@ At shared construction and after migration/validation of every load, CLAP also a
 
 Activation admits one complete projected snapshot, while active save captures one completed desired generation even during deferred resource restart. [Parameters/state](parameters-state.md#complete-clap-state-publication) owns epoch gating, in-flight block behavior, and off-callback custom ownership/reclamation. This support does not establish a stable CHSS compatibility promise or background resource adoption.
 
-Short/partial stream reads/writes and backend errors are real boundary cases and require adapter tests rather than an assumption that state arrives in one complete call.
+Short/partial stream reads/writes and backend errors are real boundary cases and require adapter tests rather than an assumption that state arrives in one complete call. The [native VST3 state probe](validation.md#vst3-state-stream-probe) tests the inactive-only `IComponent` load and serialized save subset. It does not infer a normalized automation anchor from the stored plain value or qualify active/concurrent VST3 loads.
 
 ## Evidence through `62b96cc`
 

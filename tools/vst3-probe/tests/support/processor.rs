@@ -1,4 +1,7 @@
-//! Fixed stereo offline `IAudioProcessor` fixture. No factory or `IComponent`.
+//! Fixed stereo offline VST3 fixture. No factory or controller class.
+
+#[path = "component_state.rs"]
+mod component_state;
 
 use std::{
     any::Any,
@@ -21,7 +24,7 @@ use vst3::{
     Steinberg::{
         TBool,
         Vst::{
-            AudioBusBuffers, BusDirection, IAudioProcessor, IAudioProcessorTrait,
+            AudioBusBuffers, BusDirection, IAudioProcessor, IAudioProcessorTrait, IComponent,
             IParameterChangesTrait, ProcessData, ProcessModes_::kOffline, ProcessSetup,
             SpeakerArrangement, SymbolicSampleSizes_::kSample64,
         },
@@ -56,31 +59,46 @@ struct State<P: Processor> {
 /// Only the test host may call this object. All calls (including the fixture's
 /// control operations) are serialized on one thread. The COM bindings do not
 /// make this `RefCell`-backed implementation safe for concurrent callers.
-pub struct AudioProcessor<P: Processor>(RefCell<State<P>>);
+pub struct AudioProcessor<C: Component> {
+    bound: BoundComponent<C>,
+    state: RefCell<State<C::Processor>>,
+}
 
-impl<P: Process<f64>> AudioProcessor<P> {
-    pub fn new(projection: Projection<P>) -> Self {
-        Self(RefCell::new(State {
-            projection,
-            phase: Phase::New,
-            panic: None,
-        }))
+impl<C: Component> AudioProcessor<C>
+where
+    C::Processor: Process<f64>,
+{
+    pub fn new(definition: C, seed: bool) -> Self {
+        let bound = BoundComponent::new(definition).unwrap();
+        let runtime = if seed {
+            super::instantiate(&bound, true)
+        } else {
+            bound.instantiate()
+        };
+        Self {
+            bound,
+            state: RefCell::new(State {
+                projection: Projection::new(runtime),
+                phase: Phase::New,
+                panic: None,
+            }),
+        }
     }
 
     // The test host substitutes this for IComponent::setActive(true).
-    pub fn activate<C>(&self, bound: &BoundComponent<C>)
+    pub fn activate(&self)
     where
-        C: Component<Processor = P>,
         C::ActivationError: std::fmt::Debug,
     {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.state.borrow_mut();
+        assert!(state.panic.is_none(), "fixture caught a control-side panic");
         let Phase::Configured(config) = state.phase else {
             panic!("fixture must configure before activation");
         };
         state
             .projection
             .runtime
-            .activate(bound, config, DEFAULT_EFFECT_CONFIGURATION)
+            .activate(&self.bound, config, DEFAULT_EFFECT_CONFIGURATION)
             .unwrap();
         state.phase = Phase::Active {
             config,
@@ -89,7 +107,7 @@ impl<P: Process<f64>> AudioProcessor<P> {
     }
 
     pub fn deactivate(&self) {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.state.borrow_mut();
         let Phase::Active {
             config,
             started: false,
@@ -105,7 +123,7 @@ impl<P: Process<f64>> AudioProcessor<P> {
     }
 
     pub fn state_bytes(&self) -> Vec<u8> {
-        self.0
+        self.state
             .borrow()
             .projection
             .runtime
@@ -114,11 +132,17 @@ impl<P: Process<f64>> AudioProcessor<P> {
     }
 }
 
-impl<P: Process<f64> + 'static> Class for AudioProcessor<P> {
-    type Interfaces = (IAudioProcessor,);
+impl<C: Component + 'static> Class for AudioProcessor<C>
+where
+    C::Processor: Process<f64>,
+{
+    type Interfaces = (IAudioProcessor, IComponent);
 }
 
-impl<P: Process<f64>> IAudioProcessorTrait for AudioProcessor<P> {
+impl<C: Component> IAudioProcessorTrait for AudioProcessor<C>
+where
+    C::Processor: Process<f64>,
+{
     unsafe fn setBusArrangements(
         &self,
         _: *mut SpeakerArrangement,
@@ -169,10 +193,10 @@ impl<P: Process<f64>> IAudioProcessorTrait for AudioProcessor<P> {
         let Ok(config) = ProcessConfig::new(setup.sampleRate, None, max, max.get()) else {
             return kInvalidArgument;
         };
-        let Ok(mut state) = self.0.try_borrow_mut() else {
+        let Ok(mut state) = self.state.try_borrow_mut() else {
             return kResultFalse;
         };
-        if matches!(state.phase, Phase::Active { .. }) {
+        if state.panic.is_some() || matches!(state.phase, Phase::Active { .. }) {
             return kResultFalse;
         }
         state.phase = Phase::Configured(config);
@@ -183,7 +207,7 @@ impl<P: Process<f64>> IAudioProcessorTrait for AudioProcessor<P> {
         if started > 1 {
             return kInvalidArgument;
         }
-        let Ok(mut state) = self.0.try_borrow_mut() else {
+        let Ok(mut state) = self.state.try_borrow_mut() else {
             return kResultFalse;
         };
         let Phase::Active { config, .. } = state.phase else {
@@ -202,7 +226,7 @@ impl<P: Process<f64>> IAudioProcessorTrait for AudioProcessor<P> {
     }
 
     unsafe fn process(&self, data: *mut ProcessData) -> tresult {
-        let Ok(mut state) = self.0.try_borrow_mut() else {
+        let Ok(mut state) = self.state.try_borrow_mut() else {
             return kResultFalse;
         };
         let Phase::Active {

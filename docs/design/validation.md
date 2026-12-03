@@ -888,7 +888,15 @@ Four cases cover malformed setup and blocks, alias/list rejection, sample output
 
 All nine queue and process tests passed locally on macOS arm64 with Rust 1.98.0 in release mode and with strict-provenance Miri (`75a3786afb`). At `62d3c57`, the probe passed in [Rust CI](https://github.com/nijaru/chassis/actions/runs/47028459705) on Linux, macOS, and Windows; [CLAP packaging, validator, and fuzz checks](https://github.com/nijaru/chassis/actions/runs/47028459715) also passed on all three platforms.
 
-The fixture does not qualify the full `IComponent` lifecycle, `IBStream`, bus layouts beyond stereo, zero-frame flush, cross-thread host behavior, deadlines, a C++ host, a DAW, or a packaged VST3.
+The process cases do not qualify the full `IComponent` lifecycle, bus layouts beyond stereo, zero-frame flush, cross-thread host behavior, deadlines, a C++ host, a DAW, or a packaged VST3. The next probe adds the state stream boundary.
+
+### VST3 state stream probe
+
+The [state cases](../../tools/vst3-probe/tests/support/state_cases.rs) save completed DSP state through `IComponent::getState` and partial `IBStream` writes, load the same bytes through short reads into a fresh component, and verify canonical bytes and bit-exact recalled gain. This is inactive load and serialized save only; an active load is refused before touching the stream.
+
+The sequential reader consumes at most the 1 MiB CHSS budget plus one byte, treats `kResultOk` with zero bytes as EOF as Steinberg's `MemoryStream` does, and propagates any other status. It rejects bad reported counts, truncation, trailing bytes, and invalid parameter values without replacing state or the previous source anchor. Writes also reject no progress and impossible counts; a host stream can contain a partial prefix after failure, but instance state is unchanged. An injected admission panic returns `kInternalError` without committing state or unwinding across the vtable. Reinterpreting `kResultFalse` as EOF let a complete candidate commit after a reported stream failure and failed the regression.
+
+A successful plain load preserves the exact `0.3` gain and clears the old exact source coordinate. The probe rejects an implicit ramp until the source supplies a new explicit offset-zero point. That restriction is not a production VST3 rule: the SDK allows the host to omit the point. A real controller/host handoff must establish the anchor without serializing it in CHSS or silently round-tripping the plain value through the mapping. No active/concurrent load, SDK host, or DAW is covered.
 
 ## Release evidence
 
