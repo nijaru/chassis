@@ -898,6 +898,8 @@ The sequential reader consumes at most the 1 MiB CHSS budget plus one byte, trea
 
 A successful plain load preserves the exact `0.3` gain and clears the old exact source coordinate. The probe rejects an implicit ramp until the source supplies a new explicit offset-zero point. That restriction is not a production VST3 rule: the SDK allows the host to omit the point. A real controller/host handoff must establish the anchor without serializing it in CHSS or silently round-tripping the plain value through the mapping. No active/concurrent load, SDK host, or DAW is covered.
 
+All 13 probe cases passed locally on macOS arm64 with Rust 1.98.0 in release mode and under strict-provenance Miri (`75a3786afb`). At `892cfba`, the isolated probe passed in [Rust CI](https://github.com/nijaru/chassis/actions/runs/47070252992) on Linux, macOS, and Windows. [CLAP packaging, validation, and fuzzing](https://github.com/nijaru/chassis/actions/runs/47070253001) also passed on all three platforms.
+
 ## Release evidence
 
 The tested candidate is a pinned integration baseline. Before marking the core stable, ratify the supported Rust API and feature set, minimum compiler policy, and CHSS read/write and migration commitments separately. Same-pin recall and one successful historical migration are not promises to read all earlier pre-alpha state. Linux and Windows native validation is not a DAW support claim.
