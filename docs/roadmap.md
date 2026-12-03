@@ -119,7 +119,7 @@ Document how an independent consumer builds a plug-in and how it builds a standa
 
 #### Plug-in deployment
 
-Maintain CLAP and qualify VST3 next so authors can deploy the same DSP in DAWs that do not load CLAP. Try a reviewed CLAP-to-VST3 wrapper first. Use a native projection if the wrapper cannot preserve the required semantics or failure and lifecycle behavior. Test automation timing, layouts and sidechain, state save/reopen, latency changes, and teardown in representative DAWs. Review dependencies, redistribution terms, packaging, and validator results before adopting either route. Add Audio Unit when a selected macOS host workflow requires it. Qualify editor attachment separately from the headless paths.
+Maintain CLAP and qualify VST3 next so authors can deploy the same DSP in DAWs that do not load CLAP. Screen CLAP-to-VST3 wrappers against the required automation and failure behavior before packaging. Use a native projection if a wrapper cannot preserve those semantics and the required lifecycle. The [first source screen](research/vst3-wrapper-screen.md) rules out the unmodified `clap-wrapper` v0.18.0 for timed automation. Test automation timing, layouts and sidechain, state save/reopen, latency changes, and teardown in representative DAWs. Review dependencies, redistribution terms, packaging, and validator results before adopting either route. Add Audio Unit when a selected macOS host workflow requires it. Qualify editor attachment separately from the headless paths.
 
 #### Audio applications
 

@@ -866,6 +866,8 @@ The [shared trim reference](../../crates/chassis-clap/tests/exported_bypass.rs) 
 
 Run `cargo test -p chassis-clap --locked --test exported_bypass offline_and_clap_match_a_partitioned_trim_trajectory_and_state`. On macOS arm64 with Rust 1.98.0, both paths and both partitions matched bit-for-bit. Replacing the normalized ramp endpoint with a step failed at sample 1 despite preserving the endpoints. CLAP's dense steps are reference input for this short test, not native ramp support or a production translation strategy. This is in-process evidence only; it does not test a VST3 wrapper, DAW, or device stream.
 
+At `a8dd928`, [Rust CI](https://github.com/nijaru/chassis/actions/runs/47022321870) and [packaged CLAP validation, external consumer, and bounded fuzz](https://github.com/nijaru/chassis/actions/runs/47022321679) passed on their configured Linux, macOS, and Windows jobs. The native macOS unload probe also passed locally with Rust 1.98.0. No DAW or device run was repeated.
+
 When another adapter is selected for supported deployment, render the same deterministic product state + input + automation/events through the supported formats and compare audio, state, identities, port configuration, automation timing, latency/tail, and editor-visible parameter semantics where implemented. This gate qualifies those adapters; it does not require adding VST3/AU or an editor to stabilize the initial core. Use bit-exact comparison for framework-only deterministic behavior when possible and explicit tolerances only where semantics require them.
 
 ## Release evidence
