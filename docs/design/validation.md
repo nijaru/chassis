@@ -870,6 +870,14 @@ At `a8dd928`, [Rust CI](https://github.com/nijaru/chassis/actions/runs/470223218
 
 When another adapter is selected for supported deployment, render the same deterministic product state + input + automation/events through the supported formats and compare audio, state, identities, port configuration, automation timing, latency/tail, and editor-visible parameter semantics where implemented. This gate qualifies those adapters; it does not require adding VST3/AU or an editor to stabilize the initial core. Use bit-exact comparison for framework-only deterministic behavior when possible and explicit tolerances only where semantics require them.
 
+### VST3 parameter queue probe
+
+Run the [isolated queue probe](../../tools/vst3-probe/README.md) with `cargo +1.98.0 test --release --locked --manifest-path tools/vst3-probe/Cargo.toml`. The Rust host fixture implements `IParamValueQueue`; the projector reads it through a borrowed VST3 vtable. It renders the shared CLAP/offline trim reference bit-for-bit under both partitions and matches canonical CHSS. A second sequence checks multiple slopes, an adjacent-sample jump, a carried −1 anchor, and an empty-queue hold at an absolute tolerance of `8 × f64::EPSILON` on this fixture's samples. That tolerance is not a guarantee for other workloads.
+
+The fixture admits at most eight frames and eight compact records per block. Strict, distinct offsets leave room for an explicit zero anchor whenever the incoming queue omits zero. The accepted maximum anchored case records no calling-thread allocation or deallocation. Invalid counts are rejected without fetching points; malformed points and an unseeded implicit anchor leave input audio and state unchanged. An injected DSP failure returns the runtime error, preserves the previous endpoint and CHSS, and prevents further DSP in that activation. The failure result here is a Rust `Result`, not the host's VST3 `tresult`.
+
+All five cases passed on macOS arm64 with Rust 1.98.0 in release mode and with strict-provenance Miri (`75a3786afb`). A mutation that used the −1 value at offset zero instead of clipping the segment failed the shared reference at sample 0. The test fixture does not exercise a C++ or DAW host, `IAudioProcessor` entry, audio ABI buffers, state streams, or a packaged VST3. Host callback cost and threading are also outside the proof.
+
 ## Release evidence
 
 The tested candidate is a pinned integration baseline. Before marking the core stable, ratify the supported Rust API and feature set, minimum compiler policy, and CHSS read/write and migration commitments separately. Same-pin recall and one successful historical migration are not promises to read all earlier pre-alpha state. Linux and Windows native validation is not a DAW support claim.

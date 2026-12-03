@@ -31,6 +31,8 @@ use std::{
 
 #[path = "../../../examples/clap-conformance/src/lib.rs"]
 mod exported;
+#[path = "../../../examples/clap-conformance/dsp/qualification/trim.rs"]
+mod trim_reference;
 
 thread_local! {
     static COUNT: Cell<bool> = const { Cell::new(false) };
@@ -313,20 +315,14 @@ fn activate(plugin: &mut PluginInstance<Host>) -> StoppedPluginAudioProcessor<Ho
         .unwrap()
 }
 
-fn trim_gain(frame: usize) -> f64 {
-    // Independent plain-gain oracle for the fixture's square-law mapping.
-    const GAIN_NUMERATORS: [u8; 8] = [25, 36, 49, 64, 81, 100, 121, 144];
-    f64::from(GAIN_NUMERATORS[frame.min(7)]) / 256.0
-}
-
 fn trim_events(block: Range<usize>, trim: ParameterIndex) -> (Vec<ParameterEvent>, EventBuffer) {
+    use trim_reference::{RAMP_END, coordinate, gain};
+
     let mut direct = Vec::new();
     let mut clap = EventBuffer::new();
     let start = block.start;
-    if start < 8 {
-        // Source coordinates run from 4/16 at sample -1 to 12/16 at sample 7.
-        let coordinate = |frame| f64::from(u32::try_from(frame).unwrap() + 5) / 16.0;
-        let last = (block.end - 1).min(7);
+    if start <= RAMP_END {
+        let last = (block.end - 1).min(RAMP_END);
         let offset = |frame| u32::try_from(frame - start).unwrap();
         direct.push(ParameterEvent::normalized_set(0, trim, coordinate(start)));
         if last > start {
@@ -339,7 +335,7 @@ fn trim_events(block: Range<usize>, trim: ParameterIndex) -> (Vec<ParameterEvent
         // CLAP only accepts plain steps. Dense expansion is a tiny fixture's
         // reference input, not a proposed realtime translation path.
         for frame in start..=last {
-            set(&mut clap, offset(frame), 7002, trim_gain(frame));
+            set(&mut clap, offset(frame), 7002, gain(frame));
         }
     }
     (direct, clap)
@@ -377,19 +373,20 @@ fn render_direct(
 
 #[test]
 fn offline_and_clap_match_a_partitioned_trim_trajectory_and_state() {
-    let left: [f64; 16] = std::array::from_fn(|i| f64::from(u32::try_from(i).unwrap() + 1) / 16.0);
-    let dry = [left, left.map(|sample| -0.5 * sample)];
+    use trim_reference::{INITIAL_GAIN, PARTITIONS, RAMP_END, dry_stereo, gain};
+
+    let dry = dry_stereo();
     let definition = BoundComponent::new(ConformanceEffect::new(1)).unwrap();
     let mut preset = definition.instantiate();
     let limits = StateLimits::default();
     preset
         .parameters_mut()
-        .set("trim", ParameterValue::Float(0.0625))
+        .set("trim", ParameterValue::Float(INITIAL_GAIN))
         .unwrap();
     let initial_state = preset.encode_state(limits).unwrap();
     preset
         .parameters_mut()
-        .set("trim", ParameterValue::Float(trim_gain(7)))
+        .set("trim", ParameterValue::Float(gain(RAMP_END)))
         .unwrap();
     let final_state = preset.encode_state(limits).unwrap();
     let trim = preset.parameters().float_parameter("trim").unwrap().index();
@@ -406,7 +403,7 @@ fn offline_and_clap_match_a_partitioned_trim_trajectory_and_state() {
         direct
     };
 
-    for partitions in [&[8, 8][..], &[3, 4, 4, 5]] {
+    for partitions in PARTITIONS {
         let mut direct = activate_direct(&initial_state);
         let mut plugin = plugin();
         let handle = plugin.plugin_handle();
@@ -442,7 +439,7 @@ fn offline_and_clap_match_a_partitioned_trim_trajectory_and_state() {
             .unwrap();
             for channel in 0..2 {
                 for (offset, frame) in block.clone().enumerate() {
-                    let expected = (dry[channel][frame] * trim_gain(frame)).to_bits();
+                    let expected = (dry[channel][frame] * gain(frame)).to_bits();
                     assert_eq!(
                         direct_audio[channel][frame].to_bits(),
                         expected,
@@ -472,7 +469,7 @@ fn offline_and_clap_match_a_partitioned_trim_trajectory_and_state() {
         render_direct(&mut reopened, samples.each_mut().map(|c| &mut c[..]), &[]);
         assert_eq!(
             samples.map(|c| c.map(f64::to_bits)),
-            [[trim_gain(7).to_bits()], [(-trim_gain(7)).to_bits()]]
+            [[gain(RAMP_END).to_bits()], [(-gain(RAMP_END)).to_bits()]]
         );
         reopened.deactivate().unwrap();
     }
