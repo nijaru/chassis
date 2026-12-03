@@ -1,8 +1,20 @@
 #![allow(unsafe_code)]
 //! Actual exported gain fixture: timed bypass, state, both precisions, callback bounds.
 
+use chassis_conformance_dsp::{ConformanceEffect, ConformanceProcessor};
+use chassis_runtime::{
+    audio::{DEFAULT_EFFECT_CONFIGURATION, MAIN_INPUT, MAIN_OUTPUT},
+    automation::{ParameterEvent, ParameterEvents},
+    buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
+    parameters::{ParameterIndex, ParameterValue},
+    process::{ProcessConfig, ProcessContext, ProcessMode},
+    runtime::{BoundComponent, InstanceRuntime},
+    state::StateLimits,
+    transport::TransportSnapshot,
+};
 use clack_extensions::{
     params::{ParamInfoBuffer, ParamInfoFlags, PluginParams},
+    render::{PluginRender, RenderMode},
     state::PluginState,
 };
 use clack_host::{
@@ -13,28 +25,31 @@ use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
     io::Cursor,
-    sync::atomic::{AtomicU64, Ordering},
+    num::NonZeroU32,
+    ops::Range,
 };
 
 #[path = "../../../examples/clap-conformance/src/lib.rs"]
 mod exported;
 
-thread_local! { static COUNT: Cell<bool> = const { Cell::new(false) }; }
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-static DEALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    static COUNT: Cell<bool> = const { Cell::new(false) };
+    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+    static DEALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+}
 struct Allocator;
 // SAFETY: allocation arguments are forwarded unchanged to System.
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if COUNT.try_with(Cell::get).unwrap_or(false) {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            ALLOCATIONS.with(|count| count.set(count.get() + 1));
         }
         // SAFETY: unchanged layout.
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         if COUNT.try_with(Cell::get).unwrap_or(false) {
-            DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            DEALLOCATIONS.with(|count| count.set(count.get() + 1));
         }
         // SAFETY: unchanged allocation pair.
         unsafe { System.dealloc(ptr, layout) }
@@ -89,7 +104,7 @@ fn mixed_controls() -> EventBuffer {
 
 // One test path specialized only at the two CLAP sample buffer constructors.
 macro_rules! renderer {
-    ($name:ident, $sample:ty, $input:ident, $output:ident) => {
+    ($name:ident, $block:ident, $sample:ty, $input:ident, $output:ident) => {
         fn $name(
             processor: &mut StartedPluginAudioProcessor<Host>,
             events: &EventBuffer,
@@ -97,21 +112,54 @@ macro_rules! renderer {
         ) -> Result<[f64; 8], ()> {
             // Test inputs intentionally cross the f64 -> f32 boundary.
             #[allow(clippy::cast_possible_truncation)]
-            let mut inputs = [[amplitude as $sample; 8]; 4];
+            let inputs = [[amplitude as $sample; 8]; 2];
             let mut outputs = [[-99.0 as $sample; 8]; 2];
+            let result = $block(
+                processor,
+                events,
+                inputs.each_ref().map(|c| &c[..]),
+                &mut outputs,
+            );
+            let outputs = outputs.map(|channel| channel.map(f64::from));
+            assert_eq!(outputs[0].map(f64::to_bits), outputs[1].map(f64::to_bits));
+            if result.is_err() {
+                assert_eq!(
+                    outputs[0].map(f64::to_bits),
+                    [-99.0; 8].map(f64::to_bits),
+                    "rejected input must not reach DSP"
+                );
+                return Err(());
+            }
+            Ok(outputs[0])
+        }
+
+        fn $block(
+            processor: &mut StartedPluginAudioProcessor<Host>,
+            events: &EventBuffer,
+            [left, right]: [&[$sample]; 2],
+            outputs: &mut [[$sample; 8]; 2],
+        ) -> Result<(), ()> {
+            let frames = left.len();
+            assert_eq!(frames, right.len());
+            let mut inputs = [[0.0 as $sample; 8]; 4];
+            inputs[0][..frames].copy_from_slice(left);
+            inputs[1][..frames].copy_from_slice(right);
             let mut input_ports = AudioPorts::with_capacity(4, 2);
             let mut output_ports = AudioPorts::with_capacity(2, 1);
             let (main, side) = inputs.split_at_mut(2);
-            let input =
-                input_ports.with_input_buffers([main, side].map(|channels| AudioPortBuffer {
+            let input = input_ports.with_input_buffers([main, side].map(|channels| {
+                AudioPortBuffer {
                     channels: AudioPortBufferType::$input(
-                        channels.iter_mut().map(InputChannel::variable),
+                        channels
+                            .iter_mut()
+                            .map(|samples| InputChannel::variable(&mut samples[..frames])),
                     ),
                     latency: 0,
-                }));
+                }
+            }));
             let mut output = output_ports.with_output_buffers([AudioPortBuffer {
                 channels: AudioPortBufferType::$output(
-                    outputs.iter_mut().map(|samples| &mut samples[..]),
+                    outputs.iter_mut().map(|samples| &mut samples[..frames]),
                 ),
                 latency: 0,
             }]);
@@ -125,22 +173,24 @@ macro_rules! renderer {
                 None,
             );
             COUNT.set(false);
-            let outputs = outputs.map(|channel| channel.map(f64::from));
-            assert_eq!(outputs[0].map(f64::to_bits), outputs[1].map(f64::to_bits));
-            if result.is_err() {
-                assert_eq!(
-                    outputs[0].map(f64::to_bits),
-                    [-99.0; 8].map(f64::to_bits),
-                    "rejected input must not reach DSP"
-                );
-                return Err(());
-            }
-            Ok(outputs[0])
+            result.map(|_| ()).map_err(|_| ())
         }
     };
 }
-renderer!(render_f32, f32, f32_input_only, f32_output_only);
-renderer!(render_f64, f64, f64_input_only, f64_output_only);
+renderer!(
+    render_f32,
+    render_f32_block,
+    f32,
+    f32_input_only,
+    f32_output_only
+);
+renderer!(
+    render_f64,
+    render_f64_block,
+    f64,
+    f64_input_only,
+    f64_output_only
+);
 
 fn assert_metadata(plugin: &mut PluginInstance<Host>, params: PluginParams) {
     let handle = plugin.plugin_handle();
@@ -263,83 +313,169 @@ fn activate(plugin: &mut PluginInstance<Host>) -> StoppedPluginAudioProcessor<Ho
         .unwrap()
 }
 
-#[test]
-fn component_state_round_trips_between_direct_embedding_and_clap() {
-    use chassis_conformance_dsp::ConformanceEffect;
-    use chassis_runtime::{
-        audio::{DEFAULT_EFFECT_CONFIGURATION, MAIN_INPUT, MAIN_OUTPUT},
-        automation::ParameterEvents,
-        buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
-        parameters::ParameterValue,
-        process::{ProcessConfig, ProcessContext, ProcessMode},
-        runtime::BoundComponent,
-        state::StateLimits,
-        transport::TransportSnapshot,
-    };
-    use std::num::NonZeroU32;
+fn trim_gain(frame: usize) -> f64 {
+    // Independent plain-gain oracle for the fixture's square-law mapping.
+    const GAIN_NUMERATORS: [u8; 8] = [25, 36, 49, 64, 81, 100, 121, 144];
+    f64::from(GAIN_NUMERATORS[frame.min(7)]) / 256.0
+}
 
-    let definition = BoundComponent::new(ConformanceEffect::new(1)).unwrap();
-    let mut application = definition.instantiate();
-    let limits = StateLimits::default();
-    application
-        .parameters_mut()
-        .set("trim", ParameterValue::Float(0.25))
-        .unwrap();
-    let direct_state = application.encode_state(limits).unwrap();
+fn trim_events(block: Range<usize>, trim: ParameterIndex) -> (Vec<ParameterEvent>, EventBuffer) {
+    let mut direct = Vec::new();
+    let mut clap = EventBuffer::new();
+    let start = block.start;
+    if start < 8 {
+        // Source coordinates run from 4/16 at sample -1 to 12/16 at sample 7.
+        let coordinate = |frame| f64::from(u32::try_from(frame).unwrap() + 5) / 16.0;
+        let last = (block.end - 1).min(7);
+        let offset = |frame| u32::try_from(frame - start).unwrap();
+        direct.push(ParameterEvent::normalized_set(0, trim, coordinate(start)));
+        if last > start {
+            direct.push(ParameterEvent::normalized_linear(
+                offset(last),
+                trim,
+                coordinate(last),
+            ));
+        }
+        // CLAP only accepts plain steps. Dense expansion is a tiny fixture's
+        // reference input, not a proposed realtime translation path.
+        for frame in start..=last {
+            set(&mut clap, offset(frame), 7002, trim_gain(frame));
+        }
+    }
+    (direct, clap)
+}
 
-    let mut plugin = plugin();
-    let handle = plugin.plugin_handle();
-    let state = handle.get_extension::<PluginState>().unwrap();
-    state.load(&handle, &mut direct_state.as_slice()).unwrap();
-    let mut processor = activate(&mut plugin).start_processing().unwrap();
-    let mut events = EventBuffer::new();
-    set(&mut events, 4, 7002, 0.75);
-    let audio = render_f64(&mut processor, &events, 1.0).unwrap();
-    assert_eq!(
-        audio.map(f64::to_bits),
-        [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75].map(f64::to_bits)
-    );
-    let mut host_state = Vec::new();
-    state
-        .save(&plugin.plugin_handle(), &mut host_state)
-        .unwrap();
-    plugin.deactivate(processor.stop_processing());
-
-    let mut reopened = definition.instantiate();
-    reopened
-        .apply_state_bytes(&definition, &host_state, limits)
-        .unwrap();
-    assert_eq!(reopened.encode_state(limits).unwrap(), host_state);
-    let config = ProcessConfig::new(48_000.0, None, NonZeroU32::new(8).unwrap(), 0).unwrap();
-    reopened
-        .activate(&definition, config, DEFAULT_EFFECT_CONFIGURATION)
-        .unwrap();
-    let input = definition.schema().audio_port_index(&MAIN_INPUT).unwrap();
-    let output = definition.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
-    let (mut left, mut right) = ([1.0_f64; 8], [-1.0_f64; 8]);
-    let mut channels = [(0, &mut left), (1, &mut right)].map(|(index, samples)| {
+fn render_direct(
+    direct: &mut InstanceRuntime<ConformanceProcessor>,
+    [left, right]: [&mut [f64]; 2],
+    events: &[ParameterEvent],
+) {
+    let input = direct.schema().audio_port_index(&MAIN_INPUT).unwrap();
+    let output = direct.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
+    let frames = u32::try_from(left.len()).unwrap();
+    let mut channels = [(0, left), (1, right)].map(|(channel, samples)| {
         ChannelBuffer::in_place(
-            InputEndpoint::new(input, index),
-            OutputEndpoint::new(output, index),
+            InputEndpoint::new(input, channel),
+            OutputEndpoint::new(output, channel),
             samples,
-            8,
+            frames,
         )
         .unwrap()
     });
-    reopened
+    direct
         .process(
-            8,
+            frames,
             ProcessContext::new(
                 ProcessMode::Offline,
                 &TransportSnapshot::UNKNOWN,
-                ParameterEvents::new(&[], 8, 0).unwrap(),
+                ParameterEvents::new(events, frames, 2).unwrap(),
             ),
             &mut channels,
         )
         .unwrap();
-    assert_eq!(left.map(f64::to_bits), [0.75; 8].map(f64::to_bits));
-    assert_eq!(right.map(f64::to_bits), [-0.75; 8].map(f64::to_bits));
-    reopened.deactivate().unwrap();
+}
+
+#[test]
+fn offline_and_clap_match_a_partitioned_trim_trajectory_and_state() {
+    let left: [f64; 16] = std::array::from_fn(|i| f64::from(u32::try_from(i).unwrap() + 1) / 16.0);
+    let dry = [left, left.map(|sample| -0.5 * sample)];
+    let definition = BoundComponent::new(ConformanceEffect::new(1)).unwrap();
+    let mut preset = definition.instantiate();
+    let limits = StateLimits::default();
+    preset
+        .parameters_mut()
+        .set("trim", ParameterValue::Float(0.0625))
+        .unwrap();
+    let initial_state = preset.encode_state(limits).unwrap();
+    preset
+        .parameters_mut()
+        .set("trim", ParameterValue::Float(trim_gain(7)))
+        .unwrap();
+    let final_state = preset.encode_state(limits).unwrap();
+    let trim = preset.parameters().float_parameter("trim").unwrap().index();
+    let config = ProcessConfig::new(48_000.0, None, NonZeroU32::new(8).unwrap(), 2).unwrap();
+    let activate_direct = |bytes: &[u8]| {
+        let mut direct = definition.instantiate();
+        direct
+            .apply_state_bytes(&definition, bytes, limits)
+            .unwrap();
+        assert_eq!(direct.encode_state(limits).unwrap(), bytes);
+        direct
+            .activate(&definition, config, DEFAULT_EFFECT_CONFIGURATION)
+            .unwrap();
+        direct
+    };
+
+    for partitions in [&[8, 8][..], &[3, 4, 4, 5]] {
+        let mut direct = activate_direct(&initial_state);
+        let mut plugin = plugin();
+        let handle = plugin.plugin_handle();
+        let state = handle.get_extension::<PluginState>().unwrap();
+        state.load(&handle, &mut initial_state.as_slice()).unwrap();
+        let mut loaded = Vec::new();
+        state.save(&handle, &mut loaded).unwrap();
+        assert_eq!(loaded, initial_state);
+        handle
+            .get_extension::<PluginRender>()
+            .unwrap()
+            .set(&handle, RenderMode::Offline)
+            .unwrap();
+        let mut processor = activate(&mut plugin).start_processing().unwrap();
+        let mut direct_audio = dry;
+        let mut start = 0;
+        for &frames in partitions {
+            let end = start + frames;
+            let block = start..end;
+            let (direct_events, clap_events) = trim_events(block.clone(), trim);
+            render_direct(
+                &mut direct,
+                direct_audio.each_mut().map(|c| &mut c[block.clone()]),
+                &direct_events,
+            );
+            let mut clap_audio = [[f64::NAN; 8]; 2];
+            render_f64_block(
+                &mut processor,
+                &clap_events,
+                dry.each_ref().map(|c| &c[block.clone()]),
+                &mut clap_audio,
+            )
+            .unwrap();
+            for channel in 0..2 {
+                for (offset, frame) in block.clone().enumerate() {
+                    let expected = (dry[channel][frame] * trim_gain(frame)).to_bits();
+                    assert_eq!(
+                        direct_audio[channel][frame].to_bits(),
+                        expected,
+                        "direct {partitions:?}, channel {channel}, sample {frame}"
+                    );
+                    assert_eq!(
+                        clap_audio[channel][offset].to_bits(),
+                        expected,
+                        "CLAP {partitions:?}, channel {channel}, sample {frame}"
+                    );
+                }
+            }
+            start = end;
+        }
+        assert_eq!(start, dry[0].len());
+        assert_eq!(direct.encode_state(limits).unwrap(), final_state);
+        direct.deactivate().unwrap();
+        let mut host_state = Vec::new();
+        state
+            .save(&plugin.plugin_handle(), &mut host_state)
+            .unwrap();
+        assert_eq!(host_state, final_state);
+        plugin.deactivate(processor.stop_processing());
+
+        let mut reopened = activate_direct(&host_state);
+        let mut samples = [[1.0], [-1.0]];
+        render_direct(&mut reopened, samples.each_mut().map(|c| &mut c[..]), &[]);
+        assert_eq!(
+            samples.map(|c| c.map(f64::to_bits)),
+            [[trim_gain(7).to_bits()], [(-trim_gain(7)).to_bits()]]
+        );
+        reopened.deactivate().unwrap();
+    }
 }
 
 #[test]
@@ -441,6 +577,6 @@ fn exported_bypass_is_timed_persistent_and_allocation_free_at_mixed_event_bound(
         Some(1.0_f64.to_bits())
     );
     plugin.deactivate(processor.stop_processing());
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
+    assert_eq!(ALLOCATIONS.with(Cell::get), 0);
+    assert_eq!(DEALLOCATIONS.with(Cell::get), 0);
 }

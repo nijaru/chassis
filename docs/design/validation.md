@@ -862,6 +862,10 @@ As a control, suppressing only the adapter's successful-state-load restart reque
 
 ## Cross-format differential gate
 
+The [shared trim reference](../../crates/chassis-clap/tests/exported_bypass.rs) runs the conformance effect from the same CHSS preset through direct offline processing and the actual CLAP entry in offline mode. At 48 kHz it checks 16 f64 stereo frames under `8+8` and `3+4+4+5` partitions. The normalized ramp starts from `4/16` at sample −1 and reaches `12/16` at sample 7; the independent square-law gain table drives CLAP plain steps and predicts each output sample. The test also checks canonical state before and after the timed changes and reopens CLAP's saved bytes in a fresh runtime.
+
+Run `cargo test -p chassis-clap --locked --test exported_bypass offline_and_clap_match_a_partitioned_trim_trajectory_and_state`. On macOS arm64 with Rust 1.98.0, both paths and both partitions matched bit-for-bit. Replacing the normalized ramp endpoint with a step failed at sample 1 despite preserving the endpoints. CLAP's dense steps are reference input for this short test, not native ramp support or a production translation strategy. This is in-process evidence only; it does not test a VST3 wrapper, DAW, or device stream.
+
 When another adapter is selected for supported deployment, render the same deterministic product state + input + automation/events through the supported formats and compare audio, state, identities, port configuration, automation timing, latency/tail, and editor-visible parameter semantics where implemented. This gate qualifies those adapters; it does not require adding VST3/AU or an editor to stabilize the initial core. Use bit-exact comparison for framework-only deterministic behavior when possible and explicit tolerances only where semantics require them.
 
 ## Release evidence
