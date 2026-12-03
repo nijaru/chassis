@@ -1,5 +1,9 @@
-//! In-process host fixture using the actual VST3 `IParamValueQueue` vtable.
+//! In-process host fixtures for VST3 queue and audio processor vtables.
 
+#[path = "support/processor.rs"]
+mod processor;
+#[path = "support/processor_cases.rs"]
+mod processor_cases;
 #[path = "support/projection.rs"]
 mod projection;
 #[path = "../../../examples/clap-conformance/dsp/qualification/trim.rs"]
@@ -11,6 +15,10 @@ use std::{
     convert::Infallible,
     num::NonZeroU32,
     ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use chassis_conformance_dsp::{ConformanceEffect, ConformanceProcessor};
@@ -140,11 +148,10 @@ fn preset<C: Component>(bound: &BoundComponent<C>, gain: f64) -> Vec<u8> {
     instance.encode_state(limits()).unwrap()
 }
 
-fn activate<C: Component>(bound: &BoundComponent<C>, seed: bool) -> Projection<C::Processor>
-where
-    C::Processor: Process<f64>,
-    C::ActivationError: std::fmt::Debug,
-{
+fn instantiate<C: Component>(
+    bound: &BoundComponent<C>,
+    seed: bool,
+) -> chassis_runtime::runtime::InstanceRuntime<C::Processor> {
     let state = preset(bound, INITIAL_GAIN);
     let mut instance = bound.instantiate();
     instance.apply_state_bytes(bound, &state, limits()).unwrap();
@@ -157,6 +164,15 @@ where
             .unwrap();
         assert_eq!(instance.encode_state(limits()).unwrap(), state);
     }
+    instance
+}
+
+fn activate<C: Component>(bound: &BoundComponent<C>, seed: bool) -> Projection<C::Processor>
+where
+    C::Processor: Process<f64>,
+    C::ActivationError: std::fmt::Debug,
+{
+    let mut instance = instantiate(bound, seed);
     let config = ProcessConfig::new(
         48_000.0,
         None,
@@ -393,8 +409,26 @@ fn malformed_and_unseeded_queues_are_rejected_before_dsp() {
     probe.runtime.deactivate().unwrap();
 }
 
-struct FailSecond(ConformanceEffect);
-struct FailProcessor(ConformanceProcessor, bool);
+#[derive(Clone)]
+enum Fault {
+    Return,
+    Panic(Arc<AtomicUsize>),
+}
+
+struct PanicWitness(Arc<AtomicUsize>);
+
+impl Drop for PanicWitness {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+struct FailSecond(ConformanceEffect, Fault);
+struct FailProcessor {
+    effect: ConformanceProcessor,
+    first: bool,
+    fault: Option<Fault>,
+}
 
 impl Component for FailSecond {
     type Processor = FailProcessor;
@@ -410,26 +444,35 @@ impl Component for FailSecond {
         parameters: &ParameterStore,
         state: &[StateEntry],
     ) -> Result<FailProcessor, Infallible> {
-        Ok(FailProcessor(
-            self.0.activate(config, parameters, state)?,
-            false,
-        ))
+        Ok(FailProcessor {
+            effect: self.0.activate(config, parameters, state)?,
+            first: true,
+            fault: Some(self.1.clone()),
+        })
     }
 }
 
 impl Processor for FailProcessor {}
 impl Process<f64> for FailProcessor {
     fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
-        if std::mem::replace(&mut self.1, true) {
-            return Err(ProcessError::Message("injected DSP failure"));
+        self.effect.process(block)?;
+        if std::mem::take(&mut self.first) {
+            return Ok(());
         }
-        self.0.process(block)
+        match self
+            .fault
+            .take()
+            .expect("runtime must not re-enter a failed activation")
+        {
+            Fault::Return => Err(ProcessError::Message("injected DSP failure")),
+            Fault::Panic(drops) => std::panic::panic_any(PanicWitness(drops)),
+        }
     }
 }
 
 #[test]
 fn dsp_failure_reaches_the_caller_without_committing_the_failed_queue() {
-    let bound = BoundComponent::new(FailSecond(ConformanceEffect::new(1))).unwrap();
+    let bound = BoundComponent::new(FailSecond(ConformanceEffect::new(1), Fault::Return)).unwrap();
     let mut probe = activate(&bound, true);
     let mut audio = [[1.0; 4]; 2];
     let first = ComWrapper::new(Queue::new(vec![(3, 0.5)]));

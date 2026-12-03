@@ -878,7 +878,15 @@ The fixture admits at most eight frames and eight compact records per block. Str
 
 All five cases passed locally on macOS arm64 with Rust 1.98.0 in release mode and with strict-provenance Miri (`75a3786afb`). A mutation that used the −1 value at offset zero instead of clipping the segment failed the shared reference at sample 0. At `d3036ca`, the release probe passed in [Rust CI](https://github.com/nijaru/chassis/actions/runs/47024861667) on Linux, macOS, and Windows, and [CLAP packaging, validator, and fuzz checks](https://github.com/nijaru/chassis/actions/runs/47024861537) passed on all three platforms.
 
-The test fixture does not exercise a C++ or DAW host, `IAudioProcessor` entry, audio ABI buffers, state streams, or a packaged VST3. Host callback cost and threading are also outside the proof.
+Those queue-only cases do not exercise `IAudioProcessor` or audio ABI buffers. The separate test below adds that boundary.
+
+### VST3 audio processor probe
+
+The [process cases](../../tools/vst3-probe/tests/support/processor_cases.rs) call the actual `IAudioProcessor` vtable through a local Rust host. They negotiate offline stereo f64, reject f32, enforce the setup frame limit, and pass host-owned `ProcessData`, audio buses and `IParameterChanges`. Both block partitions match the shared output bit-for-bit with either disjoint or exact in-place buffers and save the expected canonical runtime state. Successful calls in that matrix had zero measured calling-thread allocations and deallocations.
+
+Four cases cover malformed setup and blocks, alias/list rejection, sample output parity, and DSP failure. The bounded copy adapter rejects writable overlap except exact corresponding pairs; rejected blocks leave audio, output flags, and state untouched. Returned DSP failure and an injected unwind return non-success `tresult`s without writing the partially rendered scratch to host buffers or committing the endpoint. The failed run refuses further processing and restart, then recovers on fresh activation. The caught panic payload is reclaimed during control-side deactivation. Replacing the returned error with `kResultOk` failed the error-status regression.
+
+All nine queue and process tests passed on macOS arm64 with Rust 1.98.0 in release mode and with strict-provenance Miri (`75a3786afb`). The fixture does not qualify the full `IComponent` lifecycle, `IBStream`, bus layouts beyond stereo, zero-frame flush, cross-thread host behavior, deadlines, a C++ host, a DAW, or a packaged VST3.
 
 ## Release evidence
 

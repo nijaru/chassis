@@ -35,7 +35,7 @@ jobs:
         run: python3 .github/scripts/check-external-runtime.py
       - name: Test workspace with all features
         run: cargo +1.98.0 test --workspace --all-features --locked
-      - name: Test VST3 queue projection
+      - name: Test VST3 queue and audio processor probes
         run: cargo +1.98.0 test --release --locked --manifest-path tools/vst3-probe/Cargo.toml
       - name: Qualify the native prepared-resource unload fence
         timeout-minutes: 2
@@ -59,7 +59,7 @@ jobs:
         run: cargo +1.98.0 test -p chassis-runtime --features shared-preparation --locked --test realtime_alloc -- live_table::shared linked_composition::live_latency
       - name: Check all targets and features
         run: cargo +1.98.0 check --workspace --all-features --all-targets --locked
-      - name: Test VST3 queue projection
+      - name: Test VST3 queue and audio processor probes
         run: cargo +1.98.0 test --release --locked --manifest-path tools/vst3-probe/Cargo.toml
       - name: Qualify the native prepared-resource unload fence
         if: runner.os == 'macOS'
