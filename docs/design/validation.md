@@ -17,14 +17,16 @@ A stronger claim requires matching evidence. One build, validator pass, or succe
 
 ## Pre-release qualification scope
 
-Qualify the runtime and CLAP from the same Git revision. This is the candidate support boundary, not a publication decision or a cross-version compatibility promise.
+The [candidate SDK baseline](sdk-baseline.md) defines the proposed support matrix. The latest reviewed CI revision, `0ad9fc0`, differs from `a039d99` only in this evidence file.
 
-| Path | What is exercised | Where the evidence stops |
+| Check | Reviewed evidence | Limit |
 | --- | --- | --- |
-| Direct Rust embedding | Caller-owned buffers; effects, instruments and event-only processors; sample-timed controls; sequential offline rendering; same-schema state; prepared resources and off-audio reclamation. Start with the [gain example](../../crates/chassis-runtime/examples/embedded_gain.rs). | No device I/O, graph scheduler, random-access render, or project format. `shared-preparation` is opt-in for a transient handoff; persisted live adoption needs exclusive access. |
-| CLAP plug-in | Separate-root Git build, native package and pinned validator on Linux, macOS and Windows; tested REAPER 7.86 workflow on macOS arm64. | Validator platforms do not imply tested DAWs. Live CLAP resource changes use host restart; the restart tests do not guarantee gapless audio. No VST3/AU or signing/distribution claim. |
-| Realtime limits | Supply the actual frame, topology and event/byte bounds at setup. The allocation fixtures measure bounded admitted and rejected cases; the useful-DSP benchmark covers specified workloads and reports batch averages. | This is not a deadline or maximum-track-count guarantee. A process failure can leave partial audio/history; discard the failed run rather than resume it. |
-| Compiler and state | Rust 1.98.0 is the CI baseline, not an MSRV. Same-pin save/reopen and the historical schema migration are exercised. Direct embeddings choose their `StateLimits`; CLAP uses the [default bounds](state-format.md#bounds-and-hostile-input), including 1 MiB total. | Pin the source and keep the lockfile. API and CHSS changes across pins are not covered by a compatibility promise. No release, version, or publication follows from this evidence. |
+| Rust and deployment | At `0ad9fc0`, [Rust CI](https://github.com/nijaru/chassis/actions/runs/48900374891) passed all seven jobs. [CLAP Conformance](https://github.com/nijaru/chassis/actions/runs/48900374839) passed on macOS arm64, Linux x86-64 GNU and Windows x86-64 MSVC with Rust 1.98.0, including independent Cargo consumers, four native packages and bounded fuzzing. | No validator failures, but see timing warnings below. CI does not run a DAW. The native unload probe runs on Linux and macOS only. |
+| Consumer upgrades | The [local Git rehearsal](#sdk-upgrade-rehearsal) built unchanged `9343dc2` consumers against `a039d99` and reopened state. The [historical CHSS fixture](#historical-chss-restore-and-bounded-fuzz--2026-11-30) covers a separate component migration. | The fixtures do not exercise every public Rust item, every pre-alpha state version or an old DAW session. |
+| Realtime and portability | [Allocation and cost checks](#realtime-allocation-and-performance) cover specific workloads. The [differential gate](#cross-format-differential-gate) includes direct, CLAP, VST3 probe and silent device paths. | The sample-map revision has no refreshed matched performance comparison. No callback deadline or production device claim. |
+| Production host | [REAPER 7.86 on macOS arm64](#host-matrix) exercised automation, active save, reopen, PDC and two kinds of restart on earlier revisions. | Not refreshed for the stereo and sample-map changes. No other production host is proposed. |
+
+The `0ad9fc0` validator reported denormal-input timing warnings on Linux for the conformance effect (4.80×), delay probe (2.22×) and external effect (6.80×), and on macOS for the external effect (2.48×). These ratios compare denormal and ordinary input within a validator run, not two SDK revisions. Recheck the affected workloads under controlled conditions before drawing performance conclusions.
 
 ### Bound definitions — 2026-11-30
 
@@ -56,6 +58,7 @@ Linux:
 - `cargo test --workspace --all-features --locked` (one functional pass, including shared preparation);
 - `python3 .github/scripts/check-external-runtime.py` (copy the public gain example from the exact commit, resolve only the pinned runtime from a separate Cargo root, and render and reopen state in release mode);
 - `bash .github/scripts/check-prepared-unload.sh` (native C host and release fixture);
+- isolated Rust VST3 and device partition tests, plus the [C++ restore case](#vst3-native-host-restore-probe);
 - `cargo clippy --workspace --all-features --all-targets --locked -- -D warnings`;
 - warning-denied `cargo doc --locked --no-deps --all-features -p chassis-runtime -p chassis-clap`;
 - Loom publication and control-delivery models; the exhaustive root-snapshot model runs only in the dedicated Linux job (`cargo test -p chassis-clap --locked --test publication_loom -- --ignored` locally);
@@ -66,7 +69,8 @@ macOS and Windows:
 
 - `cargo test --workspace --locked` plus the shared preparation and live-latency composition fixtures with `shared-preparation` enabled;
 - `cargo check --workspace --all-features --all-targets --locked`;
-- native unload probe on macOS only; Windows does not run a loader test.
+- isolated Rust VST3 tests on both platforms;
+- native unload probe and [device probe](#standalone-macos-output-probe) link check on macOS only; Windows does not run a loader test.
 
 Dependency-policy tooling is pinned in CI to `cargo-deny` 0.20.2 and `cargo-machete` 0.9.2.
 
@@ -806,11 +810,10 @@ With the same nightly and sanitizer on macOS arm64, the maintained targets exerc
 
 | Host / harness | Platform | Status | Evidence |
 | --- | --- | --- | --- |
-| Clack in-process host harness | Linux/macOS/Windows CI | [passed at `1ceb927`](https://github.com/nijaru/chassis/actions/runs/46327766754) | Native notes/expression and MIDI 1/SysEx/UMP, f32/f64 audio, buffers, event bounds, state and resource transitions, lifecycle, latency and failures |
-| Pinned `clap-validator` + reviewed generator corrections | Linux/macOS/Windows CI | [passed at `1ceb927`](https://github.com/nijaru/chassis/actions/runs/46327766745) | All four packaged fixtures validated and fuzzed; the validator does not generate UMP/SysEx coverage |
+| Clack in-process host harness | Linux/macOS/Windows CI | [passed at `0ad9fc0`](https://github.com/nijaru/chassis/actions/runs/48900374891) | Native notes/expression and MIDI 1/SysEx/UMP, f32/f64 audio, buffers, event bounds, state and resource transitions, lifecycle, latency and failures |
+| Pinned `clap-validator` + reviewed generator corrections | Linux/macOS/Windows CI | [passed at `0ad9fc0` with timing warnings](#pre-release-qualification-scope) | All four packaged fixtures validated and fuzzed; the validator does not generate UMP/SysEx coverage |
 | REAPER 7.86 | macOS arm64 | [render and live restart smoke at `04b09b7`](#reaper-786-smoke--2026-11-30) | Scan, sample-exact automation, save while playing, reopen, PDC at 48 and 96 kHz, and both live restart paths at 48 kHz |
 | REAPER 7.79 | macOS arm64 (M3 Max) | 2026-09-06 baseline | At 48 kHz: sample-exact square automation, state load at Trim 0.25 and 0.75, active automation save/replay, and 64-sample PDC |
-
 | Bitwig | — | not run | production-host re-entrancy confirmation remains useful when available |
 
 REAPER 7.79 reported success from `TrackFX_SetParamNormalized` on an inactive CLAP without delivering a change. FabFilter Pro-Q 4 (CLAP) behaved the same way; ReaEQ (VST) applied immediately. The current test edits only while playing and uses native envelopes for automation.

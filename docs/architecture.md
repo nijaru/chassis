@@ -85,6 +85,6 @@ Prepared-resource publication, reclamation, tasks, and telemetry are specified i
 
 ## Qualification and evolution
 
-Separate Rust correctness, realtime bounds, format conformance, state/identity compatibility, performance, and production-host support. Historical baselines do not qualify later revisions. [Validation](design/validation.md) owns exact evidence; [execution plan](next-runtime-slice.md) owns immediate sequencing; [roadmap](roadmap.md) owns the core-stability gates and the boundary between committed work and possible extensions. No stability claim, version milestone, or release follows automatically from completing a phase.
+Separate Rust correctness, realtime bounds, format conformance, state/identity compatibility, performance, and production-host support. Historical baselines do not qualify later revisions. The [candidate SDK baseline](design/sdk-baseline.md) defines the proposed consumer boundary. [Validation](design/validation.md) owns exact evidence; [execution plan](next-runtime-slice.md) owns immediate sequencing; [roadmap](roadmap.md) owns the core-stability gates and the boundary between committed work and possible extensions. No stability claim, version milestone, or release follows automatically from completing a phase.
 
 Development tracks stable Rust and Edition 2024 without a declared MSRV promise. CI's explicit compiler is a validation baseline. Dependency/source changes follow [dependency policy](dependencies.md) and the AGPL/commercial distribution constraints in [licensing](licensing.md).

@@ -67,7 +67,7 @@ Product-facing core APIs contain no plugin-format, GUI-toolkit, device-backend, 
 
 Small DSP helpers can complement the runtime without forcing every filter or ramp into a full component. A comprehensive algorithm catalog is not an initial goal; substantial algorithms and integrations should reuse reviewed libraries rather than create unnecessary maintenance.
 
-See the [pre-release qualification scope](docs/design/validation.md#pre-release-qualification-scope) for tested workflows and limits. The [validation guide](docs/design/validation.md) keeps real-host, performance, and conformance results separate.
+The [candidate SDK baseline](docs/design/sdk-baseline.md) lists the proposed Rust APIs, features, targets and host workflows. Check [qualification evidence](docs/design/validation.md#pre-release-qualification-scope) for the revisions tested and the gaps before stabilization.
 
 - [Architecture](docs/architecture.md)
 - [Roadmap / core stability gates](docs/roadmap.md)
