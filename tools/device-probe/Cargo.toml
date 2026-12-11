@@ -1,0 +1,15 @@
+[workspace]
+
+[package]
+name = "chassis-device-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+chassis-runtime = { path = "../../crates/chassis-runtime" }
+chassis-conformance-dsp = { path = "../../examples/clap-conformance/dsp" }

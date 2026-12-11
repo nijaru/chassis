@@ -1,4 +1,4 @@
-//! Test-only inputs and oracle shared by the CLAP and VST3 qualification fixtures.
+//! Test-only inputs and oracle shared by the CLAP, VST3 and device probes.
 
 pub const INITIAL_COORDINATE: f64 = 0.25;
 pub const INITIAL_GAIN: f64 = 0.0625;

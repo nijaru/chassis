@@ -21,6 +21,7 @@ jobs:
         run: |
           cargo +1.98.0 fmt --all -- --check
           cargo +1.98.0 fmt --manifest-path tools/vst3-probe/Cargo.toml -- --check
+          cargo +1.98.0 fmt --manifest-path tools/device-probe/Cargo.toml -- --check
 
   test:
     runs-on: ubuntu-latest
@@ -37,6 +38,8 @@ jobs:
         run: cargo +1.98.0 test --workspace --all-features --locked
       - name: Test isolated VST3 probes
         run: cargo +1.98.0 test --release --locked --manifest-path tools/vst3-probe/Cargo.toml
+      - name: Test device callback partitions without hardware
+        run: cargo +1.98.0 test --release --locked --manifest-path tools/device-probe/Cargo.toml
       - name: Check VST3 restore against pinned SDK headers in a C++ host
         timeout-minutes: 2
         run: RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-vst3-native-host.sh
@@ -58,6 +61,9 @@ jobs:
         run: rustup toolchain install 1.98.0 --profile minimal
       - name: Test workspace
         run: cargo +1.98.0 test --workspace --locked
+      - name: Link the silent output probe without opening a device
+        if: runner.os == 'macOS'
+        run: RUSTUP_TOOLCHAIN=1.98.0 bash tools/device-probe/run.sh --build-only
       - name: Test shared prepared-resource ownership and live composition
         run: cargo +1.98.0 test -p chassis-runtime --features shared-preparation --locked --test realtime_alloc -- live_table::shared linked_composition::live_latency
       - name: Check all targets and features
