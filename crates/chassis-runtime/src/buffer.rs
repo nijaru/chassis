@@ -343,6 +343,57 @@ impl<'a, S> ChannelBuffer<'a, S> {
         }
     }
 
+    /// Transform a paired channel in frame order, without a preliminary buffer copy.
+    ///
+    /// The closure receives the zero-based frame offset and the input sample.
+    /// In place, each sample is read before being overwritten. With separate
+    /// buffers, input is unchanged and previous output values are never read.
+    ///
+    /// # Errors
+    /// Returns a [`BufferAccessError`] converted to `E` before calling `map` for
+    /// an unpaired channel, unequal lengths or a frame count exceeding `u32`.
+    /// On a closure error, earlier writes remain; the failing and later output
+    /// samples are untouched. Closure side effects are not rolled back.
+    pub fn try_map_samples<E>(
+        &mut self,
+        mut map: impl FnMut(u32, S) -> Result<S, E>,
+    ) -> Result<(), E>
+    where
+        S: Copy,
+        E: From<BufferAccessError>,
+    {
+        let frames =
+            u32::try_from(self.frame_count()).map_err(|_| BufferAccessError::FrameCountTooLarge)?;
+        match self {
+            Self::InPlace { samples, .. } => {
+                for (frame, sample) in (0..frames).zip(samples.iter_mut()) {
+                    *sample = map(frame, *sample)?;
+                }
+            }
+            Self::Separate {
+                input_samples,
+                output_samples,
+                ..
+            } => {
+                if input_samples.len() != output_samples.len() {
+                    return Err(BufferAccessError::FrameCountMismatch {
+                        input: input_samples.len(),
+                        output: output_samples.len(),
+                    }
+                    .into());
+                }
+                for (frame, (input, output)) in
+                    (0..frames).zip(input_samples.iter().zip(output_samples.iter_mut()))
+                {
+                    *output = map(frame, *input)?;
+                }
+            }
+            Self::InputOnly { .. } => return Err(BufferAccessError::MissingOutput.into()),
+            Self::OutputOnly { .. } => return Err(BufferAccessError::MissingInput.into()),
+        }
+        Ok(())
+    }
+
     /// Copy the current input to output and return the writable output view.
     ///
     /// Exact in-place buffers need no copy. For separate buffers, every call
@@ -447,6 +498,8 @@ impl std::error::Error for ChannelBufferError {}
 /// Invalid convenience access for a channel relationship.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BufferAccessError {
+    /// A manually constructed slice exceeds the process frame domain.
+    FrameCountTooLarge,
     /// Separate input and output slices have different lengths.
     FrameCountMismatch {
         /// Input sample count.
@@ -463,6 +516,7 @@ pub enum BufferAccessError {
 impl fmt::Display for BufferAccessError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::FrameCountTooLarge => formatter.write_str("channel frame count exceeds u32"),
             Self::FrameCountMismatch { input, output } => write!(
                 formatter,
                 "input buffer has {input} samples but output buffer has {output}"
@@ -536,6 +590,59 @@ mod tests {
     }
 
     #[test]
+    fn sample_map_stops_before_writing_the_failing_frame() {
+        use crate::runtime::ProcessError;
+
+        let input = InputEndpoint::new(AudioPortIndex::new(0), 0);
+        let output = OutputEndpoint::new(AudioPortIndex::new(1), 0);
+        let source = [2_u32, 4, 6, 8];
+        let mut in_place = source;
+        let mut separate = [99; 4];
+        for mut channel in [
+            ChannelBuffer::in_place(input, output, &mut in_place, 4).unwrap(),
+            ChannelBuffer::separate(input, &source, output, &mut separate, 4).unwrap(),
+        ] {
+            let mut visits = 0;
+            let result = channel.try_map_samples(|frame, sample| {
+                assert_eq!(frame, visits);
+                visits += 1;
+                if frame == 2 {
+                    return Err(ProcessError::Message("stop"));
+                }
+                Ok(sample * 2 + frame)
+            });
+            assert_eq!(result, Err(ProcessError::Message("stop")));
+            assert_eq!(visits, 3);
+        }
+        assert_eq!(in_place, [4, 9, 6, 8]);
+        assert_eq!(separate, [4, 9, 99, 99]);
+    }
+
+    #[test]
+    fn sample_map_requires_a_pair_even_for_empty_channels() {
+        let input = InputEndpoint::new(AudioPortIndex::new(0), 0);
+        let output = OutputEndpoint::new(AudioPortIndex::new(1), 0);
+        let never =
+            |_: u32, _: u32| -> Result<u32, BufferAccessError> { panic!("unexpected sample") };
+        assert_eq!(
+            ChannelBuffer::input_only(input, &[], 0)
+                .unwrap()
+                .try_map_samples(never),
+            Err(BufferAccessError::MissingOutput)
+        );
+        assert_eq!(
+            ChannelBuffer::output_only(output, &mut [], 0)
+                .unwrap()
+                .try_map_samples(never),
+            Err(BufferAccessError::MissingInput)
+        );
+        ChannelBuffer::in_place(input, output, &mut [], 0)
+            .unwrap()
+            .try_map_samples(never)
+            .unwrap();
+    }
+
+    #[test]
     fn direct_separate_rejects_unequal_lengths_without_copying() {
         let input = [1_u32, 2];
         let mut output = [9_u32];
@@ -545,6 +652,13 @@ mod tests {
             output: OutputEndpoint::new(AudioPortIndex::new(1), 0),
             output_samples: &mut output,
         };
+        assert_eq!(
+            buffer.try_map_samples(|_, _| panic!("invalid pair must not reach the transform")),
+            Err(BufferAccessError::FrameCountMismatch {
+                input: 2,
+                output: 1
+            })
+        );
         assert!(buffer.copy_input_to_output().is_err());
         assert_eq!(output, [9]);
     }

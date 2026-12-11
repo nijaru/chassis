@@ -162,7 +162,20 @@ Use `runtime.process` with explicit channel views for active sidechains, additio
 
 `InstanceRuntime` validates dense endpoints against the activation-owned resolved configuration before product DSP, rejecting unknown/inactive ports, wrong direction, and out-of-range channels. Adapters still own raw-pointer, aliasing, null-buffer, and other backend-specific proofs before constructing safe core views.
 
-`copy_input_to_output()` may perform one bounded input -> output copy for separate buffers. Keep that simple behavior unless representative measurement justifies additional complexity.
+For independent sample transforms, [gain](../../crates/chassis-runtime/examples/embedded_gain.rs) and [trim/bypass](../../examples/clap-conformance/dsp/src/lib.rs) use the same loop for in-place and separate channels:
+
+```rust,ignore
+let gain = self.gain.cursor(block)?;
+block.try_for_each_channel(|mut channel| {
+    if matches!(channel, ChannelBuffer::InputOnly { .. }) {
+        return Ok(()); // This effect ignores its optional sidechain.
+    }
+    let mut gain = gain.clone();
+    channel.try_map_samples(|frame, input| Ok(input * gain.value_at(frame)?))
+})
+```
+
+The transform receives each input value and returns its replacement. It requires a pair; it never treats an unpaired output as silence. The processor decides which channels to skip and how to advance controls. For a kernel that needs a whole mutable slice, `copy_input_to_output()` initializes separate output with one bounded copy. For linked channels, use `with_channels` and evaluate shared controls once per frame.
 
 ## Parameters and state
 

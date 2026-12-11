@@ -105,43 +105,19 @@ impl ConformanceProcessor {
     ) -> Result<(), ProcessError> {
         let bypass = self.bypass.cursor(block)?;
         let trim = self.trim.cursor(block)?;
-        block.try_for_each_channel(|buffer| {
+        block.try_for_each_channel(|mut channel| {
+            if matches!(channel, ChannelBuffer::InputOnly { .. }) {
+                return Ok(()); // The optional sidechain is unused.
+            }
             let mut bypass = bypass.clone();
             let mut trim = trim.clone();
-            let mut process_sample =
-                |offset: usize, source: S, destination: &mut S| -> Result<(), ProcessError> {
-                    let offset = u32::try_from(offset).expect("callback frame count fits u32");
-                    let gain = trim.value_at(offset)?;
-                    // Product policy: immediate unity-gain dry path, with the same
-                    // subnormal cleanup. This effect has no latency or DSP history.
-                    let gain = if bypass.value_at(offset)? { 1.0 } else { gain };
-                    *destination = source;
-                    apply(destination, gain);
-                    Ok(())
-                };
-            match buffer {
-                ChannelBuffer::InPlace { samples, .. } => {
-                    for (offset, sample) in samples.iter_mut().enumerate() {
-                        process_sample(offset, *sample, sample)?;
-                    }
-                }
-                ChannelBuffer::Separate {
-                    input_samples,
-                    output_samples,
-                    ..
-                } => {
-                    for (offset, (input, output)) in
-                        input_samples.iter().zip(output_samples).enumerate()
-                    {
-                        process_sample(offset, *input, output)?;
-                    }
-                }
-                ChannelBuffer::InputOnly { .. } => {}
-                ChannelBuffer::OutputOnly { .. } => {
-                    return Err(ProcessError::Message("effect output requires an input"));
-                }
-            }
-            Ok(())
+            channel.try_map_samples(|frame, mut sample| {
+                let gain = trim.value_at(frame)?;
+                // Bypass keeps the same subnormal cleanup on the dry path.
+                let gain = if bypass.value_at(frame)? { 1.0 } else { gain };
+                apply(&mut sample, gain);
+                Ok(sample)
+            })
         })
     }
 }

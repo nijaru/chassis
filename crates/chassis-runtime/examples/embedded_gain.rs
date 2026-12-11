@@ -49,20 +49,13 @@ impl Processor for GainProcessor {}
 impl Process<f64> for GainProcessor {
     fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
         let gain = self.0.cursor(block)?;
-        let frames = block.frame_count();
         block.try_for_each_channel(|mut channel| {
             if matches!(channel, ChannelBuffer::InputOnly { .. }) {
                 return Ok(()); // This effect does not use the optional sidechain.
             }
             // Each independent channel starts at the beginning of the same curve.
             let mut gain = gain.clone();
-            let samples = channel
-                .copy_input_to_output()
-                .map_err(|_| ProcessError::Message("gain needs paired main input and output"))?;
-            for (frame, sample) in (0..frames).zip(samples) {
-                *sample *= gain.value_at(frame)?;
-            }
-            Ok(())
+            channel.try_map_samples(|frame, input| Ok(input * gain.value_at(frame)?))
         })
     }
 }

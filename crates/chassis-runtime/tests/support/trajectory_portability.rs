@@ -346,15 +346,9 @@ impl Process<f64> for Dsp {
         ];
         block.try_for_each_channel(|mut channel| {
             let index = channel.output_endpoint().unwrap().channel() as usize;
-            for (frame, sample) in channel
-                .copy_input_to_output()
-                .unwrap()
-                .iter_mut()
-                .enumerate()
-            {
-                *sample *= cursors[index].value_at(u32::try_from(frame).unwrap())?;
-            }
-            Ok::<_, ProcessError>(())
+            channel.try_map_samples(|frame, input| {
+                Ok::<_, ProcessError>(input * cursors[index].value_at(frame)?)
+            })
         })?;
         if self.fail {
             return Err(ProcessError::Message("failure after audio mutation"));

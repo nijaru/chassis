@@ -24,6 +24,12 @@ Endpoints carry schema-local dense `AudioPortIndex` plus channel index. Stable k
 
 `InPlace` stores one mutable reference only. `Separate` is legal only after the adapter has proved input/output disjoint for the borrow lifetime. Product DSP never receives raw host pointers.
 
+## Paired sample transforms
+
+`ChannelBuffer::try_map_samples` calls a fallible transform once per frame with a zero-based `u32` offset and the input value. It reads and replaces each in-place sample through one mutable slice. For separate buffers it writes directly to output, without reading old output or copying the input plane first. It allocates no storage and does not select ports, clone controls or visit other channels.
+
+Unpaired views, unequal lengths and lengths outside the process frame domain fail before the first call. A transform error leaves the failing and later samples untouched; earlier writes and any changes made by the closure remain. Propagating the error from DSP ends the activation under the usual [runtime rules](runtime.md). These are processor errors, distinct from an invalid block rejected before DSP.
+
 ## Controlled copy convenience
 
 `ChannelBuffer::copy_input_to_output()` provides one explicit convenience:
