@@ -3,12 +3,12 @@
 use std::{error::Error, num::NonZeroU32};
 
 use chassis_runtime::{
-    audio::{AudioPortIndex, DEFAULT_EFFECT_CONFIGURATION, MAIN_INPUT, MAIN_OUTPUT},
-    automation::{ParameterEvent, ParameterEventValue, ParameterEvents},
-    buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
+    audio::DEFAULT_EFFECT_CONFIGURATION,
+    automation::{ParameterEvent, ParameterEventValue, ParameterEvents, ParameterEventsError},
+    buffer::ChannelBuffer,
     parameters::{FloatParameter, ParameterDescriptor, ParameterStore, ParameterStoreError},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{BoundComponent, Component, InstanceRuntime, Process, ProcessError, Processor},
+    runtime::{BoundComponent, Component, Process, ProcessError, Processor},
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::{StateEntry, StateLimits},
     transport::TransportSnapshot,
@@ -67,37 +67,18 @@ impl Process<f64> for GainProcessor {
     }
 }
 
-fn render(
-    runtime: &mut InstanceRuntime<GainProcessor>,
-    (input, output): (AudioPortIndex, AudioPortIndex),
-    [left, right]: &mut [[f64; FRAMES as usize]; 2],
-    events: &[ParameterEvent],
-) -> Result<(), Box<dyn Error>> {
-    // The caller owns the samples. Each view pairs the same input/output channel.
-    let in_place = |channel, samples| {
-        ChannelBuffer::in_place(
-            InputEndpoint::new(input, channel),
-            OutputEndpoint::new(output, channel),
-            samples,
-            FRAMES,
-        )
-    };
-    let mut buffers = [in_place(0, left)?, in_place(1, right)?];
-    let transport = TransportSnapshot::default();
-    let events = ParameterEvents::new(events, FRAMES, MAX_EVENTS)?;
-    let context = ProcessContext::new(ProcessMode::Offline, &transport, events);
-    runtime.process(FRAMES, context, &mut buffers)?;
-    Ok(())
+fn offline(events: &[ParameterEvent]) -> Result<ProcessContext<'_>, ParameterEventsError> {
+    Ok(ProcessContext::new(
+        ProcessMode::Offline,
+        &TransportSnapshot::UNKNOWN,
+        ParameterEvents::new(events, FRAMES, MAX_EVENTS)?,
+    ))
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let component = BoundComponent::new(Gain)?;
     let config = ProcessConfig::new(48_000.0, None, NonZeroU32::new(FRAMES).unwrap(), MAX_EVENTS)?;
     let mut runtime = component.instantiate();
-    let ports = (
-        runtime.schema().audio_port_index(&MAIN_INPUT).unwrap(),
-        runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap(),
-    );
     let gain = runtime.parameters().float_parameter(GAIN)?.index();
     runtime.activate(&component, config, DEFAULT_EFFECT_CONFIGURATION)?;
 
@@ -108,7 +89,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         gain,
         ParameterEventValue::Float(0.5),
     )];
-    render(&mut runtime, ports, &mut samples, &events)?;
+    runtime.process_stereo_in_place(offline(&events)?, &mut samples)?;
     assert_eq!(samples, [[1.0, 1.0, 0.5, 0.5], [-1.0, -1.0, -0.5, -0.5]]);
 
     // A successful block commits its final base value. Save it off the audio
@@ -120,8 +101,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     reopened.apply_state_bytes(&component, &saved, limits)?;
     reopened.activate(&component, config, DEFAULT_EFFECT_CONFIGURATION)?;
     let mut samples = input;
-    // The same immutable Gain schema gives this instance the same dense indices.
-    render(&mut reopened, ports, &mut samples, &[])?;
+    reopened.process_stereo_in_place(offline(&[])?, &mut samples)?;
     assert_eq!(samples, [[0.5; FRAMES as usize], [-0.5; FRAMES as usize]]);
     reopened.deactivate()?;
     println!("Stereo gain rendered and restored successfully.");

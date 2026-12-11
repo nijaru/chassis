@@ -58,7 +58,7 @@ The ownership split is the durable contract; exact convenience API spelling rema
 
 ## Runtime construction
 
-The runnable [stereo gain example](../../crates/chassis-runtime/examples/embedded_gain.rs) defines a component, resolves dense port and parameter identities, activates stereo I/O, and processes caller-owned buffers with a gain step at frame 2. It then restores the saved parameter into a fresh instance before activation. It uses only the public `chassis-runtime` API; no device, host, or CLAP adapter is involved.
+The runnable [stereo gain example](../../crates/chassis-runtime/examples/embedded_gain.rs) defines a component, resolves a typed gain handle, activates stereo I/O, and processes caller-owned buffers with a gain step at frame 2. It then restores the saved parameter into a fresh instance before activation. It uses only the public `chassis-runtime` API; no device, host, or CLAP adapter is involved.
 
 `BoundComponent::new` captures the schema and validates complete defaults once. Use `bound.instantiate()` to create an inactive runtime. Use the same binding for activation and complete or prepared-state loads. It can create multiple runtimes; an independent binding with an equal schema cannot take its place. Only the runtime and active processor need to move to audio. Set up ports and handle state off audio; pass borrowed event and buffer views into each block.
 
@@ -149,6 +149,16 @@ That is sufficient for current effect, instrument, sidechain/layout-switching, m
 - output-only.
 
 `ProcessBufferSource<S>` lends a stack-owned iterator over safe channel views. `ProcessBlock<'_, S>` hides the source type: use `for_each_channel` for independent channels, `try_for_each_channel` for early-stopping fallible work, or `with_channels` to retain multiple views together for stereo/multichannel DSP. No callback-owned channel vector or scratch copy is required. Match `ChannelBuffer::Separate` to borrow disjoint input/output slices simultaneously; match `InPlace` for its single mutable slice.
+
+For a stereo effect with only the main pair active, pass two caller-owned planes directly. Each must contain exactly the number of frames in the context. The [gain example](../../crates/chassis-runtime/examples/embedded_gain.rs) uses arrays; the [device probe](../../tools/device-probe/src/lib.rs) borrows slices.
+
+```rust,ignore
+let events = ParameterEvents::new(events, frames, max_events)?;
+let context = ProcessContext::new(ProcessMode::Offline, &TransportSnapshot::UNKNOWN, events);
+runtime.process_stereo_in_place(context, &mut [left, right])?; // left and right are &mut [S]
+```
+
+Use `runtime.process` with explicit channel views for active sidechains, additional buses or separate input and output.
 
 `InstanceRuntime` validates dense endpoints against the activation-owned resolved configuration before product DSP, rejecting unknown/inactive ports, wrong direction, and out-of-range channels. Adapters still own raw-pointer, aliasing, null-buffer, and other backend-specific proofs before constructing safe core views.
 

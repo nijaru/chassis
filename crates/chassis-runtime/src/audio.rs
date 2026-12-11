@@ -671,6 +671,8 @@ impl ResolvedAudioIoConfiguration {
 /// Invalid process-time endpoint relative to one active audio configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioEndpointError {
+    /// The stereo in-place entry requires only a main stereo input and output.
+    NotStereoEffect,
     /// The dense port index cannot be represented by platform `usize`.
     PortIndexNotRepresentable(AudioPortIndex),
     /// The dense index is outside the component schema.
@@ -743,6 +745,9 @@ impl fmt::Display for AudioEndpointError {
                 formatter,
                 "audio endpoint port {} has direction {actual:?}, expected {expected:?}",
                 port.get()
+            ),
+            Self::NotStereoEffect => formatter.write_str(
+                "stereo processing requires exactly one main stereo input and one main stereo output",
             ),
             Self::EmptyChannel => formatter.write_str("audio view has no endpoints"),
             Self::DuplicateEndpoint { port, channel } => write!(

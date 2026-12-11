@@ -13,7 +13,7 @@ use crate::{
         AudioPortIndex, AudioPortKey, ConfiguredAudioPort, ResolvedAudioIoConfiguration,
     },
     automation::{ParameterEventChange, ParameterEvents},
-    buffer::ChannelBuffer,
+    buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
     controls::{self, ControlError, ControlObservation, GestureProtocol, ParameterControls},
     events::{
         EventOutputError, EventPortDescriptor, EventPortIndex, EventPortKey, EventSink,
@@ -938,6 +938,52 @@ where
         active.tail = active.processor.tail();
         mutation.complete();
         Ok(())
+    }
+
+    /// Process left and right in place, without allocating or copying samples.
+    /// Pass a pair of arrays, slices or vectors. Custom `AsMut` implementations
+    /// must also be realtime-safe when used on the audio thread.
+    ///
+    /// Both slices must match the context's frame count exactly. The active audio
+    /// topology must be one main stereo input and one main stereo output. Use
+    /// [`Self::process`] for a sidechain, separate buffers or other layouts.
+    ///
+    /// # Errors
+    /// Returns [`AudioEndpointError::NotStereoEffect`] inside
+    /// [`InstanceProcessError::InvalidAudioEndpoint`] for incompatible audio I/O,
+    /// or the same lifecycle, block and DSP errors as [`Self::process`].
+    pub fn process_stereo_in_place<S>(
+        &mut self,
+        context: ProcessContext<'_>,
+        [left, right]: &mut [impl AsMut<[S]>; 2],
+    ) -> Result<(), InstanceProcessError>
+    where
+        P: Process<S>,
+    {
+        let active = self
+            .active
+            .as_ref()
+            .ok_or(InstanceProcessError::NotActive)?;
+        active.check_process()?;
+        let (input, output) =
+            active
+                .audio_buffers
+                .stereo_pair
+                .ok_or(InstanceProcessError::InvalidAudioEndpoint(
+                    AudioEndpointError::NotStereoEffect,
+                ))?;
+        let mut channels = [(0, left.as_mut()), (1, right.as_mut())].map(|(channel, samples)| {
+            ChannelBuffer::InPlace {
+                input: InputEndpoint::new(input, channel),
+                output: OutputEndpoint::new(output, channel),
+                samples,
+            }
+        });
+        self.process(
+            context.parameter_events().frame_count(),
+            context,
+            &mut channels,
+        )
     }
 
     /// Process one materialized channel slice through the active processor.

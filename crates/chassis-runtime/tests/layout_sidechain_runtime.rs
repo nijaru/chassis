@@ -9,14 +9,17 @@ use std::{convert::Infallible, num::NonZeroU32};
 use chassis_runtime::transport::TransportSnapshot;
 use chassis_runtime::{
     audio::{
-        AudioIoConfiguration, AudioIoConfigurationSpec, AudioIoPolicy, AudioPortDescriptor,
-        AudioPortDirection, AudioPortIndex, AudioPortKey, AudioPortRole, ChannelLayout,
-        ConfiguredAudioPort,
+        AudioEndpointError, AudioIoConfiguration, AudioIoConfigurationSpec, AudioIoPolicy,
+        AudioPortDescriptor, AudioPortDirection, AudioPortIndex, AudioPortKey, AudioPortRole,
+        ChannelLayout, ConfiguredAudioPort,
     },
     automation::ParameterEvents,
     buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{ActivateError, BoundComponent, Component, InstanceRuntime, Process, Processor},
+    runtime::{
+        ActivateError, BoundComponent, Component, InstanceProcessError, InstanceRuntime, Process,
+        Processor,
+    },
     schema::ComponentSchema,
 };
 
@@ -73,7 +76,10 @@ impl Component for LayoutEffect {
     type ActivationError = Infallible;
 
     fn schema(&self) -> Result<ComponentSchema, chassis_runtime::schema::ComponentSchemaError> {
-        ComponentSchema::unidentified(AUDIO_PORTS.to_vec(), audio_policy(), vec![], vec![])
+        // Declaration order must not determine input/output routing.
+        let mut ports = AUDIO_PORTS.to_vec();
+        ports.reverse();
+        ComponentSchema::unidentified(ports, audio_policy(), vec![], vec![])
     }
 
     fn activate(
@@ -172,6 +178,45 @@ fn assert_samples(actual: &[f32], expected: &[f32]) {
     for (actual, expected) in actual.iter().zip(expected) {
         assert!((*actual - *expected).abs() <= f32::EPSILON);
     }
+}
+
+#[test]
+fn stereo_helper_tracks_the_whole_activation_not_schema_order() {
+    let component = BoundComponent::new(LayoutEffect).unwrap();
+    let mut runtime = component.instantiate();
+    let ports = [
+        ConfiguredAudioPort::new(MAIN_INPUT, ChannelLayout::Stereo),
+        ConfiguredAudioPort::new(MAIN_OUTPUT, ChannelLayout::Stereo),
+        ConfiguredAudioPort::new(SIDECHAIN, ChannelLayout::Mono),
+    ];
+    let mut pair = [[1.0_f32; 4], [-0.5; 4]];
+    runtime
+        .activate(
+            &component,
+            process_config(),
+            AudioIoConfiguration::new(&ports[..2]),
+        )
+        .unwrap();
+    runtime
+        .process_stereo_in_place(process_context(4), &mut pair)
+        .unwrap();
+    assert_samples(&pair[0], &[2.0; 4]);
+    assert_samples(&pair[1], &[-1.0; 4]);
+    runtime.deactivate().unwrap();
+
+    runtime
+        .activate(
+            &component,
+            process_config(),
+            AudioIoConfiguration::new(&ports),
+        )
+        .unwrap();
+    assert_eq!(
+        runtime.process_stereo_in_place(process_context(4), &mut pair),
+        Err(InstanceProcessError::InvalidAudioEndpoint(
+            AudioEndpointError::NotStereoEffect
+        ))
+    );
 }
 
 #[test]

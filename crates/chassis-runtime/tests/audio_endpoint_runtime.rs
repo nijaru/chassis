@@ -104,6 +104,33 @@ fn active_runtime() -> (Arc<AtomicU32>, InstanceRuntime<ProbeProcessor>) {
 }
 
 #[test]
+fn stereo_helper_rejects_mismatched_planes_without_ending_activation() {
+    let (calls, mut runtime) = active_runtime();
+    let mut left = [1.0; 2];
+    let mut right = [2.0; 3];
+    for actual in [1, 3] {
+        let result = runtime.process_stereo_in_place(
+            process_context(2),
+            &mut [&mut left[..], &mut right[..actual]],
+        );
+        assert_eq!(
+            result,
+            Err(InstanceProcessError::InvalidBlock(
+                chassis_runtime::process::ProcessBlockError::BufferFrameCountMismatch {
+                    expected: 2,
+                    actual
+                }
+            ))
+        );
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    runtime
+        .process_stereo_in_place(process_context(2), &mut [&mut left[..], &mut right[..2]])
+        .unwrap();
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
 fn valid_dense_endpoints_reach_product_dsp() {
     let (process_calls, mut runtime) = active_runtime();
     let mut left = [1.0_f32];

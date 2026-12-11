@@ -306,27 +306,10 @@ fn typed_automation_callbacks_do_not_allocate_or_reclaim() {
                 ParameterValueError::UnknownChoice
             )),
         );
-        let mut buffers = [
-            ChannelBuffer::in_place(
-                InputEndpoint::new(MAIN_INPUT_INDEX, 0),
-                OutputEndpoint::new(MAIN_OUTPUT_INDEX, 0),
-                &mut left,
-                512,
-            )
-            .expect("left buffer is valid"),
-            ChannelBuffer::in_place(
-                InputEndpoint::new(MAIN_INPUT_INDEX, 1),
-                OutputEndpoint::new(MAIN_OUTPUT_INDEX, 1),
-                &mut right,
-                512,
-            )
-            .expect("right buffer is valid"),
-        ];
         runtime
-            .process(
-                512,
+            .process_stereo_in_place(
                 process_context(&event_batches[block % 2]),
-                &mut buffers,
+                &mut [&mut left[..], &mut right[..]],
             )
             .expect("process callback is valid");
         assert_eq!(

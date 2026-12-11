@@ -56,6 +56,8 @@ Every callback covers each active input/output endpoint exactly once, in any ord
 
 `InstanceRuntime::process_source()` is the authoritative runtime entry for arbitrary sources. `InstanceRuntime::process()` is the non-allocating materialized-slice convenience wrapper.
 
+`process_stereo_in_place(context, &mut planes)` builds two stack views and calls `process` with the context's frame count. Activation resolves the pair by role, direction and layout, independent of port keys and declaration order. Only a main stereo input and a main stereo output may be active. An inactive optional sidechain is fine; an active sidechain, auxiliary port or two-channel discrete layout is not. The helper rejects incompatible topology or mismatched slice lengths before DSP rather than dropping endpoints or trimming samples.
+
 ## ProcessBlock
 
 `ProcessBlock<'a, S>` exposes actual frame count, process mode/transport context, borrowed canonical base parameters, bounded ordered parameter and note events, and one borrowed buffer source. Activation configuration is used for validation, not retained as a public block accessor.

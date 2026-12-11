@@ -3,9 +3,8 @@ use std::{num::NonZeroU32, slice};
 
 use chassis_conformance_dsp::{ConformanceEffect, ConformanceProcessor};
 use chassis_runtime::{
-    audio::{AudioPortIndex, DEFAULT_EFFECT_CONFIGURATION, MAIN_INPUT, MAIN_OUTPUT},
+    audio::DEFAULT_EFFECT_CONFIGURATION,
     automation::{ParameterEvent, ParameterEvents},
-    buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
     parameters::{ParameterIndex, ParameterValue},
     process::{ProcessConfig, ProcessContext, ProcessMode},
     runtime::{BoundComponent, InstanceRuntime},
@@ -52,7 +51,6 @@ type Stereo = [[f32; 16]; 2];
 
 struct Run {
     runtime: InstanceRuntime<ConformanceProcessor>,
-    ports: (AudioPortIndex, AudioPortIndex),
     parameter: ParameterIndex,
     dry: Stereo,
     captured: Stereo,
@@ -80,10 +78,6 @@ impl Run {
             runtime.encode_state(StateLimits::default()).unwrap(),
             initial
         );
-        let ports = (
-            runtime.schema().audio_port_index(&MAIN_INPUT).unwrap(),
-            runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap(),
-        );
         let parameter = runtime
             .parameters()
             .float_parameter("trim")
@@ -95,7 +89,6 @@ impl Run {
             .unwrap();
         Self {
             runtime,
-            ports,
             parameter,
             dry: trim::dry_stereo().map(|c| c.map(|v| v as f32)),
             captured: [[f32::NAN; 16]; 2],
@@ -142,19 +135,8 @@ impl Run {
         let frames = frames as u32;
         let events = ParameterEvents::new(&events[..len], frames, 2).map_err(|_| ())?;
         let context = ProcessContext::new(mode, &TransportSnapshot::UNKNOWN, events);
-        let (input, output) = self.ports;
-        let view = |channel, data| {
-            ChannelBuffer::in_place(
-                InputEndpoint::new(input, channel),
-                OutputEndpoint::new(output, channel),
-                data,
-                frames,
-            )
-            .map_err(|_| ())
-        };
-        let [left, right] = &mut audio;
         self.runtime
-            .process(frames, context, &mut [view(0, left)?, view(1, right)?])
+            .process_stereo_in_place(context, &mut audio)
             .map_err(|_| ())?;
         for (channel, captured) in audio.iter().zip(&mut self.captured) {
             captured[start..end].copy_from_slice(&channel[offset..offset + count]);

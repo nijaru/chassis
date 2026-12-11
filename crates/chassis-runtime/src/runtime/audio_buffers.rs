@@ -2,14 +2,39 @@
 
 use super::InstanceProcessError;
 use crate::{
-    audio::{AudioEndpointError, AudioPortDirection, AudioPortIndex, ResolvedAudioIoConfiguration},
+    audio::{
+        AudioEndpointError, AudioPortDirection, AudioPortIndex, AudioPortRole, ChannelLayout,
+        ResolvedAudioIoConfiguration,
+    },
     process::ProcessBlockError,
     process::ProcessBufferSource,
 };
 
+// Resolve once, independent of stable keys, declaration order and inactive ports.
+fn stereo_pair(
+    resolved: &ResolvedAudioIoConfiguration,
+) -> Option<(AudioPortIndex, AudioPortIndex)> {
+    let mut ports = resolved.active_ports();
+    let a = ports.next()?;
+    let b = ports.next()?;
+    if ports.next().is_some()
+        || [a, b].iter().any(|port| {
+            port.role() != AudioPortRole::Main || port.layout() != ChannelLayout::Stereo
+        })
+    {
+        return None;
+    }
+    match (a.direction(), b.direction()) {
+        (AudioPortDirection::Input, AudioPortDirection::Output) => Some((a.index(), b.index())),
+        (AudioPortDirection::Output, AudioPortDirection::Input) => Some((b.index(), a.index())),
+        _ => None,
+    }
+}
+
 pub(super) struct AudioBufferValidation {
     offsets: Vec<Option<usize>>,
     seen: Vec<bool>,
+    pub(super) stereo_pair: Option<(AudioPortIndex, AudioPortIndex)>,
 }
 
 impl AudioBufferValidation {
@@ -29,7 +54,11 @@ impl AudioBufferValidation {
         let mut seen = Vec::new();
         seen.try_reserve_exact(count).map_err(|_| ())?;
         seen.resize(count, false);
-        Ok(Self { offsets, seen })
+        Ok(Self {
+            offsets,
+            seen,
+            stereo_pair: stereo_pair(resolved),
+        })
     }
 
     pub(super) fn validate<S>(
