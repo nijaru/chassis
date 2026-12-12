@@ -73,7 +73,11 @@ Apply these checks to each M1–M3 slice, then consolidate across the complete s
 
 The [headless checks](design/validation.md#headless-candidate--ddda1d7) and [REAPER 7.86 smoke](design/validation.md#reaper-786-candidate-refresh) passed at `ddda1d7`. The [candidate SDK baseline](design/sdk-baseline.md) is still a proposal.
 
-**Decide the compatibility boundary.** Check the candidate against the [public trait and error policy](design/sdk-baseline.md#rust-source-boundary) in default and feature-enabled builds. Review source, [wire format](design/state-format.md#candidate-reader-and-writer-policy) and host sessions independently. Retain the first approved consumer sources, state fixtures and host cases for future candidates. No pre-alpha revision becomes a promised baseline by passing a rehearsal.
+**Decide the compatibility boundary.** Use the [candidate review](design/validation.md#candidate-compatibility-review) to decide three scopes independently:
+
+- Rust source: keep exact Git pins unless the [trait and error policy](design/sdk-baseline.md#rust-source-boundary) is approved. Retain the approved consumer sources and their dependency resolution.
+- Saved state: decide whether to commit to [CHSS v1 and its default limits](design/state-format.md#candidate-reader-and-writer-policy). Keep component migrations separate from envelope compatibility.
+- Host sessions: limit the claim to same-build reopen for now. Before claiming upgrades, retain a project and its media from the chosen writer, then reopen with a different build and check automation, routing, state and latency. Regenerating the project with the reader would not test an upgrade.
 
 ## 6. Probe both deployment paths
 
