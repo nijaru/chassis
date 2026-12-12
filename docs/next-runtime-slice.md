@@ -71,10 +71,9 @@ Apply these checks to each M1–M3 slice, then consolidate across the complete s
 
 ## 5. Qualify and review the declared core
 
-Use the [candidate SDK baseline](design/sdk-baseline.md) as the review scope and [qualification summary](design/validation.md#pre-release-qualification-scope) as the evidence index. The remaining work, in order:
+The [headless checks](design/validation.md#headless-candidate--ddda1d7) and [REAPER 7.86 smoke](design/validation.md#reaper-786-candidate-refresh) passed at `ddda1d7`. The [candidate SDK baseline](design/sdk-baseline.md) is still a proposal.
 
-1. **Refresh the named host workflows at [the headless candidate](design/validation.md#headless-candidate--ddda1d7).** Run the [REAPER smoke](design/validation.md#reaper-786-smoke--2026-11-30) including automation, active save/reopen and PDC. Check [processor-requested](design/validation.md#reaper-requested-restart--2026-11-30) and [state-load-triggered](design/validation.md#reaper-state-load-restart--2026-11-30) restarts separately. Neither proves gapless processing.
-2. **Decide the compatibility boundary.** Check the candidate against the [public trait and error policy](design/sdk-baseline.md#rust-source-boundary) in default and feature-enabled builds. Review source, [wire format](design/state-format.md#candidate-reader-and-writer-policy) and host sessions independently. Retain the first approved consumer sources, state fixtures and host cases for future candidates. No pre-alpha revision becomes a promised baseline by passing a rehearsal.
+**Decide the compatibility boundary.** Check the candidate against the [public trait and error policy](design/sdk-baseline.md#rust-source-boundary) in default and feature-enabled builds. Review source, [wire format](design/state-format.md#candidate-reader-and-writer-policy) and host sessions independently. Retain the first approved consumer sources, state fixtures and host cases for future candidates. No pre-alpha revision becomes a promised baseline by passing a rehearsal.
 
 ## 6. Probe both deployment paths
 

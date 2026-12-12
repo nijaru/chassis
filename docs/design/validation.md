@@ -17,14 +17,14 @@ A stronger claim requires matching evidence. One build, validator pass, or succe
 
 ## Pre-release qualification scope
 
-The headless candidate is `ddda1d7`. The [SDK baseline](sdk-baseline.md) remains a proposal. REAPER qualification and the source, state and session decisions are still open.
+The headless and REAPER checks passed at `ddda1d7`. The [SDK baseline](sdk-baseline.md) remains a proposal. Source, state and session compatibility still need separate decisions.
 
 | Check | Reviewed evidence at `ddda1d7` | Limit |
 | --- | --- | --- |
 | Rust and deployment | [Rust CI](https://github.com/nijaru/chassis/actions/runs/48905232607) passed all seven jobs. [CLAP Conformance](https://github.com/nijaru/chassis/actions/runs/48905232614) passed on macOS arm64, Linux x86-64 GNU and Windows x86-64 MSVC with Rust 1.98.0. | CI does not run a DAW. Native worker unload ran on Linux and macOS only. |
 | Consumer upgrades | The [public Git rehearsal](#sdk-upgrade-rehearsal) built unchanged `9343dc2` consumers and reopened state. The [historical CHSS fixture](#historical-chss-restore-and-bounded-fuzz--2026-11-30) covers a separate component migration. | Neither covers every public item, every old state version or an old DAW session. |
 | Realtime and portability | [Allocation checks](#realtime-allocation-and-performance), direct/CLAP equivalence, VST3 probe tests and hardware-free device checks passed. | [Matched costs](#callback-costs-at-7a9474e) and [live device runs](#standalone-macos-output-probe) are earlier evidence. No callback deadline or production device claim. |
-| Production host | No DAW run for this candidate. | [REAPER 7.86 on macOS arm64](#host-matrix) covered automation, active save, reopen, PDC and both restart paths on earlier revisions only. |
+| Production host | [REAPER 7.86 on macOS arm64](#reaper-786-candidate-refresh) passed automation, active save, reopen, PDC and both live restart paths. | Same-revision sessions only. No gapless restart claim. |
 
 ### Headless candidate — `ddda1d7`
 
@@ -852,13 +852,22 @@ With the same nightly and sanitizer on macOS arm64, the maintained targets exerc
 
 | Host / harness | Platform | Status | Evidence |
 | --- | --- | --- | --- |
-| Clack in-process host harness | Linux/macOS/Windows CI | [passed at `0ad9fc0`](https://github.com/nijaru/chassis/actions/runs/48900374891) | Native notes/expression and MIDI 1/SysEx/UMP, f32/f64 audio, buffers, event bounds, state and resource transitions, lifecycle, latency and failures |
-| Pinned `clap-validator` + reviewed generator corrections | Linux/macOS/Windows CI | [passed at `0ad9fc0` with timing warnings](#pre-release-qualification-scope) | All four packaged fixtures validated and fuzzed; the validator does not generate UMP/SysEx coverage |
-| REAPER 7.86 | macOS arm64 | [render and live restart smoke at `04b09b7`](#reaper-786-smoke--2026-11-30) | Scan, sample-exact automation, save while playing, reopen, PDC at 48 and 96 kHz, and both live restart paths at 48 kHz |
+| Clack in-process host harness | Linux/macOS/Windows CI | [passed at `ddda1d7`](https://github.com/nijaru/chassis/actions/runs/48905232607) | Native notes/expression and MIDI 1/SysEx/UMP, f32/f64 audio, buffers, event bounds, state and resource transitions, lifecycle, latency and failures |
+| Pinned `clap-validator` + reviewed generator corrections | Linux/macOS/Windows CI | [passed at `ddda1d7` with one timing warning](#pre-release-qualification-scope) | All four packaged fixtures validated and fuzzed; the validator does not generate UMP/SysEx coverage |
+| REAPER 7.86 | macOS arm64 | [render and live restart smoke at `ddda1d7`](#reaper-786-candidate-refresh) | Scan, sample-exact automation, save while playing, reopen, PDC at 48 and 96 kHz, and both live restart paths at 48 kHz |
 | REAPER 7.79 | macOS arm64 (M3 Max) | 2026-09-06 baseline | At 48 kHz: sample-exact square automation, state load at Trim 0.25 and 0.75, active automation save/replay, and 64-sample PDC |
 | Bitwig | — | not run | production-host re-entrancy confirmation remains useful when available |
 
 REAPER 7.79 reported success from `TrackFX_SetParamNormalized` on an inactive CLAP without delivering a change. FabFilter Pro-Q 4 (CLAP) behaved the same way; ReaEQ (VST) applied immediately. The current test edits only while playing and uses native envelopes for automation.
+
+### REAPER 7.86 candidate refresh
+
+The [full smoke below](#reaper-786-smoke--2026-11-30) passed at `ddda1d7` on Mac15,9 (M3 Max, macOS 26.7.3 build 25G342, MacBook Pro Speakers). REAPER 7.86/macOS-arm64 scanned the Rust 1.98.0 release bundles in a fresh temporary profile.
+
+- All eight stereo float renders were bit-exact: dry, automation, both reopened projects, and compensated and uncompensated mixes at 48 and 96 kHz. The automation and preset projects were saved during playback at 0.246 s and 0.225 s respectively. Both held canonical CHSS with Trim 0.25.
+- At 48 kHz, both the processor request and the separate state recall changed reported PDC from **64 → 128 → 64 samples** while playback advanced on the same enabled, online FX slot. State recall preserved the zero Long Delay parameter and returned the expected CHSS bytes.
+
+This run reopened projects written by the same candidate. It did not test older sessions, trace native instance identity, repeat the restart-suppression controls or measure live audio continuity.
 
 ### REAPER 7.86 smoke — 2026-11-30
 
