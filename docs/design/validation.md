@@ -123,6 +123,18 @@ RUSTUP_TOOLCHAIN=1.98.0 python3 .github/scripts/check-external-clap.py \
 
 The baseline's runtime writes state after a timed edit. HEAD must compile the baseline's unchanged consumer sources, restore those bytes in a fresh instance, and render the recalled gain exactly. The unchanged CLAP export must also package and validate against HEAD. This checks the direct-runtime restore across pins and the CLAP authoring API; it does not check an old DAW session or substitute for the separate historical component migration test. The baseline is chosen for each review, not fixed as a supported pre-alpha version. The same-revision CI check still runs without `--baseline`.
 
+For a stricter comparison, replay the [external consumer lockfile](../../.github/fixtures/external-clap/ddda1d7/Cargo.lock) with Python 3.11+ and both commits in the local Git history:
+
+```sh
+RUSTUP_TOOLCHAIN=1.98.0 python3 .github/scripts/check-external-clap.py \
+  --replay-lock .github/fixtures/external-clap/ddda1d7/Cargo.lock \
+  --validator target/clap-validator/bin/clap-validator
+```
+
+The lock identifies the consumer commit. Cargo starts from a copy and resolves the new SDK pin. Before the locked build, the script compares the parsed lockfiles, ignoring only the source shared by Chassis and vendored Clack. Review any diff separately; `--baseline` alone permits fresh resolution. To retain another consumer, run the same-revision check at its published Git commit with `--github --save-lock NEW_PATH`. This writes a new file only after success. The runtime-only example needs no registry lock: it checks that its only dependency is the pinned runtime.
+
+Rust 1.98.0 produced identical `ddda1d7` consumer locks on macOS arm64 and Linux x86-64. On Linux, both local and public Git replays against `ec11c07` restored the saved gain and matched the lock. Each validator run had 34 passes, nine skips, no failures and one denormal timing warning. Adding a direct `clap-sys` dependency in a disposable consumer failed the comparison even though the crate was already present transitively. These revisions share production code; this tests the rehearsal, not compatibility across an implementation change.
+
 The first rehearsal restored `7c48cd7` output at `7fd9e96` from a clean Cargo home using the public Git URL. On macOS arm64, the unchanged export passed 35 validator tests with zero failures or warnings. Both pins have the same production runtime and adapter; this qualifies the distribution route and rehearsal, not a changed SDK. A disposable candidate that changed the CHSS envelope version and removed v1 admission failed with `UnsupportedEnvelopeVersion(1)`. The example's bounded file reader also rejects a 1 MiB + 1 byte file without reading beyond that limit. Separately, locked all-feature/all-target workspace checks passed on macOS arm64 with Rust 1.95.0 and 1.99.0. The CI baseline remains 1.98.0; those builds are not MSRV or platform support claims.
 
 On macOS arm64 with Rust 1.98.0, the local Git rehearsal from `9343dc2` to `a039d99` restored the previous consumer's CHSS and rendered the expected gain. Both the unchanged export and the new sample-mapping export passed 35 validator tests with no failures or warnings. This exercises a changed runtime but not exhaustive matches on the new error variants, a wire-format change or a DAW session upgrade.

@@ -1,7 +1,9 @@
 """Embed the same DSP directly and package its plug-in in independent Cargo roots."""
 
 import argparse
+import difflib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -50,6 +52,23 @@ def check_sources(metadata, git_url, revision):
             )
 
 
+def read_consumer_lock(path, git_url):
+    # Only the opt-in lock replay requires Python 3.11+.
+    import tomllib
+
+    lock = tomllib.loads(path.read_text(encoding="utf-8"))
+    (adapter,) = [p for p in lock["package"] if p["name"] == "chassis-clap"]
+    source = adapter["source"]
+    revision = source.rsplit("#", 1)[-1]
+    if not re.fullmatch(r"[0-9a-f]{40}", revision) or not pinned(source, git_url, revision):
+        raise SystemExit(f"unexpected chassis-clap source in {path}: {source}")
+    # Compare parsed data only. Cargo owns the actual lockfiles and checksums.
+    for package in lock["package"]:
+        if package.get("source") == source:
+            package["source"] = "<sdk>"
+    return revision, lock
+
+
 def pin(git_url, revision):
     return f'{{ git = "{git_url}", rev = "{revision}" }}'
 
@@ -82,7 +101,17 @@ def main():
     parser.add_argument(
         "--validator", type=Path, help="Run this clap-validator on the package"
     )
-    parser.add_argument(
+    replay = parser.add_mutually_exclusive_group()
+    replay.add_argument(
+        "--save-lock", type=Path,
+        help="Save this same-revision public consumer's Cargo.lock after success (requires --github).",
+    )
+    replay.add_argument(
+        "--replay-lock", type=Path,
+        help="Use a saved public Git consumer Cargo.lock as the baseline. Require the "
+             "same resolution apart from the SDK source (Python 3.11+).",
+    )
+    replay.add_argument(
         "--baseline",
         help="Replay an earlier commit's unchanged DSP and plug-in sources against HEAD, "
              "restoring state saved by the baseline SDK. Requires the baseline's embed "
@@ -93,13 +122,19 @@ def main():
         help="Fetch SDK dependencies from the public GitHub URL instead of the local clone",
     )
     args = parser.parse_args()
+    if args.save_lock and not args.github:
+        parser.error("--save-lock requires --github to retain a portable SDK source")
     git_url = PUBLIC_GIT if args.github else ROOT.as_uri()
     revision = git("rev-parse", "HEAD").decode().strip()
-    baseline = None if args.baseline is None else git(
-        "rev-parse", "--verify", "--end-of-options", f"{args.baseline}^{{commit}}"
-    ).decode().strip()
+    baseline = None
+    if args.replay_lock:
+        baseline, expected_lock = read_consumer_lock(args.replay_lock, PUBLIC_GIT)
+    elif args.baseline is not None:
+        baseline = git(
+            "rev-parse", "--verify", "--end-of-options", f"{args.baseline}^{{commit}}"
+        ).decode().strip()
     if baseline == revision:
-        parser.error("--baseline must differ from HEAD; omit it for a same-revision check")
+        parser.error("baseline must differ from HEAD; omit it for a same-revision check")
     fixture_revision = baseline or revision
     with tempfile.TemporaryDirectory(prefix="chassis-external-clap-") as directory:
         consumer = Path(directory).resolve()
@@ -133,10 +168,26 @@ def main():
             print(f"Unchanged Rust consumer restored state from {baseline} on {revision}.", flush=True)
 
         # Use the consumer's own root manifest and lockfile, with no Chassis overrides.
+        lockfile = plugin_root / "Cargo.lock"
+        if args.replay_lock:
+            lockfile.write_bytes(args.replay_lock.read_bytes())
         metadata = subprocess.check_output(
             ["cargo", "metadata", "--format-version", "1"], cwd=plugin_root
         )
         check_sources(json.loads(metadata), git_url, revision)
+        if args.replay_lock:
+            resolved, actual_lock = read_consumer_lock(lockfile, git_url)
+            if resolved != revision:
+                raise SystemExit(f"consumer lock resolved {resolved}, expected {revision}")
+            if actual_lock != expected_lock:
+                diff = difflib.unified_diff(
+                    json.dumps(expected_lock, indent=2, sort_keys=True).splitlines(),
+                    json.dumps(actual_lock, indent=2, sort_keys=True).splitlines(),
+                    fromfile=baseline, tofile=revision, lineterm="",
+                )
+                print("\n".join(diff), file=sys.stderr)
+                raise SystemExit("consumer resolution changed beyond the SDK source")
+            print("Consumer lock matched apart from the SDK source.", flush=True)
         build = [
             "cargo",
             "build",
@@ -176,6 +227,9 @@ def main():
             if sys.platform == "win32" and not validator.suffix:
                 validator = validator.with_suffix(".exe")
             subprocess.run([validator, "validate", plugin], check=True)
+        if args.save_lock:
+            with args.save_lock.open("xb") as output:
+                output.write(lockfile.read_bytes())
         print(f"External CLAP consumer {fixture_revision} packaged against {revision} with vendored Clack.")
 
 
