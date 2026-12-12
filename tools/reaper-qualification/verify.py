@@ -129,38 +129,48 @@ def verify(args, work):
         (work / "delay-states.txt").write_bytes(
             b"\n".join(base64.b64encode(path.read_bytes()) for path in delay_states) + b"\n"
         )
-    for case in cases:
-        rate = 96000 if case == "pdc96" else 48000
-        (work / "case.txt").write_text(case + "\n", encoding="utf-8")
+
+    def batch(phase, jobs):
+        # The first launch also scans the bundles. A blocked dialog must not
+        # turn a partial batch into a pass.
+        (work / "jobs.txt").write_text("\n".join([phase, *jobs]) + "\n", encoding="utf-8")
         result = work / "result.txt"
         result.unlink(missing_ok=True)
-        # A fresh profile must scan four bundles before it can run the first script.
+        print(f"REAPER {phase}: {', '.join(jobs)}", flush=True)
         try:
-            run_reaper(reaper, "-new", work / f"input{rate}.wav", script, timeout=90 if case == "dry" else 30)
+            run_reaper(reaper, "-new", script, timeout=30 * len(jobs) + (60 if phase == "build" else 0))
         except (subprocess.TimeoutExpired, RuntimeError) as error:
             report = result.read_text(encoding="utf-8") if result.exists() else "Script did not report"
-            raise RuntimeError(f"{case}: {report.strip()}") from error
+            raise RuntimeError(f"{phase}: {report.strip()}") from error
         report = result.read_text(encoding="utf-8") if result.exists() else "Script did not run"
-        if not report.endswith("\nOK\n"):
-            raise RuntimeError(f"{case}: {report}")
-        print(case + ": " + report.removesuffix("\nOK\n"), flush=True)
+        reported = [line for line in report.splitlines() if line in jobs]
+        if not report.endswith("\nOK\n") or reported != list(jobs):
+            raise RuntimeError(f"{phase}: {report}")
+        print(report.removesuffix("\nOK\n"), flush=True)
 
+    batch("build", cases)
+    renders = []
+    for case in cases:
         if case in RESTARTS:
             continue
-        rpp = work / f"{case}.rpp"
         if case in ("active", "preset"):
-            project = rpp.read_text(encoding="utf-8")
+            project = (work / f"{case}.rpp").read_text(encoding="utf-8")
             (saved,) = re.findall(r"<STATE\s+([A-Za-z0-9+/=\s]+)>", project)
             blob = work / f"{case}.chss"
             blob.write_bytes(base64.b64decode("".join(saved.split()), validate=True))
             blobs.append(blob)
-        renders = (case, case + "-uncompensated") if case.startswith("pdc") else (case,)
-        for render in renders:
-            run_reaper(reaper, "-renderproject", work / f"{render}.rpp")
-            check_render(work / f"{render}.wav", sources[rate])
+        renders.append(case)
+        if case.startswith("pdc"):
+            renders.append(case + "-uncompensated")
     if blobs:
         subprocess.run([state_checker, *blobs], check=True)
-        print(f"Canonical CHSS verified for: {', '.join(path.stem for path in blobs)}.")
+        print(f"Canonical CHSS verified for: {', '.join(path.stem for path in blobs)}.", flush=True)
+    if renders:
+        # Reopen from disk after every instance in the writer process is gone.
+        batch("render", renders)
+        for render in renders:
+            rate = 96000 if render.startswith("pdc96") else 48000
+            check_render(work / f"{render}.wav", sources[rate])
 
 
 def main():

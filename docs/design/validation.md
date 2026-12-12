@@ -880,7 +880,9 @@ RUSTUP_TOOLCHAIN=1.98.0 python3 tools/reaper-qualification/verify.py \
   --output-device 'MacBook Pro Speakers'
 ```
 
-Omit `--case` for the full smoke. To retest both live restart paths with only two launches, append `--case restart-dsp --case restart-state`. For save/reopen without the render matrix, select `--case active` (automation) or `--case preset` (state only). Each selected case retains its original assertions and timeouts.
+Omit `--case` for the full smoke (two REAPER launches). The first process starts each case from an empty project, performs the live checks and saves projects. After it exits, Python checks the saved CHSS. A second process reopens the projects one at a time and renders with their saved settings. This separates saving from reopening, but cases within a phase share a process. Python verifies the case order and every rendered sample. Each phase has a 30-second budget per job plus 60 seconds for the initial scan. REAPER may display an evaluation prompt; the harness does not interact with it.
+
+For both live restart paths in **one launch**, append `--case restart-dsp --case restart-state`. For a focused save/reopen round trip, select `--case active` (automation) or `--case preset` (state only).
 
 On Mac15,9 (M3 Max, macOS 26.7.3 build 25G342), REAPER 7.86/macOS-arm64 loaded the release artifacts from `1ceb9277dccf96f9696ed3c9045b596a1e14aaff`, built with Rust 1.98.0. All eight stereo float renders matched every sample:
 

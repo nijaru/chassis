@@ -1,21 +1,28 @@
--- Invoked by verify.py in a disposable REAPER profile, after importing the input WAV.
+-- Invoked once per phase by verify.py in a disposable REAPER profile.
 local r = reaper
 local dir = debug.getinfo(1, 'S').source:sub(2):match('(.+)/[^/]+$')
-local job = assert(io.open(dir .. '/case.txt'))
-local case = job:read('*l')
-job:close()
+local jobs = assert(io.open(dir .. '/jobs.txt'))
+local phase = jobs:read('*l')
 local report = assert(io.open(dir .. '/result.txt', 'w'))
-local function finish(message)
+report:setvbuf('no')
+local case
+local function quit(message)
   report:write(message, '\n')
   report:close()
+  jobs:close()
   if r.GetPlayState() & 1 ~= 0 then r.OnStopButton() end
   r.Main_OnCommand(40004, 0) -- Quit this disposable instance.
 end
 local function checked(fn)
   return function()
     local ok, err = xpcall(fn, debug.traceback)
-    if not ok then finish(err) end
+    if not ok then quit(err) end
   end
+end
+local next_job
+local function complete()
+  if r.GetPlayState() & 1 ~= 0 then r.OnStopButton() end
+  r.defer(next_job)
 end
 local function add_fx(track, name, id)
   local fx = r.TrackFX_AddByName(track, 'CLAP: ' .. name, false, -1)
@@ -86,7 +93,7 @@ local function verify_restart(track, item)
       report:write(string.format('PDC %d at %.3fs, same enabled FX\n', pdc, position))
       step, last_position = step + 1, position
       if step > #steps then
-        finish('OK')
+        complete()
         return
       end
       local next_value = steps[step][2]
@@ -107,9 +114,7 @@ local function verify_restart(track, item)
   end))
 end
 
-checked(function()
-  assert(r.GetResourcePath() == dir .. '/profile', 'Not the isolated REAPER profile')
-  report:write(r.GetAppVersion(), '\n')
+local function build()
   local rate = case == 'pdc96' and 96000 or 48000
   for key, value in pairs({PROJECT_SRATE=rate, PROJECT_SRATE_USE=1, RENDER_SRATE=rate,
     RENDER_CHANNELS=2, RENDER_SETTINGS=0, RENDER_BOUNDSFLAG=0, RENDER_STARTPOS=0,
@@ -118,7 +123,9 @@ checked(function()
   end
   assert(r.GetSetProjectInfo_String(0, 'RENDER_FILE', dir, true))
   assert(r.GetSetProjectInfo_String(0, 'RENDER_FORMAT', 'ZXZhdyAAAQ==', true)) -- IEEE float WAV
-  local track = assert(r.GetTrack(0, 0), 'Expected CLI input track')
+  assert(r.CountTracks(0) == 0, 'Expected an empty project')
+  assert(r.InsertMedia(dir .. '/input' .. rate .. '.wav', 0) > 0, 'Input import failed')
+  local track = assert(r.GetTrack(0, 0), 'Expected input track')
   assert(r.CountTracks(0) == 1 and r.CountTrackMediaItems(track) == 1)
   local item = r.GetTrackMediaItem(track, 0)
   clear_fades(item)
@@ -126,7 +133,7 @@ checked(function()
     verify_restart(track, item)
     return
   end
-  if case == 'dry' then save(case); finish('OK'); return end
+  if case == 'dry' then save(case); complete(); return end
 
   if case == 'pdc48' or case == 'pdc96' then
     r.InsertTrackAtIndex(1, false)
@@ -140,7 +147,7 @@ checked(function()
     save(case)
     assert(r.TrackFX_SetNamedConfigParm(wet, fx, 'chain_pdc_mode', '2')) -- Ignore PDC.
     save(case .. '-uncompensated')
-    finish('OK')
+    complete()
     return
   end
 
@@ -159,7 +166,7 @@ checked(function()
     end
     r.Envelope_SortPoints(env)
   end
-  if case == 'automation' then save(case); finish('OK'); return end
+  if case == 'automation' then save(case); complete(); return end
 
   r.SetMediaTrackInfo_Value(track, 'I_PERFFLAGS', 2) -- Disable anticipative FX for this track.
   local edited = false
@@ -176,7 +183,7 @@ checked(function()
       if position > 0.22 and position < 0.40 and r.TrackFX_GetParamNormalized(track, fx, trim) == 0.25 then
         report:write(string.format('Saved while playing at %.3fs with Trim 0.25\n', position))
         save(case)
-        finish('OK')
+        complete()
         return
       end
     end
@@ -187,4 +194,39 @@ checked(function()
     r.OnPlayButton()
     r.defer(tick)
   end))
+end
+
+local function open_project(name)
+  local path = dir .. '/' .. name .. '.rpp'
+  r.Main_openProject('noprompt:' .. path)
+  local _, loaded = r.EnumProjects(-1, '')
+  assert(loaded == path, 'Failed to open ' .. path .. ', got ' .. loaded)
+end
+
+next_job = checked(function()
+  local err
+  case, err = jobs:read('*l')
+  assert(not err, err)
+  if not case then quit('OK'); return end
+  report:write(case, '\n')
+  assert(r.GetPlayState() == 0, 'Previous project still playing')
+  if phase == 'build' then
+    open_project('empty')
+    build()
+  else
+    open_project(case)
+    r.Main_OnCommand(42230, 0) -- Render with saved settings, auto-close on completion.
+    complete()
+  end
+end)
+
+checked(function()
+  assert(r.GetResourcePath() == dir .. '/profile', 'Not the isolated REAPER profile')
+  assert(phase == 'build' or phase == 'render')
+  report:write(r.GetAppVersion(), '\n')
+  if phase == 'build' then
+    assert(r.CountTracks(0) == 0, 'Expected an empty startup project')
+    r.Main_SaveProjectEx(0, dir .. '/empty.rpp', 0)
+  end
+  r.defer(next_job)
 end)()
