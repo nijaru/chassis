@@ -71,7 +71,19 @@ entry repeated entry_count times
   payload               type-specific bytes
 ```
 
-The checked-in binary v1 fixture preserves the historical bytes and must decode and re-encode byte-identically. The same bytes now exercise a component schema migration through direct runtime and CLAP restore. See [the migration test and bounded decoder fuzz results](validation.md#historical-chss-restore-and-bounded-fuzz--2026-11-30). These are regression checks, not an envelope stability promise.
+In v1, `value_type` selects the payload below. Lengths count bytes. Strings have no length prefix or terminator inside the payload.
+
+| Tag | Value | Payload |
+| --- | --- | --- |
+| 0 | Boolean | One byte: `00` for false or `01` for true |
+| 1 | Signed | Eight-byte two’s-complement `i64`, little-endian |
+| 2 | Unsigned | Eight-byte `u64`, little-endian |
+| 3 | Float | Eight-byte finite IEEE-754 binary64, little-endian |
+| 4 | Text | UTF-8, including any embedded NUL bytes |
+| 5 | Choice | Nonempty UTF-8 identifier without whitespace or control characters |
+| 6 | Bytes | Uninterpreted bytes |
+
+The [wire test](../../crates/chassis-runtime/tests/state_golden.rs) checks all seven tags against hand-written bytes, independently of the writer. The checked-in binary v1 fixture preserves the historical bytes and must decode and re-encode byte-identically. The same bytes now exercise a component schema migration through direct runtime and CLAP restore. See [the migration test and bounded decoder fuzz results](validation.md#historical-chss-restore-and-bounded-fuzz--2026-11-30). These are regression checks, not an envelope stability promise.
 
 ## Canonical encoding
 

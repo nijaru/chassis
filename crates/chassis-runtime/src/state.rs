@@ -1363,22 +1363,6 @@ mod tests {
     }
 
     #[test]
-    fn golden_encoding_is_stable_for_a_boolean_entry() {
-        let mut document = StateDocument::new("x", 2).expect("identity is valid");
-        document
-            .insert(StateEntry::new("a", StateValue::Boolean(true)))
-            .expect("key is unique");
-
-        assert_eq!(
-            document.encode().expect("encodes"),
-            vec![
-                b'C', b'H', b'S', b'S', 1, 0, 1, 0, 2, 0, 0, 0, 1, 0, 0, 0, b'x', 1, 0, 0, 0, 1, 0,
-                0, 0, b'a', 1,
-            ]
-        );
-    }
-
-    #[test]
     fn encoding_is_sorted_and_typed_state_canonicalizes_negative_zero() {
         let mut first = StateDocument::new("com.example.test", 1).expect("identity is valid");
         let zero = StateEntry::new("z", StateValue::Float(-0.0));
