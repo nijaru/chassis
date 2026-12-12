@@ -17,16 +17,21 @@ A stronger claim requires matching evidence. One build, validator pass, or succe
 
 ## Pre-release qualification scope
 
-The [candidate SDK baseline](sdk-baseline.md) defines the proposed support matrix. The latest reviewed CI revision, `0ad9fc0`, differs from `a039d99` only in this evidence file.
+The headless candidate is `ddda1d7`. The [SDK baseline](sdk-baseline.md) remains a proposal. REAPER qualification and the source, state and session decisions are still open.
 
-| Check | Reviewed evidence | Limit |
+| Check | Reviewed evidence at `ddda1d7` | Limit |
 | --- | --- | --- |
-| Rust and deployment | At `0ad9fc0`, [Rust CI](https://github.com/nijaru/chassis/actions/runs/48900374891) passed all seven jobs. [CLAP Conformance](https://github.com/nijaru/chassis/actions/runs/48900374839) passed on macOS arm64, Linux x86-64 GNU and Windows x86-64 MSVC with Rust 1.98.0, including independent Cargo consumers, four native packages and bounded fuzzing. | No validator failures, but see timing warnings below. CI does not run a DAW. The native unload probe runs on Linux and macOS only. |
-| Consumer upgrades | The [local Git rehearsal](#sdk-upgrade-rehearsal) built unchanged `9343dc2` consumers against `a039d99` and reopened state. The [historical CHSS fixture](#historical-chss-restore-and-bounded-fuzz--2026-11-30) covers a separate component migration. | The fixtures do not exercise every public Rust item, every pre-alpha state version or an old DAW session. |
-| Realtime and portability | [Allocation and cost checks](#realtime-allocation-and-performance) cover specific workloads. The [differential gate](#cross-format-differential-gate) includes direct, CLAP, VST3 probe and silent device paths. | [Matched checks](#callback-costs-at-7a9474e) cover useful DSP and two packaged fixtures. No callback deadline or production device claim. |
-| Production host | [REAPER 7.86 on macOS arm64](#host-matrix) exercised automation, active save, reopen, PDC and two kinds of restart on earlier revisions. | Not refreshed for the stereo and sample-map changes. No other production host is proposed. |
+| Rust and deployment | [Rust CI](https://github.com/nijaru/chassis/actions/runs/48905232607) passed all seven jobs. [CLAP Conformance](https://github.com/nijaru/chassis/actions/runs/48905232614) passed on macOS arm64, Linux x86-64 GNU and Windows x86-64 MSVC with Rust 1.98.0. | CI does not run a DAW. Native worker unload ran on Linux and macOS only. |
+| Consumer upgrades | The [public Git rehearsal](#sdk-upgrade-rehearsal) built unchanged `9343dc2` consumers and reopened state. The [historical CHSS fixture](#historical-chss-restore-and-bounded-fuzz--2026-11-30) covers a separate component migration. | Neither covers every public item, every old state version or an old DAW session. |
+| Realtime and portability | [Allocation checks](#realtime-allocation-and-performance), direct/CLAP equivalence, VST3 probe tests and hardware-free device checks passed. | [Matched costs](#callback-costs-at-7a9474e) and [live device runs](#standalone-macos-output-probe) are earlier evidence. No callback deadline or production device claim. |
+| Production host | No DAW run for this candidate. | [REAPER 7.86 on macOS arm64](#host-matrix) covered automation, active save, reopen, PDC and both restart paths on earlier revisions only. |
 
-The `0ad9fc0` validator reported denormal-input timing warnings on Linux for the conformance effect (4.80×), delay probe (2.22×) and external effect (6.80×), and on macOS for the external effect (2.48×). These ratios compare denormal and ordinary input within a validator run, not two SDK revisions. [Isolated timings](#callback-costs-at-7a9474e) found both validator input-generation cost and a real, CPU-dependent trim cost.
+### Headless candidate — `ddda1d7`
+
+- **Rust and lifecycle.** On macOS 26.7.3 arm64 (M3 Max, Apple clang 21, Rust 1.98.0), 394 default and 401 all-feature workspace tests passed, including callback heap checks, overload rejection, panic containment and resource reclamation. The one ignored exhaustive Loom model passed in its dedicated Linux job. The dependency gates passed with unused license allowances and a warning for yanked `pin-project-lite` 0.2.17 in Loom's dev graph.
+- **Unsafe boundaries.** Strict-provenance Miri exposed a [test-host pointer lifetime error](../research/clack-pinned-adapter-audit.md#multi-port-test-host) at `f42feb8`. The candidate separates main and sidechain tables without changing shipping code. Nightly `4d56d8a174` passed 48 focused Stacked Borrows cases covering audio, MIDI, notes, publication, controller callbacks, state, descriptors, tail and failure paths. The four raw audio cases also passed Tree Borrows. These checks do not establish safety for invalid host pointers.
+- **State.** The [partitioned render](../../crates/chassis-clap/tests/exported_bypass.rs) loaded direct-runtime bytes through CLAP, compared audio and final bytes, then reopened the CLAP save in the runtime. The separate `--github --baseline 9343dc2` upgrade passed 35 validator tests without warnings on macOS. The [ASan decoder campaigns](../../tools/chss-fuzz/README.md) ran for 181 seconds each with the same nightly and cargo-fuzz 0.13.2: 25,582,378 raw inputs (seed 3482574570) and 323,822 near-limit recipes (seed 3482363952), no crashes or assertion failures.
+- **Packages.** All three targets validated four native packages and the independent Git consumer without failures. Each native package passed two-worker, five-second fuzzing. The sole hosted warning was Linux delay processing (2.23×). That ratio includes input generation; [isolated measurements](#callback-costs-at-7a9474e) found no comparable callback slowdown on the tested i9. They cannot isolate the hosted runner's cause. The local Mac rerun had no warnings.
 
 ### Public Rust surface — `eda5478`
 
@@ -93,11 +98,7 @@ On Linux, macOS, and Windows:
 5. render and reopen the conformance DSP in a runtime-only Cargo root; then build its CLAP export from a separate Cargo root, verify the audited Clack resolution, and package and validate that external artifact;
 6. run a bounded five-second two-worker fuzz pass on each in-workspace artifact.
 
-The recorded validator baseline is **35 passed, 0 failed, 9 intentional skips** for the conformance artifact. The matrix is configured in CI; successful revision-scoped runs and local checks below establish actual coverage. The exported delayed probe (`examples/clap-delayed-probe`) validates at **21 passed, 0 failed, 23 intentional skips** — the skips are parameter/state cases the no-parameter latency probe does not declare — and passes the same bounded fuzz after flushing subnormal delay-line output to zero (initially caught by the fuzzer as subnormal pass-through).
-
-The native-note instrument (`examples/clap-note-probe`) validates at **37 passed, 0 failed, 7 skipped** and passes the same bounded fuzz. Packaging is shared through [the native packager](../../tools/package-clap.py); the isolated validator includes the reviewed corrections described below.
-
-The zero-audio MIDI processor (`examples/clap-midi-probe`) validates at **34 passed, 0 failed, 10 skipped**. Its actual-entry tests supply SysEx and MIDI 2/UMP coverage absent from the validator's generated event set.
+At `ddda1d7`, local macOS validation passed 35 conformance, 33 delay, 37 note and 34 MIDI tests out of 44 per package. The rest were skipped. Windows skips one additional Unix-only check per package. The [native packager](../../tools/package-clap.py) is shared. Actual-entry tests supplement the validator's generated events with SysEx and MIDI 2/UMP cases.
 
 These gates do not establish production DAW behavior or representative performance.
 
