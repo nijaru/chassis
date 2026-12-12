@@ -1,6 +1,8 @@
 #![allow(unsafe_code)]
 //! Actual exported gain fixture: timed bypass, state, both precisions, callback bounds.
 
+#[path = "support/effect_ports.rs"]
+mod effect_ports;
 #[path = "support/inputs.rs"]
 mod inputs;
 
@@ -200,22 +202,28 @@ renderer!(
 fn assert_metadata(plugin: &mut PluginInstance<Host>, params: PluginParams) {
     let handle = plugin.plugin_handle();
     assert_eq!(params.count(&handle), 3);
-    for index in 0..3 {
+    effect_ports::assert_effect_ports(handle);
+    let mut ids = [0, 1, 2].map(|index| {
         let mut storage = ParamInfoBuffer::new();
         let info = params.get_info(&handle, index, &mut storage).unwrap();
+        let id = info.id.get();
+        assert!(info.flags.contains(ParamInfoFlags::IS_AUTOMATABLE));
+        assert_eq!(info.flags.contains(ParamInfoFlags::IS_ENUM), id == 7001);
         assert_eq!(
-            info.flags.contains(ParamInfoFlags::IS_BYPASS),
-            info.id == ClapId::new(7003)
+            info.flags.contains(ParamInfoFlags::IS_MODULATABLE),
+            id == 7002
         );
-        if info.id == ClapId::new(7003) {
-            assert!(info.flags.contains(ParamInfoFlags::IS_STEPPED));
-            assert!(!info.flags.contains(ParamInfoFlags::IS_MODULATABLE));
-            assert_eq!(
-                [info.min_value, info.max_value, info.default_value].map(f64::to_bits),
-                [0.0, 1.0, 0.0].map(f64::to_bits)
-            );
-        }
-    }
+        assert_eq!(info.flags.contains(ParamInfoFlags::IS_BYPASS), id == 7003);
+        assert_eq!(info.flags.contains(ParamInfoFlags::IS_STEPPED), id != 7002);
+        let default = if id == 7002 { 0.5 } else { 0.0 };
+        assert_eq!(
+            [info.min_value, info.max_value, info.default_value].map(f64::to_bits),
+            [0.0, 1.0, default].map(f64::to_bits)
+        );
+        id
+    });
+    ids.sort_unstable();
+    assert_eq!(ids, [7001, 7002, 7003]);
 }
 
 #[test]
@@ -372,6 +380,58 @@ fn render_direct(
             &mut channels,
         )
         .unwrap();
+}
+
+#[test]
+fn candidate_trim_preset_reopens_and_renders_before_host_automation() {
+    // Written by the unmodified ddda1d7 embed --save example, not today's encoder.
+    const PRESET: &[u8] =
+        include_bytes!("../../../examples/clap-conformance/dsp/qualification/trim-v1.chss");
+    let definition = BoundComponent::new(ConformanceEffect::new(1)).unwrap();
+    let mut direct = definition.instantiate();
+    let limits = StateLimits::default();
+    direct
+        .apply_state_bytes(&definition, PRESET, limits)
+        .unwrap();
+    assert_eq!(direct.encode_state(limits).unwrap(), PRESET);
+    let config = ProcessConfig::new(48_000.0, None, NonZeroU32::new(8).unwrap(), 2).unwrap();
+    direct
+        .activate(&definition, config, DEFAULT_EFFECT_CONFIGURATION)
+        .unwrap();
+    let mut audio = [[1.0; 8]; 2];
+    render_direct(&mut direct, audio.each_mut().map(|c| &mut c[..]), &[]);
+    for channel in audio {
+        assert_eq!(channel.map(f64::to_bits), [0.25; 8].map(f64::to_bits));
+    }
+    direct.deactivate().unwrap();
+
+    let mut plugin = plugin();
+    let handle = plugin.plugin_handle();
+    let state = handle.get_extension::<PluginState>().unwrap();
+    let params = handle.get_extension::<PluginParams>().unwrap();
+    state.load(&handle, &mut Cursor::new(PRESET)).unwrap();
+    let mut saved = Vec::new();
+    state.save(&handle, &mut saved).unwrap();
+    assert_eq!(saved, PRESET);
+    for (id, value) in [(7001, 0.0_f64), (7002, 0.25), (7003, 0.0)] {
+        assert_eq!(
+            params
+                .get_value(&handle, ClapId::new(id))
+                .unwrap()
+                .to_bits(),
+            value.to_bits()
+        );
+    }
+    let mut processor = activate(&mut plugin).start_processing().unwrap();
+    let mut events = EventBuffer::new();
+    set(&mut events, 4, 7002, 0.75);
+    assert_eq!(
+        render_f64(&mut processor, &events, 1.0)
+            .unwrap()
+            .map(f64::to_bits),
+        [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75].map(f64::to_bits)
+    );
+    plugin.deactivate(processor.stop_processing());
 }
 
 #[test]

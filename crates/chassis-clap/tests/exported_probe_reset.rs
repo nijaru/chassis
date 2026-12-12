@@ -1,10 +1,15 @@
 #![allow(unsafe_code)]
 //! Exercise the actual exported fixture, not a duplicate delay processor.
 
+#[path = "support/effect_ports.rs"]
+mod effect_ports;
 #[path = "support/inputs.rs"]
 mod inputs;
 
-use clack_extensions::tail::{PluginTail, TailLength};
+use clack_extensions::{
+    params::{ParamInfoBuffer, ParamInfoFlags, PluginParams},
+    tail::{PluginTail, TailLength},
+};
 use clack_host::prelude::*;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -104,6 +109,19 @@ fn exported_reset_clears_history_and_preserves_activation_latency_without_alloca
         &HostInfo::new("reset-test", "", "", "").unwrap(),
     )
     .unwrap();
+    let handle = plugin.plugin_handle();
+    effect_ports::assert_effect_ports(handle);
+    let params = handle.get_extension::<PluginParams>().unwrap();
+    assert_eq!(params.count(&handle), 1);
+    let mut storage = ParamInfoBuffer::new();
+    let info = params.get_info(&handle, 0, &mut storage).unwrap();
+    assert_eq!(info.id, ClapId::new(0));
+    assert!(info.flags.contains(ParamInfoFlags::IS_AUTOMATABLE));
+    assert!(!info.flags.contains(ParamInfoFlags::IS_STEPPED));
+    assert_eq!(
+        [info.min_value, info.max_value, info.default_value].map(f64::to_bits),
+        [0.0, 1.0, 0.0].map(f64::to_bits)
+    );
     let processor = plugin
         .activate(
             |_, _| Host,
