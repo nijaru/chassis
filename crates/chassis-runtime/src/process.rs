@@ -906,6 +906,7 @@ impl<'a, S> ProcessBlock<'a, S> {
 
 /// Invalid process callback dimensions or semantic context relative to the active configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ProcessBlockError {
     /// A callback was smaller than a positive minimum guaranteed at activation.
     BelowGuaranteedMinimum {

@@ -6,6 +6,11 @@
 //! supports f32 exports and explicit f64-capable exports, native note/expression
 //! ports, opaque MIDI 1/SysEx and MIDI 2/UMP, and bounded shared event output
 //! including native voice-lifetime feedback.
+//!
+//! Implement [`ClapExport`] for the deployment, then export a
+//! [`SingleComponentEntry`] with [`clack_export_entry!`]. Its optional third
+//! argument implements [`ClapController`] for the export's component.
+//! These authoring paths need no direct Clack dependency.
 
 mod audio;
 mod controls;
@@ -177,10 +182,7 @@ pub struct F32Only;
 pub struct F32AndF64;
 
 /// Clack plugin marker that exports one [`ClapExport`] through Chassis.
-pub struct ChassisPlugin<E, M = F32Only, D = NoController>(
-    PhantomData<fn() -> (E, M)>,
-    PhantomData<fn() -> D>,
-);
+struct ChassisPlugin<E, M, D>(PhantomData<fn() -> (E, M)>, PhantomData<fn() -> D>);
 
 /// Single-plugin CLAP entry for a [`ClapExport`].
 ///
@@ -208,21 +210,43 @@ impl Precision for F32AndF64 {
     const F64: bool = true;
 }
 
-impl<E, M, D> Entry for SingleComponentEntry<E, M, D>
+fn single_entry<E: ClapExport, M, D>() -> SingleComponentEntry<E, M, D>
+where
+    ComponentFactory<E, M, D>: PluginFactoryImpl,
+{
+    SingleComponentEntry {
+        factory: PluginFactoryWrapper::new(ComponentFactory {
+            descriptor: E::CLAP_DESCRIPTOR.into_plugin_descriptor(),
+            marker: PhantomData,
+        }),
+    }
+}
+
+// Expose the processor requirements, not the private Clack domain types.
+impl<E, D> Entry for SingleComponentEntry<E, F32Only, D>
 where
     E: ClapExport,
-    M: Precision + 'static,
-    D: ClapController<E::Component> + 'static,
-    ChassisPlugin<E, M, D>:
-        for<'a> Plugin<Shared<'a> = ChassisShared, MainThread<'a> = ChassisMainThread<'a, E, D>>,
+    D: ClapController<E::Component>,
+    <E::Component as Component>::Processor: ChassisProcess<f32> + Send + 'static,
 {
     fn new(_: Option<&std::ffi::CStr>) -> Result<Self, EntryLoadError> {
-        Ok(Self {
-            factory: PluginFactoryWrapper::new(ComponentFactory {
-                descriptor: E::CLAP_DESCRIPTOR.into_plugin_descriptor(),
-                marker: PhantomData,
-            }),
-        })
+        Ok(single_entry())
+    }
+
+    fn declare_factories<'a>(&'a self, builder: &mut EntryFactories<'a>) {
+        builder.register_factory(&self.factory);
+    }
+}
+
+impl<E, D> Entry for SingleComponentEntry<E, F32AndF64, D>
+where
+    E: ClapExport,
+    D: ClapController<E::Component>,
+    <E::Component as Component>::Processor:
+        ChassisProcess<f32> + ChassisProcess<f64> + Send + 'static,
+{
+    fn new(_: Option<&std::ffi::CStr>) -> Result<Self, EntryLoadError> {
+        Ok(single_entry())
     }
 
     fn declare_factories<'a>(&'a self, builder: &mut EntryFactories<'a>) {
@@ -297,7 +321,7 @@ impl RenderState {
 /// retains the activation's custom state/resources until reactivation and only
 /// synchronizes scalars while that resource epoch matches. It never adopts large
 /// replacement payloads on the callback.
-pub struct ChassisShared {
+struct ChassisShared {
     parameters: Arc<ClapStateProjection>,
     notes: Arc<ClapEventPorts>,
     render: Arc<RenderState>,
@@ -322,7 +346,7 @@ impl ChassisShared {
 }
 
 /// Main-thread owner of the format-independent Chassis component definition.
-pub struct ChassisMainThread<'host, E: ClapExport, D = NoController> {
+struct ChassisMainThread<'host, E: ClapExport, D> {
     component: BoundComponent<E::Component>,
     audio: ClapAudioConfiguration,
     notes: Arc<ClapEventPorts>,
@@ -337,7 +361,7 @@ pub struct ChassisMainThread<'host, E: ClapExport, D = NoController> {
 }
 
 /// CLAP audio-thread wrapper around an activated Chassis instance runtime.
-pub struct ChassisAudioProcessor<'a, P, M = F32Only>
+struct ChassisAudioProcessor<'a, P, M>
 where
     P: Processor,
 {

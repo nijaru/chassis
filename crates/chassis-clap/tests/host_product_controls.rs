@@ -53,7 +53,6 @@ use clack_host::{
     factory::plugin::PluginFactory,
     prelude::*,
 };
-use clack_plugin::plugin::PluginError;
 
 const GAIN: u32 = 17;
 const SWITCH: u32 = 41;
@@ -68,6 +67,7 @@ const UNAVAILABLE: u8 = 6;
 const MALFORMED: u8 = 7;
 const STALE_BOUND: u8 = 8;
 const RECOVER_LOAD: u8 = 9;
+const INIT_FAIL: u8 = 10;
 const MIDI_INPUT: EventPortKey = EventPortKey::new("trigger.in");
 const MIDI_OUTPUT: EventPortKey = EventPortKey::new("trigger.out");
 
@@ -381,6 +381,8 @@ fn observation(
     assert_eq!(observed.gesture(), gesture);
 }
 impl<const S: u8> ClapController<Probe> for ScriptController<S> {
+    type InitError = io::Error;
+
     const MAX_PENDING_NOTIFICATIONS: u32 = match S {
         FULL | LOAD | PANIC | UNAVAILABLE | MALFORMED | RECOVER_LOAD => 3,
         _ => 8,
@@ -390,7 +392,10 @@ impl<const S: u8> ClapController<Probe> for ScriptController<S> {
     } else {
         Self::MAX_PENDING_NOTIFICATIONS
     };
-    fn new(_: &Probe) -> Result<Self, PluginError> {
+    fn new(_: &Probe) -> Result<Self, Self::InitError> {
+        if S == INIT_FAIL {
+            return Err(io::Error::other("controller setup rejected"));
+        }
         Ok(Self {
             phase: 0,
             token: None,
@@ -607,6 +612,22 @@ impl HostHandlers for Handlers {
         }
     }
 }
+
+#[test]
+fn controller_setup_error_rejects_initialization_before_requesting_service() {
+    let entry = PluginEntry::load_from_clack::<
+        SingleComponentEntry<Probe, F32Only, ScriptController<INIT_FAIL>>,
+    >(c"")
+    .unwrap();
+    let signals = Arc::new(Signals::default());
+    assert!(matches!(
+        Host::instantiate(&entry, true, &signals),
+        Err(PluginInstanceError::InstantiationFailed)
+    ));
+    assert_eq!(signals.callbacks.load(Ordering::Relaxed), 0);
+    assert_eq!(signals.flushes.load(Ordering::Relaxed), 0);
+}
+
 struct Host {
     plugin: PluginInstance<Handlers>,
     signals: Arc<Signals>,
@@ -622,15 +643,18 @@ impl Host {
         .unwrap();
         Self::from_entry(&entry, params_available)
     }
-    fn from_entry(entry: &PluginEntry, params_available: bool) -> Self {
+    fn instantiate(
+        entry: &PluginEntry,
+        params_available: bool,
+        signals: &Arc<Signals>,
+    ) -> Result<PluginInstance<Handlers>, PluginInstanceError> {
         let descriptor = entry
             .get_factory::<PluginFactory>()
             .unwrap()
             .plugin_descriptor(0)
             .unwrap();
-        let signals = Arc::new(Signals::default());
-        let shared = Arc::clone(&signals);
-        let mut plugin = PluginInstance::new(
+        let shared = Arc::clone(signals);
+        PluginInstance::new(
             move |()| Shared {
                 signals: shared,
                 params: params_available,
@@ -640,7 +664,10 @@ impl Host {
             descriptor.id().unwrap(),
             &HostInfo::new("product-controls-fixture", "", "", "").unwrap(),
         )
-        .unwrap();
+    }
+    fn from_entry(entry: &PluginEntry, params_available: bool) -> Self {
+        let signals = Arc::new(Signals::default());
+        let mut plugin = Self::instantiate(entry, params_available, &signals).unwrap();
         let params = plugin
             .plugin_handle()
             .get_extension::<PluginParams>()

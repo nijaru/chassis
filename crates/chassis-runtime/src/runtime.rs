@@ -237,6 +237,7 @@ pub trait Process<S>: Processor {
 
 /// Realtime-safe product failure with no owned/allocated error payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ProcessError {
     /// A processor requested an incompatible channel operation.
     Buffer(BufferAccessError),

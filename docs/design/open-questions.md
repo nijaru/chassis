@@ -16,7 +16,7 @@ Additional event targeting, portable activity/sleep hints, larger observation st
 
 ## Compatibility and extension decisions
 
-The [candidate SDK baseline](sdk-baseline.md) proposes a compiler, targets, host scenarios and public surface. Which Clack-facing types must remain public, and which public enums need room to grow before callers can rely on exhaustive matches? Which source and CHSS commitments are ready to approve? Define initial versioned fixtures, migration/resource limits and the compatibility policy before release; retain released-schema fixtures thereafter. Cross-format round trips qualify a later selected adapter, not an obligation to implement another format before core stability.
+The [candidate SDK baseline](sdk-baseline.md) proposes a compiler, targets, host scenarios and public surface. Are the proposed trait obligations, exhaustive recovery decisions and extensible diagnostics ready to support across revisions? Which source and CHSS commitments are ready to approve? Define initial versioned fixtures, migration/resource limits and the compatibility policy before release; retain released-schema fixtures thereafter. Cross-format round trips qualify a later selected adapter, not an obligation to implement another format before core stability.
 
 The roadmap selects VST3 as the next deployment target. Which projection and host/platform matrix can we maintain? Use a bounded probe to compare wrapper and native routes before adopting either. Editor attachment/toolkits, devices/standalone, further formats, graphs/PDC, hosting, and media/offline job infrastructure still require separate scope decisions. Their boundaries must preserve the existing semantic authority.
 

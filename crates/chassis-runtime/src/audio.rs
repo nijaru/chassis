@@ -670,6 +670,7 @@ impl ResolvedAudioIoConfiguration {
 
 /// Invalid process-time endpoint relative to one active audio configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AudioEndpointError {
     /// The stereo in-place entry requires only a main stereo input and output.
     NotStereoEffect,

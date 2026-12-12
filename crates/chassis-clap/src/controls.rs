@@ -45,6 +45,10 @@ use queue::{ControlNotice, NotificationQueue};
 /// callbacks can be requested explicitly through [`ClapControls::request_callback`].
 /// Host scheduling has no fixed latency guarantee.
 pub trait ClapController<C: Component>: Sized + 'static {
+    /// Product setup failure, converted to a host error on the main thread.
+    /// Use [`std::convert::Infallible`] for infallible construction.
+    type InitError: std::error::Error + 'static;
+
     /// Essential notification capacity, including reserved future End records.
     ///
     /// An enabled controller needs at least three records for one discrete edit.
@@ -61,7 +65,7 @@ pub trait ClapController<C: Component>: Sized + 'static {
     ///
     /// # Errors
     /// Return a setup error without publishing a partially initialized controller.
-    fn new(component: &C) -> Result<Self, PluginError>;
+    fn new(component: &C) -> Result<Self, Self::InitError>;
 
     /// Service product intent using a scoped, main-thread-only capability.
     ///
@@ -75,9 +79,11 @@ pub trait ClapController<C: Component>: Sized + 'static {
 pub struct NoController;
 
 impl<C: Component> ClapController<C> for NoController {
+    type InitError = std::convert::Infallible;
+
     const MAX_PENDING_NOTIFICATIONS: u32 = 0;
 
-    fn new(_component: &C) -> Result<Self, PluginError> {
+    fn new(_component: &C) -> Result<Self, Self::InitError> {
         Ok(Self)
     }
     fn on_main_thread(&mut self, _controls: &mut ClapControls<'_>) {}

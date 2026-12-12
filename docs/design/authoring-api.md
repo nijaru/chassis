@@ -268,13 +268,28 @@ Use `InstanceRuntime::controls()` for headless local begin/change/end or discret
 Select an optional controller separately from component semantics and sample precision:
 
 ```rust,ignore
-use chassis_clap::{F32AndF64, SingleComponentEntry};
+use chassis_clap::{ClapController, ClapControls, F32AndF64, SingleComponentEntry, clack_export_entry};
 
-type ProductEntry = SingleComponentEntry<MyComponent, F32AndF64, MyController>;
-// Export ProductEntry through the existing CLAP entry macro.
+// MyExport implements ClapExport with type Component = MyComponent.
+struct MyController;
+
+impl ClapController<MyComponent> for MyController {
+    type InitError = std::convert::Infallible;
+    const MAX_PENDING_NOTIFICATIONS: u32 = 3;
+
+    fn new(_: &MyComponent) -> Result<Self, Self::InitError> {
+        Ok(Self)
+    }
+
+    fn on_main_thread(&mut self, controls: &mut ClapControls<'_>) {
+        // Service pending product intent here.
+    }
+}
+
+clack_export_entry!(SingleComponentEntry<MyExport, F32AndF64, MyController>);
 ```
 
-Implement `ClapController<MyComponent>` with `MAX_PENDING_NOTIFICATIONS`, optionally `MAX_DELIVERIES_PER_CALLBACK`, `new(&MyComponent)` and `on_main_thread(&mut ClapControls)`. Construction is once per instance, not per activation; the scoped context cannot escape or move to a worker. The default third argument is `NoController`, which provisions no controller/gesture/outbox storage. An enabled controller needs capacity at least three and a positive delivery bound.
+The first entry argument is the export, not the component. The controller implements `ClapController` for that export's component. For fallible setup, choose a product `InitError: std::error::Error + 'static`. The adapter converts it on the main thread and fails initialization before requesting service. No direct Clack dependency is needed. Construction is once per instance, not per activation; the scoped context cannot escape or move to a worker. The default third argument is `NoController`, which provisions no controller/gesture/outbox storage. An enabled controller needs capacity at least three and a positive delivery bound. `MAX_DELIVERIES_PER_CALLBACK` defaults to `MAX_PENDING_NOTIFICATIONS`.
 
 In the callback, resolve a stable key with `parameter_index`, read `observe`, and submit `begin` / `change` / `end` or a discrete `edit`. Use core `ControlValue::{Plain, Normalized}` and retain opaque tokens in controller-owned state. Success accepts canonical desired state and ordered history, not host receipt. Handle `Full` and `Busy` without losing pending product intent; `request_callback` asks for a future main-thread turn, not a deadline. `HostUnavailable`, invalid values/tokens and terminal instance faults are explicit errors. End/`close` use reserved closure credits, including after a successful load has made a token stale. Never deliver duplicate core notification effects yourself.
 

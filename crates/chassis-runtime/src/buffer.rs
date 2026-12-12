@@ -497,6 +497,7 @@ impl std::error::Error for ChannelBufferError {}
 
 /// Invalid convenience access for a channel relationship.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BufferAccessError {
     /// A manually constructed slice exceeds the process frame domain.
     FrameCountTooLarge,

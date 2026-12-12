@@ -13,7 +13,11 @@ Start with [embedded gain](../../crates/chassis-runtime/examples/embedded_gain.r
 
 ## Rust source boundary
 
-Review the public Rust API of both crates, including re-exports, trait obligations, error enums and feature-dependent items. The proposed default is to cover all public items, not just those used by the examples. Before approval, remove or explicitly isolate any public implementation detail that cannot carry that commitment. In particular, review the Clack-facing `ChassisPlugin`, `ChassisShared`, `ChassisMainThread` and `ChassisAudioProcessor` types separately from the supported export recipe. Public visibility alone does not establish a supported way to drive the adapter directly.
+The candidate covers the public API of both crates, including re-exports, trait obligations, errors and feature-dependent items. The CLAP entry exposes two precision choices. The plugin marker and shared, main-thread and audio-thread implementations are private. Use the entry macro, not a second Clack dependency. The macro and the entry's implementation of Clack's `Entry` trait are integration points; replacing Clack still requires a downstream build and format qualification.
+
+**Implementor contracts.** The runtime extension points are `Component`, `Processor`, `Process<S>`, `FloatMapping`, `ParameterControlPolicy`, `StateMigration`, `PreparedProcessor`, `PreparedStateProcessor`, `ProcessBufferSource`, `MidiEventSource` and `EventSink`. The adapter adds `ClapExport` and `ClapController`. Treat new required members, tighter bounds and changes to callback obligations as breaking. A CLAP processor must be `Send + 'static` and implement the requested sample precisions. Its component and controller need not move to audio.
+
+**Error matching.** Keep the outer recovery decisions exhaustive: callers must distinguish a rejected block from a failed processor, backpressure from a closed publisher, and a refused edit from a faulted instance. The extensible diagnostics are `AudioEndpointError`, `ProcessBlockError`, `BufferAccessError` and `ProcessError`. Match those with a fallback that preserves the enclosing failure. A new reason for processor failure must never cause a caller to resume damaged DSP. Adding a variant to any remaining exhaustive enum requires a source compatibility review.
 
 | Area | What a consumer should be able to rely on |
 | --- | --- |
