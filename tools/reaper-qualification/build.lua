@@ -197,6 +197,9 @@ local function build()
 end
 
 local function open_project(name)
+  local _, current = r.EnumProjects(-1, '')
+  assert((current == '' and r.IsProjectDirty(0) == 0) or current:sub(1, #dir + 1) == dir .. '/',
+    'Refusing to replace a project outside the test directory')
   local path = dir .. '/' .. name .. '.rpp'
   r.Main_openProject('noprompt:' .. path)
   local _, loaded = r.EnumProjects(-1, '')
@@ -207,7 +210,18 @@ next_job = checked(function()
   local err
   case, err = jobs:read('*l')
   assert(not err, err)
-  if not case then quit('OK'); return end
+  if not case then
+    -- Live restart edits leave the last project dirty. Reload the disposable
+    -- baseline instead of quitting with unsaved changes or altering save prefs.
+    open_project('empty')
+    r.defer(checked(function()
+      assert(r.CountTracks(0) == 0 and r.IsProjectDirty(0) == 0,
+        'Expected a clean temporary project before quitting')
+      report:write('Clean project before quit\n')
+      quit('OK')
+    end))
+    return
+  end
   report:write(case, '\n')
   assert(r.GetPlayState() == 0, 'Previous project still playing')
   if phase == 'build' then
