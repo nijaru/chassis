@@ -71,7 +71,7 @@ fn render(
     let mut main = [[1.0_f64; 4]; 2];
     let mut side = [[0.0_f64; 4]; 2];
     let mut outputs = [[-99.0_f64; 4]; 2];
-    let mut inputs = AudioPorts::with_capacity(4, 2);
+    let mut inputs = crate::inputs::StereoInputs::new();
     let mut ports = AudioPorts::with_capacity(2, 1);
     let audio = inputs.with_input_buffers([
         AudioPortBuffer {

@@ -2,6 +2,9 @@
 
 //! In-process CLAP host qualification for adapter realtime and lifecycle behavior.
 
+#[path = "support/inputs.rs"]
+mod inputs;
+
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -347,7 +350,7 @@ fn measure_f32_adapter_path(
     }
     let mut sidechain_inputs = [vec![0.0_f32; 64], vec![0.0_f32; 64]];
     let mut outputs = [vec![0.0_f32; 64], vec![0.0_f32; 64]];
-    let mut input_ports = AudioPorts::with_capacity(4, 2);
+    let mut input_ports = crate::inputs::StereoInputs::new();
     let mut output_ports = AudioPorts::with_capacity(2, 1);
     {
         let input_audio = input_ports.with_input_buffers([
@@ -423,7 +426,7 @@ fn measure_f64_adapter_path(
     }
     let mut sidechain_inputs = [vec![0.0_f64; 64], vec![0.0_f64; 64]];
     let mut outputs = [vec![0.0_f64; 64], vec![0.0_f64; 64]];
-    let mut input_ports = AudioPorts::with_capacity(4, 2);
+    let mut input_ports = crate::inputs::StereoInputs::new();
     let mut output_ports = AudioPorts::with_capacity(2, 1);
     {
         let input_audio = input_ports.with_input_buffers([

@@ -1,6 +1,9 @@
 #![allow(unsafe_code)]
 //! Actual-entry resource-backed complete state, including an in-flight DSP load.
 
+#[path = "support/inputs.rs"]
+mod inputs;
+
 use chassis_clap::{ClapExport, SingleComponentEntry};
 use chassis_runtime::{
     modulation::GlobalFloatModulation,
@@ -314,7 +317,7 @@ fn run(
     let mut main = [[0.0_f32; 4]; 2];
     let mut side = [[0.0_f32; 4]; 2];
     let mut outputs = [[0.0_f32; 4]; 2];
-    let mut inputs = AudioPorts::with_capacity(4, 2);
+    let mut inputs = crate::inputs::StereoInputs::new();
     let mut ports = AudioPorts::with_capacity(2, 1);
     let audio = inputs.with_input_buffers([
         AudioPortBuffer {

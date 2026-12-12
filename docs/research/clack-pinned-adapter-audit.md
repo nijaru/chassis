@@ -85,6 +85,12 @@ The host must supply valid live descriptor arrays and readable pointer tables, c
 
 Current in-process tests cover mapped main + sidechain topology, f32/f64 paths, minimum/maximum frame bounds, configured maximum parameter-event load, and allocation/deallocation across the complete adapter callback path.
 
+### Multi-port test host
+
+At `f42feb8`, strict-provenance Miri (Stacked Borrows, `4d56d8a174`) rejected the first table read in `offline_and_clap_match_a_partitioned_trim_trajectory_and_state`. The pinned **host** helper `AudioPorts::with_input_buffers` takes a fresh mutable slice of its pointer vector for each port. Building the sidechain table invalidated the earlier main table pointer before the plug-in ran. Reserving all four slots avoided reallocation but not the second borrow.
+
+The [test host](../../crates/chassis-clap/tests/support/inputs.rs) now builds one table per `AudioPorts` and copies only the descriptors into a contiguous pair. Both owners and the sample loans outlive the call. Use this helper for main + sidechain tests; do not infer multi-port safety from a single-port pass. This changes neither the pinned dependency nor the shipping plug-in boundary.
+
 ## Current semantic mapping
 
 Current native CLAP projection is:

@@ -1,6 +1,9 @@
 #![allow(unsafe_code)]
 //! Exercise the actual exported fixture, not a duplicate delay processor.
 
+#[path = "support/inputs.rs"]
+mod inputs;
+
 use clack_extensions::tail::{PluginTail, TailLength};
 use clack_host::prelude::*;
 use std::{
@@ -54,7 +57,7 @@ fn process(processor: &mut StartedPluginAudioProcessor<Host>, input: [f32; 17]) 
     let mut inputs = [input; 2];
     let mut sidechain = [[0.0; 17]; 2];
     let mut outputs = [[0.0; 17]; 2];
-    let mut input_ports = AudioPorts::with_capacity(4, 2);
+    let mut input_ports = crate::inputs::StereoInputs::new();
     let mut output_ports = AudioPorts::with_capacity(2, 1);
     let input_audio = input_ports.with_input_buffers([
         AudioPortBuffer {

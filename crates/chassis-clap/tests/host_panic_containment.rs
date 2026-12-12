@@ -1,5 +1,8 @@
 //! In-process CLAP proof that product panics are contained at the Clack FFI boundary.
 
+#[path = "support/inputs.rs"]
+mod inputs;
+
 use std::{
     convert::Infallible,
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
@@ -392,7 +395,7 @@ fn process_panic_becomes_host_processing_failure_and_deactivates_cleanly() {
     let mut main_inputs = [vec![0.0_f32; 64], vec![0.0_f32; 64]];
     let mut sidechain_inputs = [vec![0.0_f32; 64], vec![0.0_f32; 64]];
     let mut outputs = [vec![0.0_f32; 64], vec![0.0_f32; 64]];
-    let mut input_ports = AudioPorts::with_capacity(4, 2);
+    let mut input_ports = crate::inputs::StereoInputs::new();
     let mut output_ports = AudioPorts::with_capacity(2, 1);
     let input_audio = input_ports.with_input_buffers([
         AudioPortBuffer {

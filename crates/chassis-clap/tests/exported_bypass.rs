@@ -1,6 +1,9 @@
 #![allow(unsafe_code)]
 //! Actual exported gain fixture: timed bypass, state, both precisions, callback bounds.
 
+#[path = "support/inputs.rs"]
+mod inputs;
+
 use chassis_conformance_dsp::{ConformanceEffect, ConformanceProcessor};
 use chassis_runtime::{
     audio::{DEFAULT_EFFECT_CONFIGURATION, MAIN_INPUT, MAIN_OUTPUT},
@@ -146,7 +149,7 @@ macro_rules! renderer {
             let mut inputs = [[0.0 as $sample; 8]; 4];
             inputs[0][..frames].copy_from_slice(left);
             inputs[1][..frames].copy_from_slice(right);
-            let mut input_ports = AudioPorts::with_capacity(4, 2);
+            let mut input_ports = crate::inputs::StereoInputs::new();
             let mut output_ports = AudioPorts::with_capacity(2, 1);
             let (main, side) = inputs.split_at_mut(2);
             let input = input_ports.with_input_buffers([main, side].map(|channels| {

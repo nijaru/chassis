@@ -1,5 +1,8 @@
 //! In-process CLAP host coverage for process frame-count bounds.
 
+#[path = "support/inputs.rs"]
+mod inputs;
+
 use std::convert::Infallible;
 
 use chassis_clap::{ClapExport, SingleComponentEntry};
@@ -118,7 +121,7 @@ fn process_frames(
     let mut main_inputs = [vec![1.0_f32; frame_count], vec![1.0_f32; frame_count]];
     let mut sidechain_inputs = [vec![0.0_f32; frame_count], vec![0.0_f32; frame_count]];
     let mut outputs = [vec![0.0_f32; frame_count], vec![0.0_f32; frame_count]];
-    let mut input_ports = AudioPorts::with_capacity(4, 2);
+    let mut input_ports = crate::inputs::StereoInputs::new();
     let mut output_ports = AudioPorts::with_capacity(2, 1);
     let input_audio = input_ports.with_input_buffers([
         AudioPortBuffer {

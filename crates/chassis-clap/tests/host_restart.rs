@@ -1,5 +1,8 @@
 //! In-process proof of bounded restart requests and durable parameter publication.
 
+#[path = "support/inputs.rs"]
+mod inputs;
+
 use chassis_runtime::parameters::{ParameterDescriptor, ParameterStore, ParameterValue};
 use clack_host::events::event_types::ParamValueEvent;
 use std::{
@@ -201,7 +204,7 @@ fn process_impulse(
     }
     let mut sidechain_inputs = [vec![0.0_f32; frame_count], vec![0.0_f32; frame_count]];
     let mut outputs = [vec![0.0_f32; frame_count], vec![0.0_f32; frame_count]];
-    let mut input_ports = AudioPorts::with_capacity(4, 2);
+    let mut input_ports = crate::inputs::StereoInputs::new();
     let mut output_ports = AudioPorts::with_capacity(2, 1);
     {
         let input_audio = input_ports.with_input_buffers([
