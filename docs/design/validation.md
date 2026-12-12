@@ -23,10 +23,10 @@ The [candidate SDK baseline](sdk-baseline.md) defines the proposed support matri
 | --- | --- | --- |
 | Rust and deployment | At `0ad9fc0`, [Rust CI](https://github.com/nijaru/chassis/actions/runs/48900374891) passed all seven jobs. [CLAP Conformance](https://github.com/nijaru/chassis/actions/runs/48900374839) passed on macOS arm64, Linux x86-64 GNU and Windows x86-64 MSVC with Rust 1.98.0, including independent Cargo consumers, four native packages and bounded fuzzing. | No validator failures, but see timing warnings below. CI does not run a DAW. The native unload probe runs on Linux and macOS only. |
 | Consumer upgrades | The [local Git rehearsal](#sdk-upgrade-rehearsal) built unchanged `9343dc2` consumers against `a039d99` and reopened state. The [historical CHSS fixture](#historical-chss-restore-and-bounded-fuzz--2026-11-30) covers a separate component migration. | The fixtures do not exercise every public Rust item, every pre-alpha state version or an old DAW session. |
-| Realtime and portability | [Allocation and cost checks](#realtime-allocation-and-performance) cover specific workloads. The [differential gate](#cross-format-differential-gate) includes direct, CLAP, VST3 probe and silent device paths. | The sample-map revision has no refreshed matched performance comparison. No callback deadline or production device claim. |
+| Realtime and portability | [Allocation and cost checks](#realtime-allocation-and-performance) cover specific workloads. The [differential gate](#cross-format-differential-gate) includes direct, CLAP, VST3 probe and silent device paths. | [Matched checks](#callback-costs-at-7a9474e) cover useful DSP and two packaged fixtures. No callback deadline or production device claim. |
 | Production host | [REAPER 7.86 on macOS arm64](#host-matrix) exercised automation, active save, reopen, PDC and two kinds of restart on earlier revisions. | Not refreshed for the stereo and sample-map changes. No other production host is proposed. |
 
-The `0ad9fc0` validator reported denormal-input timing warnings on Linux for the conformance effect (4.80×), delay probe (2.22×) and external effect (6.80×), and on macOS for the external effect (2.48×). These ratios compare denormal and ordinary input within a validator run, not two SDK revisions. Recheck the affected workloads under controlled conditions before drawing performance conclusions.
+The `0ad9fc0` validator reported denormal-input timing warnings on Linux for the conformance effect (4.80×), delay probe (2.22×) and external effect (6.80×), and on macOS for the external effect (2.48×). These ratios compare denormal and ordinary input within a validator run, not two SDK revisions. [Isolated timings](#callback-costs-at-7a9474e) found both validator input-generation cost and a real, CPU-dependent trim cost.
 
 ### Public Rust surface — `eda5478`
 
@@ -689,6 +689,39 @@ At 64 events with shared evaluation, the focused 128-frame CLAP p50 ranges were 
 The actionable result is to share effective controls when linked channels use the same trajectories. At 128 frames/64 events, this reduced full `f32` CLAP time by about 1.7× for stereo and 5.3× for eight channels versus independent bundles. Cloning a cursor does not share its mixed-event scan or value evaluation. Independent traversals still need independent cursors; these measurements do not select a universal DSP traversal order or justify a new indexing/span API.
 
 CLAP-minus-runtime time includes raw pointer/alias mapping, event normalization and publication, not an isolated alias-classifier cost. Classification remains bounded O(writable channels × descriptors), quadratic for growing matched I/O; the eight-channel case is not an arbitrary-scale guarantee. These local results establish neither cross-framework superiority, a callback deadline, denormal performance, nor production-host behavior.
+
+### Callback costs at `7a9474e`
+
+**The validator ratio is not a callback ratio.** On the Intel machine, the delay probe triggered warnings on every run even though its callback took about the same time with either input. The trim effect had a separate, reproducible cost multiplying subnormal samples. Neither Mac fixture reproduced a twofold slowdown in isolation.
+
+Release packages built with Rust 1.98.0 / LLVM 22.1.8, thin LTO, 16 codegen units, no custom Rust flags or floating-point mode changes. Serial runs without competing builds on Mac15,9 (M3 Max, macOS 26.7.3 25G342, AC, no REAPER) and i9-13900KF (Fedora 44, Linux 7.3.8 x86-64, `taskset -c 2`). No VM or Windows timing comparison.
+
+The [pinned test](https://github.com/free-audio/clap-validator/blob/b2f1d9b79b1d264a5747f46707d72b1aa40a02ef/src/tests/plugin_instance/processing.rs#L135-L240) times ordinary input first, then tiny input. Each interval includes audio-thread setup, activation, random input generation, 50 process calls and buffer checks. It warns above 2×. Ran `validate -t '^process-audio-denormals$' --json` with the repository patches in 50 fresh invocations per package and machine. The first result column counts warnings and gives reported ratios; the remaining columns isolate the packaged CLAP process call in **µs per stereo block**.
+
+| Machine / fixture | Validator | Ordinary | Subnormal | Silence | Paired subnormal / ordinary |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M3 Max / trim | 0/50 | 4.76–4.89 | 4.74–4.90 | 4.78–4.92 | 0.99–1.01× |
+| M3 Max / delay | 0/50 | 1.03–1.09 | 1.30–1.35 | 1.04–1.10 | 1.21–1.29× |
+| i9 / trim | 50/50, 6.91–7.62× | 4.99–5.28 | 32.60–32.61 | 5.13–5.22 | 6.18–6.55× |
+| i9 / delay | 50/50, 6.32–7.34× | 1.77–1.78 | 1.74–1.75 | 1.77 | 0.98–0.99× |
+
+For isolation, a disposable build of the same validator timed only the call in `PluginAudioThread::process` with `Instant`. One activation per run, 44.1 kHz, 512 frames, separate f32 buffers, no events. Rotate three fixed blocks: signed white noise, signed nonzero subnormals with even mantissas, and silence. Check output bits against half gain or a 64-frame delay with subnormal cleanup, excluding the delay's first 64 carry-in samples per switch. After one warm-up rotation, collect 24 rotations, discarding two settling calls before each 128-call mean. Ranges span four runs' medians of those means and of within-rotation ratios, alternating fixture order. These are not individual callback tails.
+
+Separately timing the validator's random fills before copying the fixed inputs gave **1.69–1.70 µs ordinary versus 48.56–48.60 µs tiny** on the i9, roughly 1.7–1.8 µs for either on the Mac. This explains why a delay that only swaps and cleans samples can warn on Linux. It does not identify the cause of individual hosted or concurrent Mac warnings. The external package shares the trim implementation but was not timed separately.
+
+**Rejected experiment.** The [trim fixture](../../examples/clap-conformance/dsp/src/lib.rs) multiplies before flushing. With gain bounded to [0, 1], a disposable f32 variant handled subnormal inputs in integer mantissa units, using f64 to distinguish products rounding to signed zero from those flushed to positive zero. Signed boundary checks passed on both machines. In six alternating before/after pairs, i9 subnormal medians fell from 32.59–32.66 to 5.98–6.32 µs, but ordinary input rose from 4.99–5.42 to 5.94–6.38 µs. Mac ordinary input also rose (4.79–4.97 to 5.07–5.95 µs). The i9 validator still warned 20/20 times with the variant. Keep the simpler DSP; do not pay this cost on ordinary audio or change host floating-point policy. Products with sustained subnormal data need their own measurements.
+
+**Useful DSP and controls.** Rebuilt the unchanged benchmark above at `9343dc2` and `7a9474e` on the same Mac, old/new/new/old. All 228 equivalence checks passed in each run. Comparing each case's two-run mean batch p50, median changes were −0.32% bare, −0.60% runtime and −1.05% CLAP. Absolute repeat differences relative to the first run (median/p95) were 1.93%/4.39% old and 1.41%/3.35% new. No broad regression or speedup is established.
+
+128-frame stereo with stereo sidechain, separate buffers, **µs per callback**, old → new, averaging both precisions and runs:
+
+| Events | Shared runtime | Shared CLAP | Independent runtime | Independent CLAP |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 1.469 → 1.463 | 1.566 → 1.551 | 2.733 → 2.694 | 2.825 → 2.794 |
+| 12 | 1.584 → 1.582 | 1.844 → 1.831 | 2.866 → 2.869 | 3.150 → 3.125 |
+| 64 | 1.894 → 1.904 | 2.703 → 2.697 | 3.180 → 3.171 | 4.090 → 3.944 |
+
+This matrix measures the three-control workload, not an isolated speedup from the sample-map helper or a hard realtime deadline.
 
 ### M4 matched performance check — 2026-11-30
 
