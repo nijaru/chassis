@@ -28,6 +28,14 @@ The [candidate SDK baseline](sdk-baseline.md) defines the proposed support matri
 
 The `0ad9fc0` validator reported denormal-input timing warnings on Linux for the conformance effect (4.80×), delay probe (2.22×) and external effect (6.80×), and on macOS for the external effect (2.48×). These ratios compare denormal and ordinary input within a validator run, not two SDK revisions. Recheck the affected workloads under controlled conditions before drawing performance conclusions.
 
+### Public Rust surface — `eda5478`
+
+On macOS arm64, default and all-feature rustdoc showed both precision-specific entry implementations without private plugin or thread types in their bounds. Rust 1.98.0 accepted both crates with `unreachable_pub`, `unnameable_types`, `private_bounds` and `private_interfaces` denied. A separate Cargo root used only `chassis-clap` and `chassis-conformance-dsp` from the local Git pin to build the [controller example](authoring-api.md#clap-product-controller) with `Infallible`. The [actual-entry test](../../crates/chassis-clap/tests/host_product_controls.rs) separately rejects a fallible controller's setup without requesting a callback or flush.
+
+The unchanged `44dde42` consumer restored its saved state and passed 35 validator tests against `eda5478`. It does not implement a controller or exhaustively match the four [extensible diagnostics](sdk-baseline.md#rust-source-boundary). Those callers need source changes: define `ClapController::InitError` and add fallback match arms respectively. There is no CHSS change.
+
+All four native packages passed pinned validation and five-second fuzzing. The delay probe and separate controller export had denormal timing warnings (2.21× and 2.01× respectively) during concurrent checks. These are not controlled performance measurements. No DAW was rerun.
+
 ### Bound definitions — 2026-11-30
 
 A separate Cargo root at `68eb3e8` reproduced a load accepted by one definition and later rejected by the original at activation. The two schemas were equal. At `c4db99a`, the runtime rejects a different binding for typed or byte loads, activation, and persisted-resource preparation. A failed request leaves an outstanding valid packet adoptable. The CLAP actual-entry test uses an `Rc`-owning definition and counts one construction and one schema capture through init, load, and reactivation. Replacing the runtime identity check with schema equality or restoring a second CLAP definition makes the corresponding regression fail.
