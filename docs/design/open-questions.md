@@ -6,9 +6,10 @@ This file owns unresolved decisions, not implemented inventories or a second roa
 
 Use the [consumer probes](../next-runtime-slice.md) to answer these questions. A successful caller can close a question without a new API.
 
-- Can a batch analyzer and a streaming meter share sample operations without depending on process-block lifetimes or inventing component identities?
+- Can a caller prepare a latency-changing replacement activation for a stateful component without displacing the active plan, losing held modulation or normalized provenance, or breaking instance-bound control tokens?
 - Can a caller assemble different processor types and repeat an instance definition without losing typed controls, state isolation, bounded failure handling or explicit teardown? Where, if anywhere, must dispatch become dynamic?
 - Which clients need machine-readable units beyond a typed range and product text policy? Which time conversions need more than caller-owned sample indices? Neither question presupposes a universal vocabulary.
+- (Phase 2) When two real callers share sample/measurement operations, do ordinary Rust slices suffice or does a shared foundation outside process-block lifetimes earn maintenance?
 
 ## Prepared data and background-work lifetime
 
@@ -26,6 +27,6 @@ Additional event targeting, portable activity/sleep hints, larger observation st
 
 The [candidate SDK baseline](sdk-baseline.md) proposes a compiler, targets, host scenarios and public surface. Are the proposed trait obligations, exhaustive recovery decisions and extensible diagnostics ready to support across revisions? Which source and CHSS commitments are ready to approve? Define initial versioned fixtures, migration/resource limits and the compatibility policy before release; retain released-schema fixtures thereafter. Cross-format round trips qualify a later selected adapter, not an obligation to implement another format before core stability.
 
-The roadmap selects VST3 as the next deployment target. Which projection and host/platform matrix can we maintain? Use a bounded probe to compare wrapper and native routes before adopting either. Editor attachment/toolkits, devices/standalone, further formats, graphs/PDC, hosting, and media/offline job infrastructure still require separate scope decisions. Their boundaries must preserve the existing semantic authority.
+The roadmap selects VST3 as the next deployment target. The [wrapper screen](../research/vst3-wrapper-screen.md) and [native probes](validation.md#cross-format-differential-gate) inform the projection choice; which native implementation, dependency/packaging route and host/platform matrix can we maintain? Editor attachment/toolkits, devices/standalone, further formats, graphs/PDC, hosting, and media/offline job infrastructure still require separate scope decisions. Their boundaries must preserve the existing semantic authority.
 
 Before a stable support claim, settle the supported API/platform/format/feature matrix, compiler/version/state policy, production-host evidence and known limits. Version milestones, publication, and commercial/contribution terms remain separate explicit decisions. Do not choose a future crate graph as a substitute for a scope and ownership decision.

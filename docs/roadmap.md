@@ -75,7 +75,7 @@ Required slices:
 Required slices:
 
 - **Integrated authoring and costs:** consolidate evidence across the effect, instrument, event-only and resource-backed cases; remove superseded APIs and resolve measured ergonomic/execution-cost problems.
-- **Consumer review:** exercise independent analysis, a partitioned offline edit and a caller-assembled heterogeneous chain. Check whether the proposed public surface forces avoidable dependencies or prevents correct execution. Resolve core blockers before accepting the baseline; the surrounding services need not ship.
+- **Consumer review:** exercise a partitioned offline edit and a caller-assembled heterogeneous chain. Check whether the proposed public surface forces avoidable dependencies or prevents correct execution. Resolve core blockers before accepting the baseline; standalone analysis kernels and other Phase 2 services need not ship.
 - **Deployment and host qualification:** complete current Rust/dependency and relevant allocation/concurrency/unsafe checks, CLAP packaging/validator/fuzz, and the supported real-host scenarios.
 - **Compatibility review:** settle the supported API/features/platforms, compiler policy, error/resource limits, state fixtures/migrations and known exclusions.
 

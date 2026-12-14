@@ -1,6 +1,6 @@
 # Authoring API and Convention Model
 
-Status: explicit manual runtime/state/process APIs are implemented and pre-alpha. `ComponentSchema` + `InstanceRuntime<P>` are the semantic ownership model; direct coherent schema authority, dense process identities, owned audio/event metadata, whole-I/O policy, and schema-owned runtime state identity are implemented. Remaining initial work is core correctness, resource/control lifecycle, and workload-backed authoring ergonomics, not migration from proof-era APIs or completion of a broad application framework. [The roadmap](../roadmap.md) owns that boundary.
+Status: explicit manual runtime/state/process APIs are implemented and pre-alpha. `ComponentSchema`, `BoundComponent<C>` and `InstanceRuntime<P>` are the semantic ownership model; M1–M3 fixed-resource, control and prepared-resource slices have demonstrated exits, and M4 consumer/compatibility review is active. [The roadmap](../roadmap.md) owns the milestone boundary and later SDK layers.
 
 ## Goal
 
@@ -307,7 +307,7 @@ Native editor attachment, resize/scaling/focus, toolkit integration and editor t
 
 The core must remain usable without a stereo-plugin assumption. Its explicit paths support custom/multiple I/O configurations, event-only components, multibus/multi-output processing, opaque MIDI/SysEx/UMP, custom semantic state/migrations, and product-prepared activation resources.
 
-A caller can analyze a whole input, compute an envelope and then render sequentially. Use the actual frame count for both event validation and channel slices, including a short final block. Translate source positions to local offsets; for a normalized ramp crossing a boundary, supply the [source anchor](parameters-state.md#trajectory-portability-before-stabilization) rather than assuming the previous sample is the next block's first sample. See the [trim comparison](validation.md#cross-format-differential-gate).
+A caller can analyze a whole input, compute an envelope and then render sequentially. Use the actual frame count for both event validation and channel slices, including a short final block. Translate source positions to local offsets; for any ramp (`Linear` or `NormalizedLinear`) crossing a block boundary, supply the offset-zero value in the next block rather than assuming the previous block's last sample is the next block's first sample. Normalized ramps also require known [source provenance](parameters-state.md#trajectory-portability-before-stabilization) after a plain edit or state load. See the [trim comparison](validation.md#cross-format-differential-gate).
 
 A saved preset does not resume a delay line. To capture pending output, keep the same activation and process silence according to the [tail contract](runtime-services.md#tail). Decide separately how much latency to trim and when to stop. For a pure delay of N samples with a tail of N, feeding N silent samples and dropping the first N output samples preserves the original length.
 
