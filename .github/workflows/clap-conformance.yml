@@ -1,10 +1,13 @@
 name: CLAP Conformance
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    paths-ignore: ['**/*.md']
   workflow_dispatch:
+
+concurrency:
+  group: clap-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

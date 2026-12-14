@@ -3,8 +3,14 @@ name: Rust CI
 on:
   push:
     branches: [main]
+    paths-ignore: ['**/*.md']
   pull_request:
+    paths-ignore: ['**/*.md']
   workflow_dispatch:
+
+concurrency:
+  group: rust-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 permissions:
   contents: read
@@ -41,6 +47,7 @@ jobs:
       - name: Test device callback partitions without hardware
         run: cargo +1.98.0 test --release --locked --manifest-path tools/device-probe/Cargo.toml
       - name: Check VST3 restore against pinned SDK headers in a C++ host
+        if: github.event_name != 'push'
         timeout-minutes: 2
         run: RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-vst3-native-host.sh
       - name: Qualify the native prepared-resource unload fence
@@ -48,6 +55,7 @@ jobs:
         run: RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-prepared-unload.sh
 
   portable-test:
+    if: github.event_name != 'push'
     name: portable-test (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -94,6 +102,7 @@ jobs:
         run: cargo machete
 
   loom:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
