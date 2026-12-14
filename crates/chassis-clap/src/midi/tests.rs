@@ -59,7 +59,7 @@ fn ports() -> ClapEventPorts {
 #[test]
 fn mixed_admission_preserves_three_family_order_and_borrowed_payload_when_controls_are_withheld() {
     let ports = ports();
-    let parameters = ClapStateProjection::new(
+    let parameters = ClapStateProjection::for_test(
         &[ParameterDescriptor::float("level", "Level", 0.0, 1.0, 1.0).unwrap()],
         &[("level", 7)],
     )

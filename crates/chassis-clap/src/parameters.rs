@@ -1,13 +1,19 @@
-use std::{fmt, string::String, sync::Mutex, vec::Vec};
+use std::{
+    fmt,
+    string::String,
+    sync::{Arc, Mutex},
+    vec::Vec,
+};
 
 use chassis_runtime::{
     automation::{ParameterEvent, ParameterEventChange, ParameterEventValue},
     controls::{ControlError, ControlValue},
     parameters::{
-        ChoiceId, ChoiceIndex, ChoiceOption, ParameterControlError, ParameterDescriptor,
-        ParameterIndex, ParameterKind, ParameterStore, ParameterValue, ParameterValuesMut,
+        ChoiceIndex, ChoiceOption, ParameterControlError, ParameterDescriptor, ParameterIndex,
+        ParameterKind, ParameterStore, ParameterValue, ParameterValuesMut,
     },
-    runtime::ValidatedCustomState,
+    runtime::{BoundComponent, Component, StateExportError, ValidatedCustomState},
+    schema::ComponentSchema,
     state::StateValue,
 };
 use clack_plugin::{
@@ -30,15 +36,15 @@ pub(crate) use state::StateProjectionError;
 
 const EXACT_INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum ParameterMappingError {
+    Budget(StateExportError),
     MissingId(String),
     ExtraId(String),
     InvalidId(String),
     DuplicateId(u32),
-    ParameterIndexUnrepresentable(usize),
+    DuplicateKey(String),
     IntegerRangeNotRepresentable(String),
-    ChoiceCountNotRepresentable(String),
     ChoiceLabelsNotRepresentable(String),
 }
 
@@ -58,18 +64,14 @@ impl fmt::Display for ParameterMappingError {
                 write!(formatter, "parameter {parameter} has an invalid CLAP ID")
             }
             Self::DuplicateId(id) => write!(formatter, "CLAP parameter ID {id} is duplicated"),
-            Self::ParameterIndexUnrepresentable(index) => write!(
-                formatter,
-                "CLAP parameter index {index} cannot fit the Chassis runtime index"
-            ),
+            Self::DuplicateKey(key) => {
+                write!(formatter, "parameter {key} has multiple CLAP ID mappings")
+            }
             Self::IntegerRangeNotRepresentable(parameter) => write!(
                 formatter,
                 "integer parameter {parameter} exceeds the exactly representable CLAP range"
             ),
-            Self::ChoiceCountNotRepresentable(parameter) => write!(
-                formatter,
-                "choice parameter {parameter} has more options than CLAP plain values represent"
-            ),
+            Self::Budget(error) => error.fmt(formatter),
             Self::ChoiceLabelsNotRepresentable(parameter) => write!(
                 formatter,
                 "choice parameter {parameter} control text cannot round-trip through CLAP"
@@ -80,16 +82,21 @@ impl fmt::Display for ParameterMappingError {
 
 impl std::error::Error for ParameterMappingError {}
 
-#[derive(Debug, Clone)]
-pub(crate) struct ClapParameterBinding {
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ClapParameterBinding<'a> {
     index: ParameterIndex,
     id: ClapId,
-    descriptor: ParameterDescriptor,
+    descriptor: &'a ParameterDescriptor,
 }
 
-impl ClapParameterBinding {
-    pub(crate) fn index(&self) -> ParameterIndex {
-        self.index
+impl<'a> ClapParameterBinding<'a> {
+    fn new(position: usize, id: ClapId, descriptor: &'a ParameterDescriptor) -> Self {
+        let index = ParameterIndex::new(u32::try_from(position).expect("validated schema index"));
+        Self {
+            index,
+            id,
+            descriptor,
+        }
     }
 
     pub(crate) fn id(&self) -> ClapId {
@@ -97,16 +104,11 @@ impl ClapParameterBinding {
     }
 
     pub(crate) fn descriptor(&self) -> &ParameterDescriptor {
-        &self.descriptor
+        self.descriptor
     }
 
-    pub(crate) fn default_plain(&self) -> f64 {
-        match self.descriptor.kind() {
-            ParameterKind::Float { default, .. } => *default,
-            ParameterKind::Integer { default, .. } => integer_to_plain(*default),
-            ParameterKind::Boolean { default } => f64::from(u8::from(*default)),
-            ParameterKind::Choice { options, default } => choice_plain(options, default),
-        }
+    pub(crate) fn store_plain(&self, store: &ParameterStore) -> Option<f64> {
+        self.plain_value(store.get_event_value(self.index)?)
     }
 
     pub(crate) fn plain_range(&self) -> (f64, f64) {
@@ -232,23 +234,14 @@ fn integer_from_plain(value: f64) -> Option<i64> {
     Some(value as i64)
 }
 
-/// Dense option index of a schema's default choice.
-fn choice_plain(options: &[ChoiceOption], default: &ChoiceId) -> f64 {
-    options
-        .iter()
-        .position(|option| option.id() == default)
-        .map_or(0.0, |position| {
-            u32::try_from(position).map_or(0.0, f64::from)
-        })
-}
-
 /// Highest dense option index of a schema's choice set.
 fn choice_plain_max(options: &[ChoiceOption]) -> f64 {
     options
         .len()
         .checked_sub(1)
         .and_then(|last| u32::try_from(last).ok())
-        .map_or(0.0, f64::from)
+        .map(f64::from)
+        .expect("validated choice domain is nonempty and bounded by u32")
 }
 
 /// The option at one dense plain index, rejecting negative, fractional, or
@@ -263,117 +256,84 @@ fn choice_option(options: &[ChoiceOption], plain: f64) -> Option<&ChoiceOption> 
 }
 
 pub(crate) struct ClapStateProjection {
-    bindings: Vec<ClapParameterBinding>,
+    schema: Arc<ComponentSchema>,
+    ids: Vec<ClapId>,
     id_lookup: Vec<usize>,
-    key_lookup: Vec<usize>,
     publication: StatePublication,
     pub(crate) modulation: modulation::ModulationProjection,
     // The initial state is installed before the adapter is exposed to the host.
     // Only setup/state callers acquire this lock; callbacks see an atomic epoch.
-    custom: Mutex<Option<ValidatedCustomState>>,
+    custom: Mutex<ValidatedCustomState>,
     maximum_input_events: u32,
 }
 
 impl ClapStateProjection {
-    pub(crate) fn new(
-        descriptors: &[ParameterDescriptor],
+    pub(crate) fn new<C: Component>(
+        component: &BoundComponent<C>,
         mappings: &[(&str, u32)],
     ) -> Result<Self, ParameterMappingError> {
-        let mut bindings = Vec::with_capacity(descriptors.len());
-        for (index, descriptor) in descriptors.iter().enumerate() {
-            let parameter_index = ParameterIndex::new(
-                u32::try_from(index)
-                    .map_err(|_| ParameterMappingError::ParameterIndexUnrepresentable(index))?,
-            );
-            let Some((_, raw_id)) = mappings
-                .iter()
-                .find(|(key, _)| *key == descriptor.key().as_str())
-            else {
-                return Err(ParameterMappingError::MissingId(
-                    descriptor.key().as_str().to_owned(),
-                ));
-            };
-            let Some(id) = ClapId::from_raw(*raw_id) else {
-                return Err(ParameterMappingError::InvalidId(
-                    descriptor.key().as_str().to_owned(),
-                ));
-            };
-            match descriptor.kind() {
-                ParameterKind::Float { .. } | ParameterKind::Boolean { .. } => {}
-                ParameterKind::Integer {
-                    minimum, maximum, ..
-                } if *minimum >= -(1_i64 << 53) && *maximum <= (1_i64 << 53) => {}
-                ParameterKind::Integer { .. } => {
-                    return Err(ParameterMappingError::IntegerRangeNotRepresentable(
-                        descriptor.key().as_str().to_owned(),
-                    ));
-                }
-                ParameterKind::Choice { options, .. } if u32::try_from(options.len()).is_ok() => {}
-                ParameterKind::Choice { .. } => {
-                    return Err(ParameterMappingError::ChoiceCountNotRepresentable(
-                        descriptor.key().as_str().to_owned(),
-                    ));
-                }
+        let defaults = component.defaults();
+        defaults
+            .check_wire_budget(chassis_runtime::state::StateLimits::default())
+            .map_err(ParameterMappingError::Budget)?;
+        let schema = component.shared_schema();
+        let descriptors = schema.parameters();
+        let mut mapped = vec![None; descriptors.len()];
+        for &(key, raw) in mappings {
+            let index = schema
+                .parameter_index(key)
+                .ok_or_else(|| ParameterMappingError::ExtraId(key.to_owned()))?;
+            let position = usize::try_from(index.get()).expect("schema index fits usize");
+            let id = ClapId::from_raw(raw)
+                .ok_or_else(|| ParameterMappingError::InvalidId(key.to_owned()))?;
+            if mapped[position].replace(id).is_some() {
+                return Err(ParameterMappingError::DuplicateKey(key.to_owned()));
             }
-            let binding = ClapParameterBinding {
-                index: parameter_index,
-                id,
-                descriptor: descriptor.clone(),
-            };
+        }
+        let mut ids = Vec::with_capacity(descriptors.len());
+        let mut initial_values = Vec::with_capacity(descriptors.len());
+        for (descriptor, id) in descriptors.iter().zip(mapped) {
+            let id = id.ok_or_else(|| {
+                ParameterMappingError::MissingId(descriptor.key().as_str().to_owned())
+            })?;
+            if let ParameterKind::Integer {
+                minimum, maximum, ..
+            } = descriptor.kind()
+                && (*minimum < -(1_i64 << 53) || *maximum > (1_i64 << 53))
+            {
+                return Err(ParameterMappingError::IntegerRangeNotRepresentable(
+                    descriptor.key().as_str().to_owned(),
+                ));
+            }
+            let binding = ClapParameterBinding::new(ids.len(), id, descriptor);
             if !binding.choice_text_representable() {
                 return Err(ParameterMappingError::ChoiceLabelsNotRepresentable(
                     descriptor.key().as_str().to_owned(),
                 ));
             }
-            bindings.push(binding);
-        }
-
-        for (key, _) in mappings {
-            if !descriptors
-                .iter()
-                .any(|descriptor| descriptor.key().as_str() == *key)
-            {
-                return Err(ParameterMappingError::ExtraId((*key).to_owned()));
-            }
-        }
-        for (index, binding) in bindings.iter().enumerate() {
-            if bindings[..index]
-                .iter()
-                .any(|previous| previous.id == binding.id)
-            {
-                return Err(ParameterMappingError::DuplicateId(binding.id.get()));
-            }
-        }
-        if mappings.len() != descriptors.len() {
-            let key = descriptors.first().map_or_else(
-                || "mapping count".to_owned(),
-                |descriptor| descriptor.key().as_str().to_owned(),
+            ids.push(id);
+            initial_values.push(
+                binding
+                    .store_plain(defaults.parameters())
+                    .expect("representable bound default"),
             );
-            return Err(ParameterMappingError::MissingId(key));
         }
 
-        let mut id_lookup: Vec<_> = (0..bindings.len()).collect();
-        id_lookup.sort_unstable_by_key(|index| bindings[*index].id);
-        let mut key_lookup: Vec<_> = (0..bindings.len()).collect();
-        key_lookup.sort_unstable_by(|left, right| {
-            bindings[*left]
-                .descriptor
-                .key()
-                .cmp(bindings[*right].descriptor.key())
-        });
-        let initial_values: Vec<_> = bindings
-            .iter()
-            .map(ClapParameterBinding::default_plain)
-            .collect();
+        let mut id_lookup: Vec<_> = (0..ids.len()).collect();
+        id_lookup.sort_unstable_by_key(|index| ids[*index]);
+        for pair in id_lookup.windows(2) {
+            if ids[pair[0]] == ids[pair[1]] {
+                return Err(ParameterMappingError::DuplicateId(ids[pair[0]].get()));
+            }
+        }
 
-        let modulation = modulation::ModulationProjection::new(&bindings);
         Ok(Self {
-            modulation,
-            bindings,
+            modulation: modulation::ModulationProjection::new(descriptors),
+            schema,
+            ids,
             id_lookup,
-            key_lookup,
             publication: StatePublication::new(&initial_values),
-            custom: Mutex::new(None),
+            custom: Mutex::new(defaults.custom_state().clone()),
             maximum_input_events: 1024,
         })
     }
@@ -383,22 +343,31 @@ impl ClapStateProjection {
         self
     }
 
-    pub(crate) fn bindings(&self) -> &[ClapParameterBinding] {
-        &self.bindings
+    pub(crate) fn len(&self) -> usize {
+        self.ids.len()
     }
 
-    fn index_for_id(&self, id: ClapId) -> Option<usize> {
+    pub(crate) fn binding(&self, index: usize) -> ClapParameterBinding<'_> {
+        ClapParameterBinding::new(index, self.ids[index], &self.schema.parameters()[index])
+    }
+
+    fn bindings(&self) -> impl Iterator<Item = ClapParameterBinding<'_>> {
+        (0..self.len()).map(|index| self.binding(index))
+    }
+
+    pub(crate) fn index_for_id(&self, id: ClapId) -> Option<usize> {
         self.id_lookup
-            .binary_search_by_key(&id, |index| self.bindings[*index].id)
+            .binary_search_by_key(&id, |index| self.ids[*index])
             .ok()
             .map(|position| self.id_lookup[position])
     }
 
-    pub(crate) fn index_for_key(&self, key: &str) -> Option<usize> {
-        self.key_lookup
-            .binary_search_by(|index| self.bindings[*index].descriptor.key().as_str().cmp(key))
-            .ok()
-            .map(|position| self.key_lookup[position])
+    pub(crate) fn binding_for_id(&self, id: ClapId) -> Option<ClapParameterBinding<'_>> {
+        Some(self.binding(self.index_for_id(id)?))
+    }
+
+    pub(crate) fn parameter_index(&self, key: &str) -> Option<ParameterIndex> {
+        self.schema.parameter_index(key)
     }
 
     pub(crate) fn value_control(&self, index: usize) -> Result<f64, ParameterSyncError> {
@@ -424,7 +393,8 @@ impl ClapStateProjection {
     ) -> Result<ControlSnapshot, ControlError> {
         let binding = usize::try_from(parameter.get())
             .ok()
-            .and_then(|index| self.bindings.get(index))
+            .filter(|&index| index < self.len())
+            .map(|index| self.binding(index))
             .ok_or(ControlError::UnknownParameter(parameter))?;
         match value {
             ControlValue::Plain(value) => {
@@ -465,7 +435,7 @@ impl ClapStateProjection {
     ) -> Result<u64, ParameterSyncError> {
         let index = usize::try_from(parameter.get())
             .ok()
-            .filter(|index| *index < self.bindings.len())
+            .filter(|index| *index < self.len())
             .ok_or(ParameterSyncError::InvalidPublishedValue)?;
         self.publication
             .publish_control_value(index, value)
@@ -501,7 +471,8 @@ impl ClapStateProjection {
                 ParameterEventChange::Set(value) => {
                     let index = usize::try_from(event.parameter().get())
                         .expect("validated dense index fits usize");
-                    let plain = self.bindings[index]
+                    let plain = self
+                        .binding(index)
                         .plain_value(value)
                         .expect("normalized value belongs to this binding");
                     // No writer gate spans the next foreign input.get callback.
@@ -530,19 +501,17 @@ impl ClapStateProjection {
 
     #[cfg(test)]
     pub(crate) fn apply_plain_value(&self, id: ClapId, value: f64) -> bool {
-        let Some((index, value)) = self.validated_plain_value(id, value) else {
+        let Some(binding) = self.binding_for_id(id) else {
             return false;
         };
-        self.publish_control(self.bindings[index].index(), ControlSnapshot::plain(value))
+        let Some(plain) = binding
+            .event_value(value)
+            .and_then(|event| binding.plain_value(event))
+        else {
+            return false;
+        };
+        self.publish_control(binding.index, ControlSnapshot::plain(plain))
             .is_ok()
-    }
-
-    #[cfg(test)]
-    fn validated_plain_value(&self, id: ClapId, value: f64) -> Option<(usize, f64)> {
-        let index = self.index_for_id(id)?;
-        let value = self.bindings[index].normalize_host_plain(value)?;
-        self.bindings[index].process_value(value)?;
-        Some((index, value))
     }
 
     /// Synchronize one coherent generation, or keep the last values on contention.
@@ -573,8 +542,7 @@ impl ClapStateProjection {
             return Err(ParameterSyncError::CustomStateChanged);
         }
         if self
-            .bindings
-            .iter()
+            .bindings()
             .zip(scratch.iter().copied())
             .any(|(binding, value)| {
                 binding.process_value(value.plain).is_none()
@@ -587,16 +555,15 @@ impl ClapStateProjection {
         {
             return Err(ParameterSyncError::InvalidPublishedValue);
         }
-        for (binding, value) in self.bindings.iter().zip(scratch.iter().copied()) {
+        for (binding, value) in self.bindings().zip(scratch.iter().copied()) {
             if let Some(coordinate) = value.coordinate {
                 // Forward mapping is bounded realtime work by FloatMapping's
                 // author contract. Divergence is fatal, never a partial-store
                 // recovery promise; no inverse/presentation hook is invoked.
                 store
-                    .set_normalized_index(binding.index(), coordinate)
+                    .set_normalized_index(binding.index, coordinate)
                     .map_err(|_| ParameterSyncError::StoreRejected)?;
-                let Some(ParameterEventValue::Float(mapped)) =
-                    store.get_event_value(binding.index())
+                let Some(ParameterEventValue::Float(mapped)) = store.get_event_value(binding.index)
                 else {
                     return Err(ParameterSyncError::StoreRejected);
                 };
@@ -608,7 +575,7 @@ impl ClapStateProjection {
                     .process_value(value.plain)
                     .ok_or(ParameterSyncError::InvalidPublishedValue)?;
                 store
-                    .set_event_value(binding.index(), parameter)
+                    .set_event_value(binding.index, parameter)
                     .map_err(|_| ParameterSyncError::StoreRejected)?;
             }
         }
@@ -631,19 +598,16 @@ impl ClapStateProjection {
         let Some(generation) = expected_generation else {
             return Ok(None);
         };
-        for ((binding, target), changed) in
-            self.bindings.iter().zip(scratch.iter_mut()).zip(changed)
-        {
+        for ((binding, target), changed) in self.bindings().zip(scratch.iter_mut()).zip(changed) {
             if !changed {
                 continue;
             }
-            let plain = store
-                .get_event_value(binding.index())
-                .and_then(|value| binding.plain_value(value))
+            let plain = binding
+                .store_plain(store)
                 .ok_or(ParameterSyncError::StoreRejected)?;
             let coordinate = if matches!(binding.descriptor.kind(), ParameterKind::Float { .. }) {
                 store
-                    .normalized_coordinate(binding.index())
+                    .normalized_coordinate(binding.index)
                     .map_err(|_| ParameterSyncError::StoreRejected)?
             } else {
                 None
@@ -712,28 +676,23 @@ pub(crate) fn normalize_input_event(
         }
         _ => return Ok(None),
     };
-    let Some(index) = id.and_then(|id| state.index_for_id(id)) else {
+    let Some(binding) = id.and_then(|id| state.binding_for_id(id)) else {
         return Ok(None);
     };
     if !global {
         return Err("CLAP targeted parameter events are unsupported");
     }
-    let binding = &state.bindings[index];
     if is_modulation {
         binding
             .descriptor
             .validate_modulation_amount(value)
             .map_err(|_| "Invalid CLAP global modulation amount")?;
-        Ok(Some(ParameterEvent::modulation(
-            time,
-            binding.index(),
-            value,
-        )))
+        Ok(Some(ParameterEvent::modulation(time, binding.index, value)))
     } else {
         let value = binding
             .event_value(value)
             .ok_or("Invalid CLAP parameter value")?;
-        Ok(Some(ParameterEvent::set(time, binding.index(), value)))
+        Ok(Some(ParameterEvent::set(time, binding.index, value)))
     }
 }
 
@@ -743,7 +702,6 @@ mod tests {
     use chassis_runtime::{
         automation::{ParameterEventChange, ParameterEvents},
         parameters::{ChoiceId, ChoiceOption, ParameterDescriptor, ParameterStore, ParameterValue},
-        schema::{ComponentId, StateIdentity, StateSchemaVersion},
         state::{StateDocument, StateEntry, StateLimits},
     };
     use clack_plugin::events::Pckn;
@@ -776,7 +734,8 @@ mod tests {
                 .unwrap(),
             ParameterDescriptor::boolean("bypass", "Bypass", false).unwrap(),
         ];
-        let state = ClapStateProjection::new(&descriptors, &[("gain", 1), ("bypass", 2)]).unwrap();
+        let state =
+            ClapStateProjection::for_test(&descriptors, &[("gain", 1), ("bypass", 2)]).unwrap();
         let a = ParameterIndex::new(0);
         let b = ParameterIndex::new(1);
         assert!(matches!(
@@ -850,7 +809,8 @@ mod tests {
                 .unwrap(),
             ParameterDescriptor::boolean("bypass", "Bypass", false).unwrap(),
         ];
-        let state = ClapStateProjection::new(&descriptors, &[("gain", 1), ("bypass", 2)]).unwrap();
+        let state =
+            ClapStateProjection::for_test(&descriptors, &[("gain", 1), ("bypass", 2)]).unwrap();
         let a = ParameterIndex::new(0);
         let local = state
             .prepare_control(a, ControlValue::Normalized(0.25))
@@ -893,9 +853,11 @@ mod tests {
     #[test]
     fn pair_sync_prevalidates_all_inputs_and_rejects_mapper_disagreement() {
         let descriptors = descriptors();
-        let state =
-            ClapStateProjection::new(&descriptors, &[("gain", 1), ("steps", 2), ("bypass", 3)])
-                .unwrap();
+        let state = ClapStateProjection::for_test(
+            &descriptors,
+            &[("gain", 1), ("steps", 2), ("bypass", 3)],
+        )
+        .unwrap();
         let mut store = ParameterStore::new(&descriptors).unwrap();
         let mut scratch = [ControlSnapshot::plain(0.0); 3];
         // Deliberately corrupt private publication to model an internal bug.
@@ -977,13 +939,6 @@ mod tests {
         result
     }
 
-    fn state_identity() -> StateIdentity {
-        StateIdentity::new(
-            ComponentId::new("com.example.test").expect("semantic identity is valid"),
-            StateSchemaVersion::new(1),
-        )
-    }
-
     fn descriptors() -> Vec<ParameterDescriptor> {
         vec![
             ParameterDescriptor::float("gain", "Gain", 0.0, 1.0, 0.5)
@@ -997,11 +952,13 @@ mod tests {
 
     #[test]
     fn stepped_host_values_truncate_but_semantic_projection_stays_strict() {
-        let state =
-            ClapStateProjection::new(&descriptors(), &[("gain", 1), ("steps", 2), ("bypass", 3)])
-                .unwrap();
-        let integer = &state.bindings()[1];
-        let boolean = &state.bindings()[2];
+        let state = ClapStateProjection::for_test(
+            &descriptors(),
+            &[("gain", 1), ("steps", 2), ("bypass", 3)],
+        )
+        .unwrap();
+        let integer = state.binding(1);
+        let boolean = state.binding(2);
         for (plain, expected) in [
             (0.0, 0.0),
             (0.0101, 0.0),
@@ -1049,7 +1006,7 @@ mod tests {
     }
 
     #[test]
-    fn mapping_accepts_choices_and_requires_representable_option_counts() {
+    fn choice_metadata_and_host_values_use_dense_option_indices() {
         let choice = ParameterDescriptor::choice(
             "mode",
             "Mode",
@@ -1060,11 +1017,11 @@ mod tests {
             "warm",
         )
         .expect("choice parameter is valid");
-        let state =
-            ClapStateProjection::new(&[choice], &[("mode", 1)]).expect("choice parameters map");
-        let binding = &state.bindings()[0];
+        let state = ClapStateProjection::for_test(&[choice], &[("mode", 1)])
+            .expect("choice parameters map");
+        let binding = state.binding(0);
         assert_eq!(binding.plain_range(), (0.0, 1.0));
-        assert!((binding.default_plain() - 1.0).abs() <= f64::EPSILON);
+        assert!((state.value_control(0).unwrap() - 1.0).abs() <= f64::EPSILON);
         assert!(
             binding
                 .flags()
@@ -1077,19 +1034,26 @@ mod tests {
         );
         assert!(state.apply_plain_value(ClapId::new(1), 0.99));
         assert_eq!(state.value_control(0).unwrap().to_bits(), 0.0_f64.to_bits());
+    }
 
+    #[test]
+    fn host_ids_must_map_one_to_one_onto_the_schema() {
+        use ParameterMappingError::{DuplicateId, DuplicateKey, ExtraId, InvalidId, MissingId};
         let descriptors = descriptors();
-        assert!(matches!(
-            ClapStateProjection::new(
-                &descriptors,
-                &[("gain", u32::MAX), ("steps", 2), ("bypass", 3)]
-            ),
-            Err(ParameterMappingError::InvalidId(_))
-        ));
+        let project =
+            |mappings: &[(&str, u32)]| ClapStateProjection::for_test(&descriptors, mappings);
+        assert!(matches!(project(&[("gain", u32::MAX)]), Err(InvalidId(_))));
+        assert!(matches!(project(&[("other", 1)]), Err(ExtraId(_))));
         assert!(
-            ClapStateProjection::new(&descriptors, &[("gain", 1), ("steps", 2), ("bypass", 3)])
-                .is_ok()
+            matches!(project(&[("gain", 1), ("steps", 2)]), Err(MissingId(key)) if key == "bypass")
         );
+        assert!(
+            matches!(project(&[("gain", 1), ("gain", 2)]), Err(DuplicateKey(key)) if key == "gain")
+        );
+        assert!(matches!(
+            project(&[("bypass", 7), ("steps", 3), ("gain", 7)]),
+            Err(DuplicateId(7))
+        ));
     }
 
     #[test]
@@ -1110,7 +1074,7 @@ mod tests {
                 "clean",
             )
             .unwrap();
-            assert!(ClapStateProjection::new(&[descriptor], &[("mode", 1)]).is_err());
+            assert!(ClapStateProjection::for_test(&[descriptor], &[("mode", 1)]).is_err());
         }
     }
 
@@ -1120,7 +1084,7 @@ mod tests {
             let descriptor = ParameterDescriptor::integer("large", "Large", value, value, value)
                 .expect("integer schema is valid");
             assert!(matches!(
-                ClapStateProjection::new(&[descriptor], &[("large", 1)]),
+                ClapStateProjection::for_test(&[descriptor], &[("large", 1)]),
                 Err(ParameterMappingError::IntegerRangeNotRepresentable(_))
             ));
         }
@@ -1130,7 +1094,7 @@ mod tests {
     fn total_input_bound_rejects_unknown_events_and_entire_flush_batch() {
         let descriptor =
             ParameterDescriptor::float("gain", "Gain", 0.0, 1.0, 0.0).expect("schema is valid");
-        let state = ClapStateProjection::new(&[descriptor], &[("gain", 1)])
+        let state = ClapStateProjection::for_test(&[descriptor], &[("gain", 1)])
             .expect("mapping is valid")
             .with_input_event_bound(1);
         let raw = [
@@ -1154,7 +1118,7 @@ mod tests {
         let descriptor =
             ParameterDescriptor::float("gain", "Gain", 0.0, 1.0, 0.0).expect("schema is valid");
         let state =
-            ClapStateProjection::new(&[descriptor], &[("gain", 1)]).expect("mapping is valid");
+            ClapStateProjection::for_test(&[descriptor], &[("gain", 1)]).expect("mapping is valid");
         for target in [
             Pckn::new(0_u16, Match::All, Match::All, Match::All),
             Pckn::new(Match::All, 0_u16, Match::All, Match::All),
@@ -1176,14 +1140,16 @@ mod tests {
     #[test]
     fn input_events_normalize_to_dense_parameter_indices() {
         let descriptors = descriptors();
-        let state =
-            ClapStateProjection::new(&descriptors, &[("gain", 1), ("steps", 2), ("bypass", 3)])
-                .expect("parameter mapping is valid");
-        assert_eq!(state.bindings()[0].index(), ParameterIndex::new(0));
-        assert_eq!(state.bindings()[1].index(), ParameterIndex::new(1));
+        let state = ClapStateProjection::for_test(
+            &descriptors,
+            &[("steps", 0), ("bypass", 13), ("gain", 71)],
+        )
+        .expect("parameter mapping is valid");
+        assert_eq!(state.binding(0).index, ParameterIndex::new(0));
+        assert_eq!(state.binding(1).index, ParameterIndex::new(1));
         let raw = [
-            ParamValueEvent::new(0, ClapId::new(1), Pckn::match_all(), 0.25),
-            ParamValueEvent::new(2, ClapId::new(2), Pckn::match_all(), 3.0),
+            ParamValueEvent::new(0, ClapId::new(71), Pckn::match_all(), 0.25),
+            ParamValueEvent::new(2, ClapId::new(0), Pckn::match_all(), 3.0),
         ];
         let input = InputEvents::from_buffer(&raw);
         let mut normalized = Vec::with_capacity(2);
@@ -1214,9 +1180,11 @@ mod tests {
     #[test]
     fn control_projection_syncs_transactionally_into_active_store() {
         let descriptors = descriptors();
-        let state =
-            ClapStateProjection::new(&descriptors, &[("gain", 1), ("steps", 2), ("bypass", 3)])
-                .expect("parameter mapping is valid");
+        let state = ClapStateProjection::for_test(
+            &descriptors,
+            &[("gain", 1), ("steps", 2), ("bypass", 3)],
+        )
+        .expect("parameter mapping is valid");
         assert!(state.apply_plain_value(ClapId::new(1), 0.75));
         assert!(state.apply_plain_value(ClapId::new(2), -2.0));
         let mut store = ParameterStore::new(&descriptors).expect("schema is valid");
@@ -1238,9 +1206,11 @@ mod tests {
     #[test]
     fn completed_runtime_projection_preserves_untouched_values_and_restores_newer_control() {
         let descriptors = descriptors();
-        let state =
-            ClapStateProjection::new(&descriptors, &[("gain", 1), ("steps", 2), ("bypass", 3)])
-                .expect("parameter mapping is valid");
+        let state = ClapStateProjection::for_test(
+            &descriptors,
+            &[("gain", 1), ("steps", 2), ("bypass", 3)],
+        )
+        .expect("parameter mapping is valid");
         let mut store = ParameterStore::new(&descriptors).expect("schema is valid");
         let mut scratch = vec![ControlSnapshot::plain(0.0); 3];
         assert!(state.apply_plain_value(ClapId::new(2), -2.0));
@@ -1285,48 +1255,71 @@ mod tests {
     }
 
     #[test]
+    fn equal_descriptors_do_not_authorize_a_foreign_state_generation() {
+        let descriptors = descriptors();
+        let mappings = &[("steps", 2), ("bypass", 3), ("gain", 1)];
+        let (state, owner) = ClapStateProjection::test_fixture(&descriptors, mappings).unwrap();
+        let (_, foreign) = ClapStateProjection::test_fixture(&descriptors, mappings).unwrap();
+        assert!(std::ptr::eq(
+            state.binding(0).descriptor(),
+            owner.schema().parameters().first().unwrap()
+        ));
+        assert!(state.prepare_state(owner.defaults()).is_ok());
+        assert!(matches!(
+            state.prepare_state(foreign.defaults()),
+            Err(StateProjectionError::BindingMismatch)
+        ));
+    }
+
+    #[test]
     fn state_projection_rejects_invalid_values_transactionally() {
         let descriptors = descriptors();
-        let state =
-            ClapStateProjection::new(&descriptors, &[("gain", 1), ("steps", 2), ("bypass", 3)])
-                .expect("parameter mapping is valid");
+        let (state, component) = ClapStateProjection::test_fixture(
+            &descriptors,
+            &[("gain", 1), ("steps", 2), ("bypass", 3)],
+        )
+        .expect("parameter mapping is valid");
         assert!(state.apply_plain_value(ClapId::new(1), 0.75));
         let mut document = StateDocument::new("com.example.test", 1).expect("document is valid");
         document
             .insert(StateEntry::new("parameter/gain", StateValue::Float(2.0)))
             .expect("entry is structurally valid");
 
-        assert!(state.load_test_state(&document, &state_identity()).is_err());
+        assert!(state.load_test_state(&document, &component).is_err());
         assert!((state.value_control(0).unwrap() - 0.75).abs() <= f64::EPSILON);
     }
 
     #[test]
     fn state_projection_requires_a_complete_parameter_snapshot() {
         let descriptors = descriptors();
-        let state =
-            ClapStateProjection::new(&descriptors, &[("gain", 1), ("steps", 2), ("bypass", 3)])
-                .expect("parameter mapping is valid");
+        let (state, component) = ClapStateProjection::test_fixture(
+            &descriptors,
+            &[("gain", 1), ("steps", 2), ("bypass", 3)],
+        )
+        .expect("parameter mapping is valid");
         let mut document = StateDocument::new("com.example.test", 1).expect("document is valid");
         document
             .insert(StateEntry::new("parameter/gain", StateValue::Float(0.75)))
             .expect("entry is structurally valid");
 
-        assert!(state.load_test_state(&document, &state_identity()).is_err());
+        assert!(state.load_test_state(&document, &component).is_err());
         assert!((state.value_control(0).unwrap() - 0.5).abs() <= f64::EPSILON);
     }
 
     #[test]
     fn complete_projection_preserves_custom_and_gates_old_resource_parameters() {
         let descriptors = descriptors();
-        let state =
-            ClapStateProjection::new(&descriptors, &[("gain", 1), ("steps", 2), ("bypass", 3)])
-                .unwrap();
+        let (state, component) = ClapStateProjection::test_fixture(
+            &descriptors,
+            &[("gain", 1), ("steps", 2), ("bypass", 3)],
+        )
+        .unwrap();
         let mut store = ParameterStore::new(&descriptors).unwrap();
         let mut scratch = [ControlSnapshot::plain(0.0); 3];
         let baseline = state
             .sync_into(store.values_mut(), &mut scratch, None, 0)
             .unwrap();
-        let (initial, initial_epoch) = state.state_document(&state_identity()).unwrap();
+        let (initial, initial_epoch) = state.state_document().unwrap();
         assert_eq!(initial_epoch, 0);
         let mut document = initial.clone();
         document
@@ -1335,8 +1328,8 @@ mod tests {
                 StateValue::Signed(123),
             ))
             .unwrap();
-        state.load_test_state(&document, &state_identity()).unwrap();
-        let (saved, custom_epoch) = state.state_document(&state_identity()).unwrap();
+        state.load_test_state(&document, &component).unwrap();
+        let (saved, custom_epoch) = state.state_document().unwrap();
         assert_eq!(saved, document);
         assert!(custom_epoch > initial_epoch);
         assert_eq!(
@@ -1351,12 +1344,9 @@ mod tests {
                 .is_none()
         );
         assert!(state.apply_plain_value(ClapId::new(1), 0.75));
-        assert_eq!(
-            state.state_document(&state_identity()).unwrap().1,
-            custom_epoch
-        );
-        state.load_test_state(&initial, &state_identity()).unwrap();
-        assert!(state.state_document(&state_identity()).unwrap().1 > custom_epoch);
+        assert_eq!(state.state_document().unwrap().1, custom_epoch);
+        state.load_test_state(&initial, &component).unwrap();
+        assert!(state.state_document().unwrap().1 > custom_epoch);
     }
 
     #[test]
@@ -1364,7 +1354,7 @@ mod tests {
         const LIMIT: i64 = 9_007_199_254_740_992;
         let descriptor = ParameterDescriptor::integer("count", "Count", -LIMIT, LIMIT, 0)
             .expect("integer domain is valid");
-        let state = ClapStateProjection::new(&[descriptor], &[("count", 1)])
+        let (state, component) = ClapStateProjection::test_fixture(&[descriptor], &[("count", 1)])
             .expect("integer domain is representable");
         for invalid in [LIMIT + 1, -LIMIT - 1] {
             let mut document =
@@ -1375,7 +1365,7 @@ mod tests {
                     StateValue::Signed(invalid),
                 ))
                 .expect("entry is structurally valid");
-            assert!(state.load_test_state(&document, &state_identity()).is_err());
+            assert!(state.load_test_state(&document, &component).is_err());
             assert_eq!(state.value_control(0).unwrap().to_bits(), 0.0_f64.to_bits());
         }
     }
@@ -1383,22 +1373,26 @@ mod tests {
     #[test]
     fn state_projection_round_trips_scalar_values() {
         let descriptors = descriptors();
-        let state =
-            ClapStateProjection::new(&descriptors, &[("gain", 1), ("steps", 2), ("bypass", 3)])
-                .expect("parameter mapping is valid");
+        let state = ClapStateProjection::for_test(
+            &descriptors,
+            &[("gain", 1), ("steps", 2), ("bypass", 3)],
+        )
+        .expect("parameter mapping is valid");
         assert!(state.apply_plain_value(ClapId::new(1), 0.75));
         assert!(state.apply_plain_value(ClapId::new(3), 1.0));
         let encoded = state
-            .encode_state(&state_identity(), StateLimits::default())
+            .encode_state(StateLimits::default())
             .expect("state encodes");
         let document = StateDocument::decode(&encoded).expect("state decodes");
 
         assert_eq!(document.component_id(), "com.example.test");
-        let restored =
-            ClapStateProjection::new(&descriptors, &[("gain", 1), ("steps", 2), ("bypass", 3)])
-                .expect("parameter mapping is valid");
+        let (restored, component) = ClapStateProjection::test_fixture(
+            &descriptors,
+            &[("gain", 1), ("steps", 2), ("bypass", 3)],
+        )
+        .expect("parameter mapping is valid");
         restored
-            .load_test_state(&document, &state_identity())
+            .load_test_state(&document, &component)
             .expect("state applies");
         assert!((restored.value_control(0).unwrap() - 0.75).abs() <= f64::EPSILON);
         assert!((restored.value_control(2).unwrap() - 1.0).abs() <= f64::EPSILON);
@@ -1425,7 +1419,7 @@ mod tests {
     #[test]
     fn choice_events_normalize_to_dense_option_indices() {
         let descriptors = choice_descriptors();
-        let state = ClapStateProjection::new(&descriptors, &[("gain", 1), ("mode", 2)])
+        let state = ClapStateProjection::for_test(&descriptors, &[("gain", 1), ("mode", 2)])
             .expect("parameter mapping is valid");
         let raw = [ParamValueEvent::new(
             0,
@@ -1463,7 +1457,7 @@ mod tests {
     #[test]
     fn choice_control_and_completed_runtime_values_project_without_changing_identity() {
         let descriptors = choice_descriptors();
-        let state = ClapStateProjection::new(&descriptors, &[("gain", 1), ("mode", 2)])
+        let state = ClapStateProjection::for_test(&descriptors, &[("gain", 1), ("mode", 2)])
             .expect("parameter mapping is valid");
         assert!(state.apply_plain_value(ClapId::new(2), 2.0));
         let mut store = ParameterStore::new(&descriptors).expect("schema is valid");
@@ -1503,11 +1497,11 @@ mod tests {
     #[test]
     fn choice_state_round_trips_through_stable_identities() {
         let descriptors = choice_descriptors();
-        let state = ClapStateProjection::new(&descriptors, &[("gain", 1), ("mode", 2)])
+        let state = ClapStateProjection::for_test(&descriptors, &[("gain", 1), ("mode", 2)])
             .expect("parameter mapping is valid");
         assert!(state.apply_plain_value(ClapId::new(2), 2.0));
         let encoded = state
-            .encode_state(&state_identity(), StateLimits::default())
+            .encode_state(StateLimits::default())
             .expect("state encodes");
         let document = StateDocument::decode(&encoded).expect("state decodes");
 
@@ -1520,10 +1514,11 @@ mod tests {
             Some(&StateValue::Choice("driven".to_owned()))
         );
 
-        let restored = ClapStateProjection::new(&descriptors, &[("gain", 1), ("mode", 2)])
-            .expect("parameter mapping is valid");
+        let (restored, component) =
+            ClapStateProjection::test_fixture(&descriptors, &[("gain", 1), ("mode", 2)])
+                .expect("parameter mapping is valid");
         restored
-            .load_test_state(&document, &state_identity())
+            .load_test_state(&document, &component)
             .expect("state applies");
         assert!((restored.value_control(1).unwrap() - 2.0).abs() <= f64::EPSILON);
 
@@ -1538,11 +1533,7 @@ mod tests {
                 StateValue::Choice("mystery".to_owned()),
             ))
             .expect("entry is structurally valid");
-        assert!(
-            restored
-                .load_test_state(&corrupt, &state_identity())
-                .is_err()
-        );
+        assert!(restored.load_test_state(&corrupt, &component).is_err());
         assert!((restored.value_control(1).unwrap() - 2.0).abs() <= f64::EPSILON);
     }
 }

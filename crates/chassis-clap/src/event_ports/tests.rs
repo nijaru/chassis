@@ -122,7 +122,7 @@ fn metadata_projects_explicit_preferences_and_per_port_dialects_without_conversi
 #[test]
 fn note_budget_and_total_raw_budget_are_independent() {
     let config = ClapEventPorts::new(&descriptors(), &mapping()).unwrap();
-    let parameters = ClapStateProjection::new(&[], &[]).unwrap();
+    let parameters = ClapStateProjection::for_test(&[], &[]).unwrap();
     let events = [NoteOnEvent::new(0, Pckn::new(0_u16, 0_u16, 60_u16, 1_u32), 0.5); 2];
     let input = InputEvents::from_buffer(&events);
     let mut scratch =

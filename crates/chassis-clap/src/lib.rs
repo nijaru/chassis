@@ -398,7 +398,7 @@ where
         }
         builder.register::<PluginLatency>();
         builder.register::<tail::PluginTailSnapshot>();
-        if shared.is_none_or(|shared| !shared.parameters.bindings().is_empty()) {
+        if shared.is_none_or(|shared| shared.parameters.len() != 0) {
             builder.register::<PluginParams>();
         }
         builder.register::<PluginRender>();
@@ -423,7 +423,7 @@ where
         }
         builder.register::<PluginLatency>();
         builder.register::<tail::PluginTailSnapshot>();
-        if shared.is_none_or(|shared| !shared.parameters.bindings().is_empty()) {
+        if shared.is_none_or(|shared| shared.parameters.len() != 0) {
             builder.register::<PluginParams>();
         }
         builder.register::<PluginRender>();
@@ -443,7 +443,7 @@ fn projected_runtime<C: Component>(
     let mut runtime = component
         .instantiate_with_custom(custom)
         .map_err(PluginError::from)?;
-    let mut controls = vec![ControlSnapshot::plain(0.0); shared.parameters.bindings().len()];
+    let mut controls = vec![ControlSnapshot::plain(0.0); shared.parameters.len()];
     if shared
         .parameters
         .sync_into(
@@ -518,15 +518,9 @@ where
             "CLAP parameter event bound exceeds total input event bound",
         ));
     }
-    let parameters = ClapStateProjection::new(schema.parameters(), E::CLAP_PARAMETER_IDS)
+    let parameters = ClapStateProjection::new(component, E::CLAP_PARAMETER_IDS)
         .map_err(PluginError::from)?
         .with_input_event_bound(E::CLAP_MAX_INPUT_EVENTS);
-    let defaults = parameters
-        .prepare_state(component.defaults())
-        .map_err(|error| state_error(&error))?;
-    parameters
-        .publish_state(defaults)
-        .map_err(|error| state_error(&error))?;
     let outbox = if D::MAX_PENDING_NOTIFICATIONS == 0 {
         None
     } else {
@@ -674,13 +668,10 @@ where
     )?;
     let mut control_values = Vec::new();
     control_values
-        .try_reserve_exact(shared.parameters.bindings().len())
+        .try_reserve_exact(shared.parameters.len())
         .map_err(PluginError::from)?;
-    control_values.resize(
-        shared.parameters.bindings().len(),
-        ControlSnapshot::plain(0.0),
-    );
-    let changed_parameters = vec![false; shared.parameters.bindings().len()];
+    control_values.resize(shared.parameters.len(), ControlSnapshot::plain(0.0));
+    let changed_parameters = vec![false; shared.parameters.len()];
     let mut process_slots = Vec::new();
     process_slots
         .try_reserve_exact(main_thread.audio.process_slots().len())
@@ -790,13 +781,14 @@ where
     D: ClapController<E::Component>,
 {
     fn count(&self) -> u32 {
-        u32::try_from(self.shared.bindings().len()).unwrap_or(u32::MAX)
+        u32::try_from(self.shared.len()).expect("validated parameter count fits u32")
     }
 
     fn get_info(&self, param_index: u32, writer: &mut clack_extensions::params::ParamInfoWriter) {
         let Some(binding) = usize::try_from(param_index)
             .ok()
-            .and_then(|index| self.shared.bindings().get(index))
+            .filter(|&index| index < self.shared.len())
+            .map(|index| self.shared.binding(index))
         else {
             return;
         };
@@ -815,16 +807,14 @@ where
             module,
             min_value: minimum,
             max_value: maximum,
-            default_value: binding.default_plain(),
+            default_value: binding
+                .store_plain(self.component.defaults().parameters())
+                .expect("CLAP admission checked the bound defaults"),
         });
     }
 
     fn get_value(&self, param_id: ClapId) -> Option<f64> {
-        let index = self
-            .shared
-            .bindings()
-            .iter()
-            .position(|binding| binding.id() == param_id)?;
+        let index = self.shared.index_for_id(param_id)?;
         let value = self.shared.value_control(index).ok()?;
         self.shared.check_healthy().ok()?;
         Some(value)
@@ -836,24 +826,16 @@ where
         value: f64,
         writer: &mut ParamDisplayWriter,
     ) -> core::fmt::Result {
-        let Some(binding) = self
-            .shared
-            .bindings()
-            .iter()
-            .find(|binding| binding.id() == param_id)
-        else {
-            return Err(core::fmt::Error);
-        };
-        binding.format_control(value, writer)
+        self.shared
+            .binding_for_id(param_id)
+            .ok_or(core::fmt::Error)?
+            .format_control(value, writer)
     }
 
     fn text_to_value(&self, param_id: ClapId, text: &std::ffi::CStr) -> Option<f64> {
-        let binding = self
-            .shared
-            .bindings()
-            .iter()
-            .find(|binding| binding.id() == param_id)?;
-        binding.parse_control(text.to_str().ok()?)
+        self.shared
+            .binding_for_id(param_id)?
+            .parse_control(text.to_str().ok()?)
     }
 
     fn flush(&self, input: &InputEvents, output: &mut OutputEvents) {
@@ -894,14 +876,9 @@ where
     D: ClapController<E::Component>,
 {
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
-        let identity = self
-            .component
-            .schema()
-            .state_identity()
-            .ok_or(PluginError::Message("CLAP state identity is unavailable"))?;
         let encoded = self
             .shared
-            .encode_state(identity, StateLimits::default())
+            .encode_state(StateLimits::default())
             .map_err(|error| state_error(&error))?;
         write_bounded_state(output, &encoded)
     }
@@ -982,7 +959,7 @@ where
         }
         // A loaded state replaces host-visible plain values; CLAP requires the
         // plugin to request a value rescan rather than assuming hosts poll.
-        if !self.shared.bindings().is_empty()
+        if self.shared.len() != 0
             && let Some(params) = self.host.get_extension::<HostParams>()
         {
             params.rescan(&self.host, ParamRescanFlags::VALUES);

@@ -4,7 +4,6 @@ use std::fmt;
 
 use chassis_runtime::{
     runtime::{StateExportError, ValidatedCustomState, ValidatedState},
-    schema::StateIdentity,
     state::{StateDocument, StateDocumentError, StateEncodeError, StateEntry, StateLimits},
 };
 
@@ -26,33 +25,34 @@ impl ClapStateProjection {
             .custom
             .lock()
             .map_err(|_| StateProjectionError::Poisoned)?;
-        let payload = custom
-            .as_ref()
-            .ok_or(StateProjectionError::MissingDefaults)?;
-        Ok((payload.clone(), self.publication.custom_generation()))
+        Ok((custom.clone(), self.publication.custom_generation()))
     }
 
     /// Hold custom ownership stable while reading one completed scalar/epoch
     /// transaction. The lock is released before encoding, stream I/O or host calls.
-    pub(crate) fn state_document(
-        &self,
-        identity: &StateIdentity,
-    ) -> Result<(StateDocument, u64), StateProjectionError> {
-        let custom = self
-            .custom
-            .lock()
-            .map_err(|_| StateProjectionError::Poisoned)?;
+    pub(crate) fn state_document(&self) -> Result<(StateDocument, u64), StateProjectionError> {
         let mut values = vec![0.0; self.publication.len()];
-        let snapshot = self
-            .publication
-            .snapshot_control_into(&mut values)
-            .map_err(StateProjectionError::Publication)?;
+        let (snapshot, custom) = {
+            let custom = self
+                .custom
+                .lock()
+                .map_err(|_| StateProjectionError::Poisoned)?;
+            let snapshot = self
+                .publication
+                .snapshot_control_into(&mut values)
+                .map_err(StateProjectionError::Publication)?;
+            (snapshot, custom.clone())
+        };
+        let identity = self
+            .schema
+            .state_identity()
+            .expect("CLAP admission requires state identity");
         let mut document = StateDocument::new(
             identity.component().as_str(),
             identity.schema_version().get(),
         )
         .map_err(StateProjectionError::Document)?;
-        for (binding, value) in self.bindings.iter().zip(values) {
+        for (binding, value) in self.bindings().zip(values) {
             let state_value = binding
                 .state_value(value)
                 .ok_or(StateProjectionError::InvalidValue)?;
@@ -63,11 +63,7 @@ impl ClapStateProjection {
                 ))
                 .map_err(StateProjectionError::Document)?;
         }
-        for entry in custom
-            .as_ref()
-            .into_iter()
-            .flat_map(ValidatedCustomState::entries)
-        {
+        for entry in custom.entries() {
             document
                 .insert(entry.clone())
                 .map_err(StateProjectionError::Document)?;
@@ -77,10 +73,9 @@ impl ClapStateProjection {
 
     pub(crate) fn encode_state(
         &self,
-        identity: &StateIdentity,
         limits: StateLimits,
     ) -> Result<Vec<u8>, StateProjectionError> {
-        self.state_document(identity)?
+        self.state_document()?
             .0
             .encode_with_limits(limits)
             .map_err(StateProjectionError::Encode)
@@ -96,26 +91,14 @@ impl ClapStateProjection {
         state
             .check_wire_budget(StateLimits::default())
             .map_err(StateProjectionError::Budget)?;
-        let descriptors = state.schema().parameters();
-        if descriptors.len() != self.bindings.len()
-            || !self
-                .bindings
-                .iter()
-                .zip(descriptors)
-                .all(|(binding, descriptor)| &binding.descriptor == descriptor)
-        {
+        if !std::ptr::eq(self.schema.as_ref(), state.schema()) {
             return Err(StateProjectionError::BindingMismatch);
         }
         let values = self
-            .bindings
-            .iter()
+            .bindings()
             .map(|binding| {
-                let value = state
-                    .parameters()
-                    .get_event_value(binding.index())
-                    .ok_or(StateProjectionError::InvalidValue)?;
                 binding
-                    .plain_value(value)
+                    .store_plain(state.parameters())
                     .ok_or(StateProjectionError::InvalidValue)
             })
             .collect::<Result<_, _>>()?;
@@ -130,70 +113,83 @@ impl ClapStateProjection {
     pub(crate) fn publish_state(
         &self,
         state: PreparedState,
-    ) -> Result<(Vec<f64>, Option<ValidatedCustomState>), StateProjectionError> {
+    ) -> Result<(Vec<f64>, ValidatedCustomState), StateProjectionError> {
         let mut custom = self
             .custom
             .lock()
             .map_err(|_| StateProjectionError::Poisoned)?;
-        let previous = custom
-            .as_ref()
-            .map_or(&[][..], ValidatedCustomState::entries);
-        let changed = previous != state.custom.entries();
+        let changed = custom.entries() != state.custom.entries();
         // Exhaustion leaves all fields unchanged. While the mutex is held, no
         // save/activation can observe the interval between the atomic transaction
         // and this infallible ownership swap; RT sees only the fixed-width epoch.
         self.publication
             .publish_values_control(&state.values, changed)
             .map_err(StateProjectionError::Publication)?;
-        Ok((state.values, custom.replace(state.custom)))
+        Ok((state.values, std::mem::replace(&mut *custom, state.custom)))
     }
 }
 
 #[cfg(test)]
-impl ClapStateProjection {
-    pub(super) fn load_test_state(
-        &self,
-        document: &StateDocument,
-        identity: &StateIdentity,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        use chassis_runtime::{
-            parameters::{ParameterDescriptor, ParameterStore},
-            process::ActivationConfig,
-            runtime::{BoundComponent, Component, ComponentStateError, Processor},
-            schema::{ComponentSchema, ComponentSchemaError},
-        };
-        struct TestComponent(Vec<ParameterDescriptor>, StateIdentity);
-        struct NoDsp;
-        impl Processor for NoDsp {}
-        impl Component for TestComponent {
-            type Processor = NoDsp;
-            type ActivationError = std::convert::Infallible;
-            fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
-                ComponentSchema::stereo_effect_with_state(
-                    self.1.component().clone(),
-                    self.1.schema_version(),
-                    self.0.clone(),
-                )
-            }
-            fn validate_custom_state(&self, _: &[StateEntry]) -> Result<(), ComponentStateError> {
-                Ok(())
-            }
-            fn activate(
-                &self,
-                _: &ActivationConfig<'_>,
-                _: &ParameterStore,
-                _: &[StateEntry],
-            ) -> Result<NoDsp, Self::ActivationError> {
-                Ok(NoDsp)
-            }
+mod fixtures {
+    use super::*;
+    use crate::parameters::ParameterMappingError;
+    use chassis_runtime::{
+        parameters::{ParameterDescriptor, ParameterStore},
+        process::ActivationConfig,
+        runtime::{BoundComponent, Component, ComponentStateError, Processor},
+        schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
+    };
+    pub(crate) struct TestComponent(Vec<ParameterDescriptor>);
+    pub(crate) struct NoDsp;
+    impl Processor for NoDsp {}
+    impl Component for TestComponent {
+        type Processor = NoDsp;
+        type ActivationError = std::convert::Infallible;
+        fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
+            ComponentSchema::stereo_effect_with_state(
+                ComponentId::new("com.example.test").unwrap(),
+                StateSchemaVersion::new(1),
+                self.0.clone(),
+            )
         }
-        let definition = BoundComponent::new(TestComponent(
-            self.bindings.iter().map(|b| b.descriptor.clone()).collect(),
-            identity.clone(),
-        ))?;
-        let state = definition.admit_state(document)?;
-        self.publish_state(self.prepare_state(&state)?)?;
-        Ok(())
+        fn validate_custom_state(&self, _: &[StateEntry]) -> Result<(), ComponentStateError> {
+            Ok(())
+        }
+        fn activate(
+            &self,
+            _: &ActivationConfig<'_>,
+            _: &ParameterStore,
+            _: &[StateEntry],
+        ) -> Result<NoDsp, Self::ActivationError> {
+            Ok(NoDsp)
+        }
+    }
+
+    impl ClapStateProjection {
+        pub(crate) fn for_test(
+            descriptors: &[ParameterDescriptor],
+            mappings: &[(&str, u32)],
+        ) -> Result<Self, ParameterMappingError> {
+            Self::test_fixture(descriptors, mappings).map(|(state, _)| state)
+        }
+
+        pub(in crate::parameters) fn test_fixture(
+            descriptors: &[ParameterDescriptor],
+            mappings: &[(&str, u32)],
+        ) -> Result<(Self, BoundComponent<TestComponent>), ParameterMappingError> {
+            let component = BoundComponent::new(TestComponent(descriptors.to_vec())).unwrap();
+            Ok((Self::new(&component, mappings)?, component))
+        }
+
+        pub(in crate::parameters) fn load_test_state(
+            &self,
+            document: &StateDocument,
+            component: &BoundComponent<TestComponent>,
+        ) -> Result<(), Box<dyn std::error::Error>> {
+            let state = component.admit_state(document)?;
+            self.publish_state(self.prepare_state(&state)?)?;
+            Ok(())
+        }
     }
 }
 
@@ -203,7 +199,6 @@ pub(crate) enum StateProjectionError {
     Encode(StateEncodeError),
     Publication(PublicationError),
     Poisoned,
-    MissingDefaults,
     Budget(StateExportError),
     BindingMismatch,
     InvalidValue,
@@ -216,7 +211,6 @@ impl fmt::Display for StateProjectionError {
             Self::Encode(error) => write!(formatter, "state could not be encoded: {error}"),
             Self::Publication(error) => error.fmt(formatter),
             Self::Poisoned => formatter.write_str("custom-state ownership is poisoned"),
-            Self::MissingDefaults => formatter.write_str("CLAP state has not been initialized"),
             Self::Budget(error) => error.fmt(formatter),
             Self::BindingMismatch => {
                 formatter.write_str("state does not match the CLAP parameter binding")

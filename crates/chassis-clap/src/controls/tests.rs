@@ -81,7 +81,7 @@ fn failure_closes_live_end_debt_after_all_queued_records_were_delivered() {
             chassis_runtime::parameters::ParameterDescriptor::float("gain", "Gain", 0.0, 1.0, 0.5)
                 .unwrap(),
         ];
-    let parameters = ClapStateProjection::new(&descriptors, &[("gain", 1)]).unwrap();
+    let parameters = ClapStateProjection::for_test(&descriptors, &[("gain", 1)]).unwrap();
     let outbox = ControlOutbox::new(3, 3).unwrap();
     let mut state = ControllerState {
         controller: (),

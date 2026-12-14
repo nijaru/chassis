@@ -8,7 +8,7 @@ use chassis_runtime::{
     runtime::{InstanceRuntime, Processor},
 };
 
-use super::ClapParameterBinding;
+use chassis_runtime::parameters::ParameterDescriptor;
 
 pub(crate) struct ModulationProjection {
     amounts: Box<[AtomicU64]>,
@@ -16,16 +16,19 @@ pub(crate) struct ModulationProjection {
 }
 
 impl ModulationProjection {
-    pub(super) fn new(bindings: &[ClapParameterBinding]) -> Self {
+    pub(super) fn new(descriptors: &[ParameterDescriptor]) -> Self {
         Self {
-            amounts: bindings
+            amounts: descriptors
                 .iter()
                 .map(|_| AtomicU64::new(0.0_f64.to_bits()))
                 .collect(),
-            indices: bindings
+            indices: descriptors
                 .iter()
-                .filter(|binding| binding.descriptor().global_modulation().is_some())
-                .map(ClapParameterBinding::index)
+                .enumerate()
+                .filter(|(_, descriptor)| descriptor.global_modulation().is_some())
+                .map(|(index, _)| {
+                    ParameterIndex::new(u32::try_from(index).expect("validated schema index"))
+                })
                 .collect(),
         }
     }

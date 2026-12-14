@@ -169,9 +169,7 @@ impl ClapControls<'_> {
     /// Resolve a stable parameter key against this instance's immutable schema.
     #[must_use]
     pub fn parameter_index(&self, key: &str) -> Option<ParameterIndex> {
-        self.parameters
-            .index_for_key(key)
-            .map(|index| self.parameters.bindings()[index].index())
+        self.parameters.parameter_index(key)
     }
 
     /// Observe latest coherent desired base/provenance and gesture authority.
@@ -191,7 +189,9 @@ impl ClapControls<'_> {
             .control_snapshot(index)
             .map_err(|_| ClapControlError::InstanceFaulted)?;
         self.healthy()?;
-        let value = self.parameters.bindings()[index]
+        let value = self
+            .parameters
+            .binding(index)
             .process_value(snapshot.plain)
             .ok_or(ClapControlError::InstanceFaulted)?;
         Ok(ControlObservation::new(
@@ -586,7 +586,7 @@ impl ControlOutbox {
                 continue;
             }
             let index = usize::try_from(parameter.get()).expect("queued parameter fits usize");
-            let id = parameters.bindings()[index].id();
+            let id = parameters.binding(index).id();
             let _offer = claim.mark_offer(*thread.get_or_insert_with(current_thread));
             let result = match notice {
                 ControlNotice::Begin { .. } => output.try_push(ParamGestureBeginEvent::new(0, id)),

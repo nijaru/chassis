@@ -7,7 +7,7 @@ use clack_extensions::params::ParamDisplayWriter;
 
 use super::ClapParameterBinding;
 
-impl ClapParameterBinding {
+impl ClapParameterBinding<'_> {
     pub(crate) fn format_control(
         &self,
         value: f64,

@@ -465,7 +465,6 @@ mod tests {
         use crate::parameters::ClapStateProjection;
         use chassis_runtime::{
             parameters::{ParameterDescriptor, ParameterStore, ParameterValue},
-            schema::{ComponentId, StateIdentity, StateSchemaVersion},
             state::{StateDocument, StateEntry, StateLimits, StateValue},
         };
         use clack_plugin::events::{Pckn, event_types::ParamValueEvent, io::InputEvents};
@@ -475,7 +474,8 @@ mod tests {
             ParameterDescriptor::float("gain", "Gain", 0.0, 1.0, 0.5).unwrap(),
             ParameterDescriptor::float("other", "Other", 0.0, 4.0, 0.0).unwrap(),
         ];
-        let state = ClapStateProjection::new(&descriptors, &[("gain", 1), ("other", 2)]).unwrap();
+        let state =
+            ClapStateProjection::for_test(&descriptors, &[("gain", 1), ("other", 2)]).unwrap();
         let publication = &state.publication;
         let (mut control, revision) = publication.begin_control().unwrap();
         let mut scratch = [ControlSnapshot::plain(0.0); 2];
@@ -511,20 +511,14 @@ mod tests {
             .unwrap();
         assert_eq!(store.get("gain"), Some(&ParameterValue::Float(0.25)));
         assert_eq!(store.get("other"), Some(&ParameterValue::Float(4.0)));
-        let identity = StateIdentity::new(
-            ComponentId::new("test.ingress").unwrap(),
-            StateSchemaVersion::new(1),
-        );
-        let mut expected = StateDocument::new("test.ingress", 1).unwrap();
+        let mut expected = StateDocument::new("com.example.test", 1).unwrap();
         expected
             .insert(StateEntry::parameter("gain", StateValue::Float(0.25)))
             .unwrap();
         expected
             .insert(StateEntry::parameter("other", StateValue::Float(4.0)))
             .unwrap();
-        let saved = state
-            .encode_state(&identity, StateLimits::default())
-            .unwrap();
+        let saved = state.encode_state(StateLimits::default()).unwrap();
         assert_eq!(StateDocument::decode(&saved).unwrap(), expected);
     }
 
@@ -740,37 +734,32 @@ mod tests {
         use crate::parameters::ClapStateProjection;
         use chassis_runtime::{
             parameters::ParameterDescriptor,
-            schema::{ComponentId, StateIdentity, StateSchemaVersion},
             state::{StateDocument, StateEntry, StateValue},
         };
-        let state = ClapStateProjection::new(
+        let (state, component) = ClapStateProjection::test_fixture(
             &[ParameterDescriptor::float("gain", "Gain", 0.0, 1.0, 0.5).unwrap()],
             &[("gain", 1)],
         )
         .unwrap();
-        let identity = StateIdentity::new(
-            ComponentId::new("test.exhaustion").unwrap(),
-            StateSchemaVersion::new(1),
-        );
-        let (mut document, _) = state.state_document(&identity).unwrap();
+        let (mut document, _) = state.state_document().unwrap();
         document
             .insert(StateEntry::new("state/bytes", StateValue::Bytes(vec![7])))
             .unwrap();
-        state.load_test_state(&document, &identity).unwrap();
+        state.load_test_state(&document, &component).unwrap();
         state
             .publication
             .revision
             .store(LAST_REVISION, Ordering::Release);
-        let before = state.state_document(&identity).unwrap();
-        let mut replacement = StateDocument::new("test.exhaustion", 1).unwrap();
+        let before = state.state_document().unwrap();
+        let mut replacement = StateDocument::new("com.example.test", 1).unwrap();
         replacement
             .insert(StateEntry::new("parameter/gain", StateValue::Float(0.75)))
             .unwrap();
         replacement
             .insert(StateEntry::new("state/bytes", StateValue::Bytes(vec![9])))
             .unwrap();
-        assert!(state.load_test_state(&replacement, &identity).is_err());
-        assert_eq!(state.state_document(&identity).unwrap(), before);
+        assert!(state.load_test_state(&replacement, &component).is_err());
+        assert_eq!(state.state_document().unwrap(), before);
     }
 
     #[test]
@@ -778,7 +767,7 @@ mod tests {
         use crate::parameters::{ClapStateProjection, ParameterSyncError};
         use chassis_runtime::parameters::{ParameterDescriptor, ParameterStore, ParameterValue};
         let descriptors = [ParameterDescriptor::float("gain", "Gain", 0.0, 1.0, 0.5).unwrap()];
-        let state = ClapStateProjection::new(&descriptors, &[("gain", 1)]).unwrap();
+        let state = ClapStateProjection::for_test(&descriptors, &[("gain", 1)]).unwrap();
         let mut store = ParameterStore::new(&descriptors).unwrap();
         let mut scratch = [ControlSnapshot::plain(0.0)];
         let baseline = state
@@ -1026,7 +1015,7 @@ mod tests {
         .unwrap();
         let shared = ChassisShared {
             parameters: Arc::new(
-                ClapStateProjection::new(schema.parameters(), &[("gain", 1)]).unwrap(),
+                ClapStateProjection::for_test(schema.parameters(), &[("gain", 1)]).unwrap(),
             ),
             notes: Arc::new(ClapEventPorts::new(schema.event_ports(), &[]).unwrap()),
             render: Arc::new(RenderState::default()),
