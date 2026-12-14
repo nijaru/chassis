@@ -1230,7 +1230,7 @@ impl ParameterSchema {
         &self.descriptors
     }
 
-    pub(crate) fn position_for_key(&self, key: &str) -> Option<usize> {
+    fn position_for_key(&self, key: &str) -> Option<usize> {
         self.lookup
             .binary_search_by(|index| self.descriptors[*index].key().as_str().cmp(key))
             .ok()
@@ -1489,8 +1489,7 @@ impl ParameterStore {
     /// Return the current value for a stable key.
     #[must_use]
     pub fn get(&self, key: impl AsRef<str>) -> Option<&ParameterValue> {
-        self.position_for_key(key.as_ref())
-            .map(|index| &self.values[index].value)
+        self.get_index(self.index(key)?)
     }
 
     /// Replace one value after validating it against its descriptor.
@@ -1508,16 +1507,9 @@ impl ParameterStore {
     ) -> Result<(), ParameterStoreError> {
         let key = key.as_ref();
         let index = self
-            .position_for_key(key)
+            .index(key)
             .ok_or_else(|| ParameterStoreError::UnknownParameter(key.to_owned()))?;
-        let value = self.schema.descriptors[index]
-            .canonical_value(value)
-            .map_err(|error| ParameterStoreError::InvalidValue {
-                parameter: key.to_owned(),
-                error,
-            })?;
-        self.values[index] = value;
-        Ok(())
+        self.set_index(index, value)
     }
 
     /// Replace one value using its dense schema-local runtime index.
@@ -1710,10 +1702,6 @@ impl ParameterStore {
             self.values[position] =
                 self.schema.descriptors[position].value_from_validated_event(value);
         }
-    }
-
-    fn position_for_key(&self, key: &str) -> Option<usize> {
-        self.schema.position_for_key(key)
     }
 }
 

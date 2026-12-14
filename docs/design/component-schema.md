@@ -185,7 +185,7 @@ The current instrument, multi-output, layout-switching, and dynamic-metadata pro
 
 ## Runtime construction
 
-`BoundComponent::new` captures one validated schema, derives descriptor-owned parameter defaults and admits the custom payload. `instantiate()` creates independent values and scratch from these admitted defaults without rebuilding the immutable descriptors or lookup. Identity-free construction still validates custom defaults. A schema alone cannot construct a runtime.
+`BoundComponent::new` captures one validated schema, derives descriptor-owned parameter defaults and admits the custom payload. `instantiate()` creates independent values and scratch from these admitted defaults without rebuilding the immutable descriptors or lookup. Identity-free construction still validates custom defaults. A schema alone cannot construct a runtime. Deployments can retain the same immutable generation through `BoundComponent::shared_schema()` without retaining the definition. CLAP borrows parameter metadata from it and owns only the translation between dense indices and host IDs.
 
 Do not reintroduce constructor families whose differences only reflect the historical order features were implemented.
 

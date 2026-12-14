@@ -375,6 +375,13 @@ impl<C: Component> BoundComponent<C> {
     pub fn schema(&self) -> &ComponentSchema {
         self.defaults.schema()
     }
+
+    /// Share this generation's immutable metadata without retaining the definition
+    /// or copying descriptors. Acquire and release the handle off the audio thread.
+    #[must_use]
+    pub fn shared_schema(&self) -> Arc<ComponentSchema> {
+        Arc::clone(&self.defaults.custom.schema)
+    }
 }
 
 /// Failure while binding a definition and its complete defaults.

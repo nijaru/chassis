@@ -334,6 +334,7 @@ impl ParameterStore {
     ) -> Result<(), ParameterStoreError> {
         let key = key.as_ref();
         let position = self
+            .schema
             .position_for_key(key)
             .ok_or_else(|| ParameterStoreError::UnknownParameter(key.to_owned()))?;
         self.replace_normalized(position, normalized)
