@@ -9,8 +9,7 @@ use std::{
     time::Duration,
 };
 
-use chassis_runtime::runtime::{BoundComponent, TailLength};
-use chassis_runtime::{audio::DEFAULT_EFFECT_CONFIGURATION, runtime::LatencySamples};
+use chassis_runtime::{audio::DEFAULT_EFFECT_CONFIGURATION, runtime::BoundComponent};
 
 use super::*;
 
@@ -19,66 +18,7 @@ const WAIT: Duration = Duration::from_secs(10);
 
 // This fixture accepts only nonzero delays and resets both branch histories at
 // the swap. It tests alignment, not a seamless transition between old and new.
-struct DelayLines([Vec<f64>; 2], usize);
-
-impl DelayLines {
-    fn new(samples: usize) -> Self {
-        Self([vec![0.0; samples], vec![0.0; samples]], 0)
-    }
-
-    fn delay(&mut self, channel: usize, samples: &mut [f64]) {
-        let line = &mut self.0[channel];
-        for (frame, sample) in samples.iter_mut().enumerate() {
-            let index = (self.1 + frame) % line.len();
-            std::mem::swap(sample, &mut line[index]);
-        }
-    }
-
-    fn advance(&mut self, frames: usize) {
-        self.1 = (self.1 + frames) % self.0[0].len();
-    }
-}
-
-struct Delay(usize);
-
-impl Component for Delay {
-    type Processor = DelayLines;
-    type ActivationError = Infallible;
-
-    fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
-        ComponentSchema::stereo_effect(vec![])
-    }
-
-    fn activate(
-        &self,
-        _: &ActivationConfig<'_>,
-        _: &ParameterStore,
-        _: &[StateEntry],
-    ) -> Result<DelayLines, Infallible> {
-        Ok(DelayLines::new(self.0))
-    }
-}
-
-impl Processor for DelayLines {
-    fn tail(&self) -> TailLength {
-        TailLength::FiniteSamples(u64::from(self.latency().get()))
-    }
-
-    fn latency(&self) -> LatencySamples {
-        LatencySamples::new(u32::try_from(self.0[0].len()).unwrap())
-    }
-}
-
-impl Process<f64> for DelayLines {
-    fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
-        block.for_each_channel(|mut channel| {
-            let output = channel.output_endpoint().unwrap().channel() as usize;
-            self.delay(output, channel.copy_input_to_output().unwrap());
-        });
-        self.advance(block.frame_count() as usize);
-        Ok(())
-    }
-}
+use super::chain::{Delay, DelayLines, DelayedGain};
 
 #[derive(Default)]
 struct Destruction {
@@ -88,7 +28,7 @@ struct Destruction {
 
 struct MergePlan<'a> {
     revision: usize,
-    wet: InstanceRuntime<DelayLines>,
+    wet: InstanceRuntime<DelayedGain>,
     endpoints: [(InputEndpoint, OutputEndpoint); 2],
     dry: DelayLines,
     destruction: &'a Destruction,
