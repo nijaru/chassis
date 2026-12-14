@@ -12,8 +12,6 @@
 | `chassis-clap-note-probe` | Exported native-note, expression, and voice-feedback instrument | Test artifact, not an authoring library |
 | `chassis-clap-midi-probe` | Exported MIDI 1/SysEx and MIDI 2/UMP event processor | Test artifact, not an authoring library |
 
-`chassis-runtime` replaces the unpublished `chassis-core` package. The old name described its place in a dependency graph; the new name describes what callers use. The rename adds no layer, facade, or compatibility alias.
-
 The runtime owns both immutable semantic definitions and the durable instance that executes them. Keeping these together avoids splitting tightly coupled schema, state, and lifecycle guarantees across packages. Domain modules remain explicit; root exports should be curated only when an actual authoring workflow benefits.
 
 ## Rules for new boundaries
@@ -37,15 +35,12 @@ CLAP export        -> chassis-clap -> chassis-runtime
 
 ## Extension boundaries
 
-These boundaries preserve future embedding choices; they are not commitments to build each subsystem. The initial core and the separate maintenance review for extensions are defined in [the roadmap](../roadmap.md).
+The [architecture](../architecture.md#layers-and-packages) describes capabilities, not a future manifest. Apply the following dependency tests before extracting one:
 
-Editor toolkit, device, hosted-plugin, codec, and heavy DSP dependencies must remain optional and must not flow into the format-independent runtime. Graph/scheduling belongs above ordinary component/runtime semantics; it must not introduce a second processor model or DAW document concepts.
-
-For the VST3 probe, compare a reviewed wrapper with a native adapter against the supported semantic contract. A native adapter package is justified only when Chassis owns its implementation. A wrapper build target is not a Rust package simply because it exports another format.
-
-Common DSP utilities may start as modules. Split them when independent use or optional FFT/resampling/convolution dependencies provide a real boundary. Use mature dependencies rather than duplicating their algorithms merely to fill a package.
-
-Standalone bootstrap composes runtime, device, and optional editor/graph capabilities; it does not justify a parallel DSP runtime. Media/offline processing similarly composes existing semantics until a concrete random-access or multi-pass requirement demands another contract.
+- Can an analyzer use a kernel without constructing a component? Start with modules; extract a library when independent use or dependency isolation warrants it. A foundation shared with the runtime cannot depend back on runtime-only schema or lifecycle types.
+- Can an application drive one processor without a graph? Composition can use the runtime; the runtime must not depend on composition. Keep any heterogeneous dispatch at the point where a caller actually chooses different processor types.
+- Can offline work run on caller buffers without a device, codec or clock? Keep media, device, editor, hosting and heavy numerical dependencies optional. Neither a standalone bootstrap nor a multi-pass job needs a second component runtime.
+- Does a new format need its own implementation and qualification boundary? A wrapper build target alone does not justify a Rust package.
 
 Test helpers and build/validation/packaging tools should be shared only once repeated clients demonstrate a maintained interface. No test-support crate or Cargo subcommand is required by the current workspace.
 

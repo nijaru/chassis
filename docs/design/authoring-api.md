@@ -13,7 +13,7 @@ A normal audio component should mostly contain:
 
 Chassis should own repeated audio-runtime plumbing, state lifecycle, timing/event semantics, validation, deployment integration, and tooling without hiding realtime costs or compatibility identity.
 
-Plugins should be easy to author without defining the component model. Current targets are plugin deployment, direct Rust embedding, and sequential offline processing. Preserve that neutrality for possible later graph, standalone, or host consumers without requiring Chassis to supply those subsystems.
+Use a component when you need managed controls, state or deployment. For a kernel or measurement on caller-owned samples, ordinary Rust functions and stateful types are enough. Keep them independent of the component so a batch analyzer or another processor can reuse them.
 
 ## Current explicit model
 
@@ -307,7 +307,9 @@ Native editor attachment, resize/scaling/focus, toolkit integration and editor t
 
 The core must remain usable without a stereo-plugin assumption. Its explicit paths support custom/multiple I/O configurations, event-only components, multibus/multi-output processing, opaque MIDI/SysEx/UMP, custom semantic state/migrations, and product-prepared activation resources.
 
-Applications may compose these processors with their own devices, graphs, editors, or offline jobs. That does not promise a Chassis subsystem for every surrounding need. Random-access/multipass work need not adopt the block processor's history/lifecycle; editor and backend capabilities belong outside semantic runtime APIs.
+A caller can analyze a whole input, compute an envelope and then render sequentially. Use the actual frame count for both event validation and channel slices, including a short final block. Translate source positions to local offsets; for a normalized ramp crossing a boundary, supply the [source anchor](parameters-state.md#trajectory-portability-before-stabilization) rather than assuming the previous sample is the next block's first sample. See the [trim comparison](validation.md#cross-format-differential-gate).
+
+A saved preset does not resume a delay line. To capture pending output, keep the same activation and process silence according to the [tail contract](runtime-services.md#tail). Decide separately how much latency to trim and when to stop. For a pure delay of N samples with a tail of N, feeding N silent samples and dropping the first N output samples preserves the original length.
 
 [The linked/composed workload](../../crates/chassis-runtime/tests/support/linked_composition.rs), run by the core allocation fixture, exercises the public runtime with simultaneous stereo and sidechain views, typed sample-positioned width/trim/modulation, and two independent instances connected through caller-owned intermediate buffers. It checks hand-derived audio, state isolation, untouched inputs, and zero callback allocations/deallocations over 1,000 chained blocks, with teardown outside the counted callbacks. This proof covers separate-buffer `f64` embedding; it is not a graph implementation, a CLAP deployment of that DSP, or a timing comparison.
 

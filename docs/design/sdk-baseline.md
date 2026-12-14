@@ -2,6 +2,8 @@
 
 **Pre-alpha.** This is the proposed support boundary for the first qualified core (M4). Today, pin an exact Git commit and keep the consumer lockfile. No revision has been approved as a compatibility baseline. See [qualification evidence](validation.md#pre-release-qualification-scope) for what has actually run and [the execution plan](../next-runtime-slice.md#5-qualify-and-review-the-declared-core) for remaining work.
 
+M4 covers component authoring, direct execution and CLAP export. The [wider SDK design](../architecture.md#layers-and-packages) does not extend that promise to a numerical library, composition API, rendering service or backend. The [consumer review](../next-runtime-slice.md) tests whether the proposed core leaves those uses possible.
+
 ## Two consumer workflows
 
 | Consumer | Candidate contract | Outside the contract |

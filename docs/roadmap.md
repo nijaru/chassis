@@ -1,6 +1,6 @@
 # Roadmap
 
-Chassis aims to provide reusable cross-platform audio infrastructure for Rust plug-ins and applications, not full JUCE parity. The first milestone sequence establishes the shared DSP execution core. [Architecture](architecture.md) owns scope and ownership; [the execution plan](next-runtime-slice.md) orders current work; [validation](design/validation.md) records executed evidence. All APIs and CHSS bytes remain pre-alpha.
+The [architecture](architecture.md) defines how the SDK fits together. This roadmap sets priorities and exit criteria. The [execution plan](next-runtime-slice.md) orders current work; [validation](design/validation.md) records what has run. APIs and CHSS bytes remain pre-alpha.
 
 ## Phase 1 — finish the shared DSP core
 
@@ -18,9 +18,7 @@ The core is component execution and the difficult machinery around it. It is not
 
 Not every component uses every service. Optional core capabilities must impose no hidden executor, queue, allocation, or observation work when unused. Resource lifetime/publication is committed core work; a general-purpose executor, disk streamer, FFT backend, and instrument engine are not.
 
-The current runtime and CLAP fixtures implement much of this boundary, but integrated control/resource qualification and other closure work remain. Implemented inventories and revision-scoped evidence belong to their contracts and the validation guide, not a second completion log here.
-
-Established effect, instrument, resource-backed, and event-processing workloads are sufficient requirements sources. No named product migration is needed. Equally, a feature's presence in a DAW or another framework does not make it a core prerequisite. Per-note parameter modulation, timestamped transport, wider channel-layout families, and larger observation streams can remain explicitly unsupported in the initial stable surface.
+No product migration is required. Per-note parameter modulation, timestamped transport, wider channel-layout families and larger observation streams can remain explicitly unsupported in the initial surface.
 
 ## Usable milestones within Phase 1
 
@@ -77,6 +75,7 @@ Required slices:
 Required slices:
 
 - **Integrated authoring and costs:** consolidate evidence across the effect, instrument, event-only and resource-backed cases; remove superseded APIs and resolve measured ergonomic/execution-cost problems.
+- **Consumer review:** exercise independent analysis, a partitioned offline edit and a caller-assembled heterogeneous chain. Check whether the proposed public surface forces avoidable dependencies or prevents correct execution. Resolve core blockers before accepting the baseline; the surrounding services need not ship.
 - **Deployment and host qualification:** complete current Rust/dependency and relevant allocation/concurrency/unsafe checks, CLAP packaging/validator/fuzz, and the supported real-host scenarios.
 - **Compatibility review:** settle the supported API/features/platforms, compiler policy, error/resource limits, state fixtures/migrations and known exclusions.
 
@@ -97,55 +96,42 @@ Complete these before committing to production higher layers or declaring the in
 
 Completeness is relative to this declared boundary, not every future audio capability. Existing implementations and old tests do not freeze weak interfaces: replace them and migrate all callers while pre-alpha. A contract-level decision remains open until implementation and relevant checks support it.
 
-## Beyond the core — cross-platform audio software
+## Phase 2 — foundations and composition
 
-Share behavior, not backends. A preset, timed control, and processor activation have the same meaning in a DAW, a standalone app, and an offline renderer. A host callback, a device clock, and a file reader do not need the same API. Build optional layers over the shared runtime instead of a second engine for each workflow.
+Prioritize the work shared by audio tools, applications and plug-ins alongside deployment work. Each capability can ship independently. Start with working callers and extract the smallest useful part; a successful caller can also justify leaving code outside the SDK.
 
-| Layer | In scope | Boundary |
-| --- | --- | --- |
-| Shared runtime | Audio buffers and ports, timed automation and events, state and migration, lifecycle, resource handoff, latency and tail reporting | No plug-in ABI, device API, UI toolkit, or graph required to run one processor |
-| Plug-in deployment | CLAP and VST3 first; Audio Unit for selected macOS hosts; native packaging and editor attachment | Translate host capabilities and lifecycle without duplicating DSP or runtime policy |
-| Application I/O | Desktop audio and MIDI, clock and event timestamp translation, device changes and recovery, sequential offline rendering | Adopt existing backends; keep device and file I/O outside the processor contract |
-| Composition | Heterogeneous processors, serial and parallel audio/event routing, and latency alignment, usable online and offline | Optional layer; no arbitrary feedback, parallel scheduler, or project timeline required |
-| UI integration | Bind controls and meters to an existing toolkit; native editor attachment, resize, and teardown | Product owns the interface; processing works without an editor |
+### DSP and analysis
 
-### 1. Prove shared semantics before freezing the API
+1. Use one measurement in a batch analyzer and a streaming meter. Compare channel handling, reset, partial blocks, numeric limits and accumulated results against a reference. Keep accumulation independent of display cadence, files and component state.
+2. Review repeated buffer, time, gain and envelope operations in real consumers. Share operations with the same semantics, not merely similar names. For example, an explicit automation ramp and smoothing an abrupt control change have different jobs.
+3. Evaluate existing FFT, resampling, filtering and convolution libraries when a workload needs them. Check numerical accuracy, setup and callback costs, dependencies and distribution terms before choosing an integration.
 
-Run one existing conformance component, preset, and timed automation sequence through CLAP, a VST3 probe, a direct offline render, and a real device stream. Compare state, event positions, and rendered output to a reference where capabilities match. Check device deadlines, underruns, and recovery independently of the offline oracle. Keep any format limitation visible; do not add DSP workarounds for adapter differences. The [execution plan](next-runtime-slice.md#6-probe-both-deployment-paths) owns the immediate slice. A bounded probe informs the core gates; a production adapter is not required to complete M4.
+**Exit for each utility:** a caller can use it without constructing a runtime, its numerical and allocation behavior is tested, and an independent use justifies maintenance.
 
-### 2. Qualify two usable workflows
+### Composition and rendering
 
-Document how an independent consumer builds a plug-in and how it builds a standalone instrument or effect. The first supported workflow on either path need not wait for the other path to support every feature. For both, qualify the actual target platform, architecture, and host or device configuration. Target desktop Windows, macOS, and Linux where the selected backends and formats can be exercised; a native build is not host or device evidence.
+Start with a serial chain chosen at setup, then a parallel merge with unequal latency. Compare a direct offline render with a streaming caller or an internal plug-in chain. Include an instrument or event source before generalizing audio-only routing. Exercise sidechains, repeated instances, event timing, replacement failure, final short blocks and draining. Compare the simplest caller-owned routing with a reusable prepared plan.
 
-#### Plug-in deployment
+**Exit:** two callers share routing or rendering code without sharing project or transport policy. Check aligned impulses, timed edits, state isolation, failed reconfiguration and off-thread retirement. Qualify callback bounds independently of offline throughput. A static chain should not pay for live editing, feedback or a thread pool.
 
-Maintain CLAP and qualify VST3 next so authors can deploy the same DSP in DAWs that do not load CLAP. Screen CLAP-to-VST3 wrappers against the required automation and failure behavior before packaging. Use a native projection if a wrapper cannot preserve those semantics and the required lifecycle. The [first source screen](research/vst3-wrapper-screen.md) rules out the unmodified `clap-wrapper` v0.18.0 for timed automation. Test automation timing, layouts and sidechain, state save/reopen, latency changes, and teardown in representative DAWs. Review dependencies, redistribution terms, packaging, and validator results before adopting either route. Add Audio Unit when a selected macOS host workflow requires it. Qualify editor attachment separately from the headless paths.
+## Phase 3 — deployment and application services
 
-#### Audio applications
+These are independent support tracks. Maintain CLAP throughout; another adapter need not wait for all of Phase 2. Require a clean external build, a runnable workflow, explicit supported configurations, failure and teardown checks, and upgrade evidence for each claimed compatibility boundary.
 
-Start with one real stream and an offline render that do not require a plug-in host. Test setup, device or sample-rate changes, stop, teardown, and recovery. Add MIDI input/output against a concrete instrument or controller workload; explicitly map timestamps to the device sample timeline. Standalone instruments, tools, and larger engines such as DAWs should be able to compose these layers without giving up control of their own workflows.
+### Plug-in deployment
 
-### 3. Extract composition from two uses
+Qualify VST3 next. Compare the [wrapper screen](research/vst3-wrapper-screen.md) and [native probes](design/validation.md#cross-format-differential-gate) against actual automation, state, layout, sidechain, restart and host requirements. Review dependencies, redistribution and packaging before adoption. Add Audio Unit when a selected macOS workflow requires it. Qualify editor attachment, controls, resizing and destruction separately from headless export.
 
-Exercise an instrument/effect chain and a parallel path with unequal latency in a standalone application and in a plug-in or offline renderer. Factor out routing and latency alignment only once both paths show what they share. Qualify event timing, tail handling, reconfiguration failures, and callback work and allocation bounds. Leave project editing, topology policy, and the application timeline with the caller.
+### Audio applications
 
-### 4. Set the supported baseline
+- **Offline:** drive a complete render from buffers, then add optional media decoding and encoding. Verify sample positions, repeatability, cancellation, progress, explicit tail limits and output length without a wall clock.
+- **Playback:** run the same configuration on a real stream. Exercise device and rate changes, underruns, stop, recovery and teardown. Qualify MIDI timestamp translation with a concrete controller or instrument. Target desktop macOS, Windows and Linux only as each route is tested.
+- **Hosting:** load a third-party processor only behind a separate integration boundary. Establish discovery, isolation and failure policy, lifecycle, state, latency and editor handling. Exporting a plug-in provides no hosting guarantee.
 
-For each supported workflow, require a clean consumer build, native packaging or device setup, representative real host/device checks, and saved-state and API upgrade checks across an actual SDK change. Declare the supported API, state, compiler, feature, and platform boundaries separately. No version bump, publication, or commercial licensing change follows from passing these gates.
+## Advanced workloads
 
-## Later, if a workload calls for it
-
-| Candidate | Decision needed before adoption |
-| --- | --- |
-| More DSP utilities or reviewed FFT/resampling/convolution integration | Which reusable numerical contract is missing and whether an existing dependency meets it |
-| Advanced graph scheduling | Bounded topology changes, feedback and cycle policy, processor-history preservation, and measured execution cost |
-| Third-party plug-in hosting | Discovery, loading and failure isolation, lifecycle/editor/state integration; exporting plug-ins does not solve these problems |
-| Media, streaming, range rendering and analysis jobs | Seek/history semantics, cache and I/O budgets, underrun policy, cancellation, and repeatability |
-
-Use mature dependencies where they fit the safety, numerical, and licensing requirements. Add packages only for actual dependency, safety, platform, optionality, or release boundaries. AAX, ARA, network audio, immersive formats, mobile/web/embedded targets, and GPU/ML integrations require separate scope and maintenance decisions; none is implied by a generic core.
+Use measured limits to decide when to add graph scheduling, feedback, history-preserving edits, parallel execution, media streaming, seeking, caches or range rendering. Specify history reconstruction, memory and I/O budgets, overload and cancellation before supporting those operations. A sequential processor need not implement random access.
 
 ## Out of scope
 
-Chassis does not own product algorithms, DAW tracks/clips/arrangements, application documents and undo, asset organization, or product UX. It does not aim to supply a general GUI toolkit, graphics engine, video pipeline, audiovisual composition system, or a replacement implementation of every DSP primitive and backend.
-
-An application can use Chassis as one part of a DAW, editor, instrument, analyzer, or other audio product without Chassis implementing the rest of that product's engine. Future extension choices must preserve that distinction.
+Applications own tracks, clips, arrangements, documents, undo, asset organization, creative decisions and UX. Chassis can provide measurement without choosing mastering targets, and routing without defining a mixer. No general GUI toolkit, graphics engine, exhaustive algorithm catalog, or universal platform and format matrix is planned.

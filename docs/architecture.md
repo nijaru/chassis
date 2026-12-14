@@ -2,32 +2,39 @@
 
 ## Scope
 
-Chassis is a Rust DSP framework for building audio software. The initial target is a complete, correct, and stable component execution core: audio buffers and topology, timed controls/events, semantic state, activation, resource replacement, and bounded realtime/control communication. Plugins are its first deployment path, not its core abstraction. Effects, instruments, event processors, direct Rust embedding, and sequential offline processing exercise the same runtime.
+Chassis is a modular Rust audio SDK. Developers should be able to write DSP, run it in applications, or deploy it as plug-ins. A meter should work on a slice of samples. An effect should run in an offline tool or a host. A larger application should be able to use either without adopting a Chassis project model, event loop, or global engine.
 
-Here, the core DSP engine means component execution and its shared lifecycle/resource machinery, not a device engine, multi-node graph, plugin host, or DAW. Stabilize that bounded surface before expanding into higher layers. Existing CLAP deployment remains a maintained integration and qualification boundary; a full editor, standalone application, or second plugin format is not a prerequisite for core stability.
-
-The broader goal is reusable infrastructure for both cross-platform plug-ins and audio applications. [Both paths](roadmap.md#beyond-the-core--cross-platform-audio-software) share processor execution, state, and timed control semantics. Host and device adapters translate their own clocks, buffers, and lifecycle into that model. Optional composition routes processors and aligns latency without taking over the application timeline or introducing another processor contract. Each production layer still needs its own scope, dependency, qualification, and maintenance decision.
-
-Applications own product algorithms, visual design, documents, and workflows. A DAW can embed Chassis processors without Chassis defining tracks, clips, arrangements, projects, undo, or mixer UX. Chassis is audio-first: bounded observations belong to the core; visualizers and editor adapters may build on them, but a widget toolkit, rendering engine, video pipeline, and audiovisual composition model do not.
-
-Keep DSP kernels lightweight: a filter, ramp, or meter does not need a component schema or persistence identity. Add a small reusable helper where an established workload justifies its semantics and maintenance, not a comprehensive DSP catalog. Use mature libraries for substantial algorithms and optional integrations when their safety, numerical behavior, dependencies, and licenses fit; owning a contract does not require reimplementing its backend.
+**Today** the production libraries provide a component runtime and CLAP export. The [candidate baseline](design/sdk-baseline.md) covers those libraries only. The following design also defines where new capabilities belong; the [roadmap](roadmap.md) separates that direction from supported features.
 
 ## Layers and packages
 
-```text
-Products / applications
-        |
-        +-- plug-in deployment, device I/O, or offline execution
-        +-- optional editor integration and processor composition
-        |
-        v
-Format-independent component runtime
-        |
-        v
-Lightweight utilities / reviewed dependencies
-```
+| Capability | Owns | Must work without |
+| --- | --- | --- |
+| Audio foundations | Sample and buffer operations, time conversions, reusable DSP kernels and measurements | Component identity, activation, persistence or a backend |
+| Component runtime | One definition and instance, timed controls and events, semantic state, prepared resources and processing | A graph, device, plug-in format, editor or executor |
+| Composition | Connections between instances, intermediate storage, execution order, event routing and latency alignment | A project document, device clock or particular scheduler |
+| Rendering and playback | Feeding sequential blocks, translating positions, managing preparation and reporting completion or failure | An editor or a required plug-in host; offline work also needs no device |
+| Integrations | Plug-in export and hosting, devices, media, MIDI and editor attachment, each at its own boundary | Unrelated backends |
 
-The upper layers are extension boundaries, not a promise to implement them. These are logical responsibilities, not a prescribed crate graph. The current production packages are `chassis-runtime` and `chassis-clap`; [package boundaries](design/crate-boundaries.md) explains the actual split. New boundaries require dependency, safety, platform, optionality, or independent-use pressure.
+These are entry points, not a mandatory stack. An analyzer can consume buffers directly. A plug-in can export one component or use a prepared chain internally. A renderer can drive one instance or a composition. An application with its own engine can stop at any of those boundaries. Dependencies point toward the capabilities used: a format adapter can depend on the runtime, never the reverse. [Package boundaries](design/crate-boundaries.md) follow actual dependency, safety and independent-use needs.
+
+### DSP and analysis
+
+Keep numerical operations independent of component metadata. A stateful kernel can own history and scratch without owning a schema. A component adds the lifecycle, automation and persistence needed for reusable deployment. A whole-file measurement can accumulate and finalize outside a callback; it need not simulate an audio output or implement `Process<S>`.
+
+A shared facility needs a defined numerical and resource contract. For example, a peak meter must say how it combines channels, whether it retains history, and when it resets. Prefer a reviewed implementation where it meets that contract. Products choose the target level, processing strategy and sound.
+
+### Composition and execution
+
+Separate editable intent from prepared execution. The application owns track and clip identities, edits, undo and the source timeline. Composition resolves connections against accepted ports and activations, prepares routing, scratch and compensation off the callback, and executes ordinary processors. Two uses of the same component need distinct instance identities and histories. A saved component preset is neither a routing document nor a checkpoint of a running plan.
+
+For a parallel dry/wet merge, align the faster branch to the slower one. If reactivation changes latency, prepare the replacement and matching compensation together. A failed preparation leaves the old plan usable; a successful switch must not mix new latency with old compensation. Retire displaced resources off audio. State explicitly whether histories reset, transfer or overlap. The [live merge fixture](design/validation.md#live-parallel-merge-in-a-direct-embedding) demonstrates a reset, not a gapless graph edit.
+
+Offline and realtime drivers should be able to use the same processing description with separate mutable instances. The driver translates source positions into block-local offsets and supplies transport where known. Keep source time, processing position and latency-adjusted presentation distinct. Compare output for equivalent inputs, history and quality settings; a deliberate offline algorithm change needs its own reference. A seek requires a history policy such as replay or preroll, not just a new timestamp.
+
+The application chooses the render range, latency trimming, tail cutoff and cancellation policy. A driver can feed silence after input ends and report actual progress. It must not assume every tail is finite or add latency to a tail that already includes delayed output. Multi-pass work can analyze first, then feed a computed envelope through sequential processing. Neither random access nor a second processor trait follows from that workflow.
+
+### Integration boundaries
 
 The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. CLAP is the first integration baseline, not the end of desktop plug-in deployment. [VST3 is the next plug-in format to qualify](roadmap.md#plug-in-deployment). Compare a reviewed wrapper with a native adapter against the shared semantics and lifecycle. A wrapper target is not supported merely because it builds; a focused probe can test core assumptions before either route is adopted.
 

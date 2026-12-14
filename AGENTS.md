@@ -20,7 +20,7 @@ CLAP packaging, pinned validator, and bounded fuzz commands live in `.github/wor
 
 ## Scope and API
 
-- Build reusable audio infrastructure, not product DSP or DAW document/workflow models. Plugins are a deployment path, not the definition of a component.
+- Keep reusable DSP and analysis usable without a component. Keep composition, rendering and deployment optional for one processor. Products own sound, documents and workflow; see `docs/architecture.md#layers-and-packages`.
 - Existing product ports are evidence sources, not roadmap authorities. Do not duplicate or silently migrate separate audio-product repositories.
 - These packages are unpublished pre-alpha. Replace weak interfaces and migrate all callers; there is no compatibility-shim requirement. Existing tests and prior plans do not make an abstraction mandatory.
 - Add package boundaries for actual dependency, safety, platform, optionality, or release needs. Do not preallocate a catalog of future crates or introduce a facade solely to hide crate names.

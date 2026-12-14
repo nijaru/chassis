@@ -1,10 +1,8 @@
 # Chassis
 
-Chassis is a Rust DSP framework for building audio software.
+Chassis is a modular Rust audio SDK in development. Today you can build an effect, instrument or event processor, run it directly on caller-owned buffers, and export it as a CLAP plug-in. The same component handles timed controls, state and resources in realtime and sequential offline processing.
 
-The initial target is a complete, correct, and stable DSP execution core: buffers, timed controls/events, state, lifecycle, resources, and realtime/control communication. The same format-independent runtime serves effects, instruments, event processors, direct Rust embedding, and sequential offline processing. CLAP is the first deployment and qualification boundary, not the definition of a component.
-
-The long-term goal is to give Rust developers the cross-platform audio infrastructure they might otherwise reach for JUCE to get, without matching every module. That includes [plug-in deployment](docs/roadmap.md#plug-in-deployment) and [standalone and embedded audio applications](docs/roadmap.md#audio-applications), from instruments and tools to the audio engine inside a DAW. Today Chassis provides the DSP runtime and CLAP export, not device I/O or a graph engine. Applications own their algorithms, documents, workflows, and visual design.
+The [design](docs/architecture.md) also covers independent DSP and analysis utilities, processing chains, rendering and playback. Chassis does not yet supply a general DSP library, graph engine, media or device backend, or third-party plug-in host.
 
 **Pre-alpha / work in progress.** The crates are unpublished, and the public APIs and CHSS state format are not stable. Pre-alpha APIs may be replaced aggressively when doing so produces a simpler, safer, more general design.
 
@@ -51,23 +49,13 @@ The [authoring guide](docs/design/authoring-api.md) explains which work belongs 
 | [clap-note-probe](examples/clap-note-probe) | Output-only native-note instrument for ordering, expression, and voice-feedback qualification |
 | [clap-midi-probe](examples/clap-midi-probe) | Zero-audio MIDI 1/SysEx and MIDI 2/UMP processor for routing, ownership, and backpressure qualification |
 
-CLAP projects native notes/expression, opaque MIDI 1/SysEx, and four-word MIDI 2/UMP events. It preserves mixed parameter/note/MIDI ordering and shares bounded output including native voice-end feedback. Dialects are never converted implicitly; UMP transport does not imply protocol parsing or device compliance. Musical block-start transport preserves available timelines, tempo slope, meter/bar/loop information, and pre-roll without inventing missing host data; timestamped transport updates are not yet exposed. Complete parameter/custom state supports deferred resource reactivation. An optional [main-thread product controller](docs/design/authoring-api.md#clap-product-controller) submits typed edits and gestures with reserved closure capacity and bounded, refusal-retaining host delivery. Accepted and deterministic rejected callbacks pass allocation checks; arbitrary boxed errors and DSP panics remain outside realtime qualification.
-
-The [roadmap](docs/roadmap.md) defines the initial core boundary, stability gates, and possible later extensions. The [execution plan](docs/next-runtime-slice.md) orders the remaining core work. No graph, device backend, editor toolkit, media pipeline, or additional format is required to complete that initial surface. Package boundaries follow actual dependency, safety, optionality, or release needs.
-
-The framework roadmap uses focused conformance fixtures rather than migration of an existing plugin as the completion gate. Existing product ports remain useful regression evidence where they exercise framework semantics.
+For supported events, state, controls and host limitations, see the [candidate SDK baseline](docs/design/sdk-baseline.md) and [qualification evidence](docs/design/validation.md#pre-release-qualification-scope). The [roadmap](docs/roadmap.md) distinguishes the initial component core from future SDK capabilities.
 
 ## Design
 
 `Component` defines the schema, state policy, and processor factory. `BoundComponent<C>` keeps that definition and one immutable schema on the control side. `InstanceRuntime<P>` owns durable parameter and semantic state and coordinates activation. `Processor` owns active DSP history. The same processor model is usable through CLAP, directly inside another Rust application, and for sequential offline processing. A graph or standalone application can later compose that model without becoming a required Chassis subsystem.
 
 DSP implements `Process<S>` with a borrowed `ProcessBlock<'_, S>`. Safe channel enum views support in-place, separate input/output, and cross-channel algorithms without callback-owned collections. Setup-resolved typed parameter handles provide base/effective trajectories from the block's consumed controls. Complete persistence belongs to the instance runtime. A `ClapExport` supplies a component factory and one `ClapDescriptor` without adding CLAP to the DSP library.
-
-Product-facing core APIs contain no plugin-format, GUI-toolkit, device-backend, or operating-system types. Realtime callbacks have activation-defined resource and event bounds. The test suite checks callback allocations, lifecycle failures, concurrent state publication, f32/f64 processing, malformed state, and other runtime invariants. `chassis_runtime::telemetry` provides the first reusable bounded DSP-to-control snapshot primitive without adding locks or callback allocation.
-
-Small DSP helpers can complement the runtime without forcing every filter or ramp into a full component. A comprehensive algorithm catalog is not an initial goal; substantial algorithms and integrations should reuse reviewed libraries rather than create unnecessary maintenance.
-
-The [candidate SDK baseline](docs/design/sdk-baseline.md) lists the proposed Rust APIs, features, targets and host workflows. Check [qualification evidence](docs/design/validation.md#pre-release-qualification-scope) for the revisions tested and the gaps before stabilization.
 
 - [Architecture](docs/architecture.md)
 - [Roadmap / core stability gates](docs/roadmap.md)
