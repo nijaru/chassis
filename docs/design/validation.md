@@ -17,16 +17,21 @@ A stronger claim requires matching evidence. One build, validator pass, or succe
 
 ## Pre-release qualification scope
 
-The headless and REAPER checks passed at `ddda1d7`. The [SDK baseline](sdk-baseline.md) remains a proposal. Source, state and session compatibility still need separate decisions.
+The [SDK baseline](sdk-baseline.md) remains a proposal. Check the runtime and CLAP export without a DAW. A host run qualifies only the named integration. It cannot replace the headless checks.
 
-| Check | Reviewed evidence at `ddda1d7` | Limit |
-| --- | --- | --- |
-| Rust and deployment | [Rust CI](https://github.com/nijaru/chassis/actions/runs/48905232607) passed all seven jobs. [CLAP Conformance](https://github.com/nijaru/chassis/actions/runs/48905232614) passed on macOS arm64, Linux x86-64 GNU and Windows x86-64 MSVC with Rust 1.98.0. | CI does not run a DAW. Native worker unload ran on Linux and macOS only. |
-| Consumer upgrades | The [public Git rehearsal](#sdk-upgrade-rehearsal) built unchanged `9343dc2` consumers and reopened state. The [historical CHSS fixture](#historical-chss-restore-and-bounded-fuzz--2026-11-30) covers a separate component migration. | Neither covers every public item, every old state version or an old DAW session. |
-| Realtime and portability | [Allocation checks](#realtime-allocation-and-performance), direct/CLAP equivalence, VST3 probe tests and hardware-free device checks passed. | [Matched costs](#callback-costs-at-7a9474e) and [live device runs](#standalone-macos-output-probe) are earlier evidence. No callback deadline or production device claim. |
-| Production host | [REAPER 7.86 on macOS arm64](#reaper-786-candidate-refresh) passed automation, active save, reopen, PDC and both live restart paths. | Same-revision sessions only. No gapless restart claim. |
+### M4 candidate — `bda43eb`
+
+Local checks used Rust 1.98.0 on Apple M3 Max, macOS 26.7.3 arm64 (25G342), except Miri.
+
+- **Hosted checks.** [Rust CI](https://github.com/nijaru/chassis/actions/runs/49251929308) passed the Linux jobs, including exhaustive Loom and native unload, and Windows portable tests. The macOS portable job was queued at review. [CLAP Conformance](https://github.com/nijaru/chassis/actions/runs/49251929216) passed on macOS arm64, Linux x86-64 GNU and Windows x86-64 MSVC, including four packaged fixtures, the external consumer and five-second two-worker fuzz runs per fixture. The validator flagged denormal timing on the trim fixture on macOS (2.02×) and Windows (2.28×), and on the external export on Linux (2.27×). These ratios include input generation and do not isolate DSP cost.
+- **Runtime and adapter.** 401 default and 408 all-feature workspace tests passed, including the [consumer probes](#offline-edit-and-stateful-chain-at-7ec480b). The external runtime-only render, native prepared-resource shutdown, 13 VST3 probe tests and hardware-free device test passed. Strict-provenance Miri (nightly `a27f10be2`) passed the four raw audio tests under both Stacked and Tree Borrows, plus the trim preset and delay reset tests under Stacked Borrows. This targeted rerun does not repeat the entire earlier Miri matrix.
+- **Performance.** Both `ddda1d7` and `bda43eb` passed all 228 [useful-DSP preflights](#realtime-allocation-and-performance). Two runs each, old/new/new/old, thin LTO on AC power. Median ratios of candidate to previous mean batch p50 were 1.023× bare DSP, 1.022× runtime and 1.024× CLAP. Median absolute repeat differences relative to the pair mean were 3.65% old and 1.99% new. At 128 frames, stereo plus stereo sidechain, shared evaluation and 64 events, candidate p50s spanned 1.89–2.00 µs direct and 2.65–2.84 µs CLAP across both precisions and runs. The similar shift in bare DSP gives no clear evidence of a framework regression. These are not callback deadlines. The matrix measures steps and modulation; trajectory correctness ran separately, not a new ramp timing comparison.
+- **Source and state.** Relative to `ddda1d7`, the runtime added schema parameter lookup and clarified that tail includes delayed output. Authors relying on the default zero tail must check their delayed processors. No adapter or production codec changes. The [public Git lock replay](#sdk-upgrade-rehearsal) restored the previous consumer's preset and matched its lock except for the SDK source. The unchanged export passed 34 validator checks with nine skips, no failures and one denormal timing warning (2.60×). The four local native packages validated without warnings or failures. This is evidence for those consumers, not a general source or wire guarantee.
+- **Host integration.** [REAPER 7.86](#reaper-786-candidate-refresh) passed separately. No previous-build session was replayed.
 
 ### Headless candidate — `ddda1d7`
+
+[Earlier Rust CI](https://github.com/nijaru/chassis/actions/runs/48905232607) and [CLAP Conformance](https://github.com/nijaru/chassis/actions/runs/48905232614) passed for this revision.
 
 - **Rust and lifecycle.** On macOS 26.7.3 arm64 (M3 Max, Apple clang 21, Rust 1.98.0), 394 default and 401 all-feature workspace tests passed, including callback heap checks, overload rejection, panic containment and resource reclamation. The one ignored exhaustive Loom model passed in its dedicated Linux job. The dependency gates passed with unused license allowances and a warning for yanked `pin-project-lite` 0.2.17 in Loom's dev graph.
 - **Unsafe boundaries.** Strict-provenance Miri exposed a [test-host pointer lifetime error](../research/clack-pinned-adapter-audit.md#multi-port-test-host) at `f42feb8`. The candidate separates main and sidechain tables without changing shipping code. Nightly `4d56d8a174` passed 48 focused Stacked Borrows cases covering audio, MIDI, notes, publication, controller callbacks, state, descriptors, tail and failure paths. The four raw audio cases also passed Tree Borrows. These checks do not establish safety for invalid host pointers.
@@ -887,14 +892,16 @@ With the same nightly and sanitizer on macOS arm64, the maintained targets exerc
 | Host / harness | Platform | Status | Evidence |
 | --- | --- | --- | --- |
 | Clack in-process host harness | Linux/macOS/Windows CI | [passed at `ddda1d7`](https://github.com/nijaru/chassis/actions/runs/48905232607) | Native notes/expression and MIDI 1/SysEx/UMP, f32/f64 audio, buffers, event bounds, state and resource transitions, lifecycle, latency and failures |
-| Pinned `clap-validator` + reviewed generator corrections | Linux/macOS/Windows CI | [passed at `ddda1d7` with one timing warning](#pre-release-qualification-scope) | All four packaged fixtures validated and fuzzed; the validator does not generate UMP/SysEx coverage |
-| REAPER 7.86 | macOS arm64 | [render and live restart smoke at `ddda1d7`](#reaper-786-candidate-refresh) | Scan, sample-exact automation, save while playing, reopen, PDC at 48 and 96 kHz, and both live restart paths at 48 kHz |
+| Pinned `clap-validator` + reviewed generator corrections | Linux/macOS/Windows CI | [passed at `bda43eb` with timing warnings](#m4-candidate--bda43eb) | All four packaged fixtures validated and fuzzed; the validator does not generate UMP/SysEx coverage |
+| REAPER 7.86 | macOS arm64 | [render and live restart smoke at `bda43eb`](#reaper-786-candidate-refresh) | Scan, sample-exact automation, save while playing, reopen, PDC at 48 and 96 kHz, and both live restart paths at 48 kHz |
 | REAPER 7.79 | macOS arm64 (M3 Max) | 2026-09-06 baseline | At 48 kHz: sample-exact square automation, state load at Trim 0.25 and 0.75, active automation save/replay, and 64-sample PDC |
 | Bitwig | — | not run | production-host re-entrancy confirmation remains useful when available |
 
 REAPER 7.79 reported success from `TrackFX_SetParamNormalized` on an inactive CLAP without delivering a change. FabFilter Pro-Q 4 (CLAP) behaved the same way; ReaEQ (VST) applied immediately. The current test edits only while playing and uses native envelopes for automation.
 
 ### REAPER 7.86 candidate refresh
+
+At `bda43eb`, the isolated [smoke below](#reaper-786-smoke--2026-11-30) passed on the same Mac and output device with Rust 1.98.0. Both active saves occurred at 0.246 s with canonical CHSS Trim 0.25. All eight reopened renders matched bit for bit, including both uncompensated controls. Both live restart paths reported 64 → 128 → 64 samples on the same enabled FX slot. This was a same-build check, not session upgrade or gapless playback evidence.
 
 The [full smoke below](#reaper-786-smoke--2026-11-30) passed at `ddda1d7` on Mac15,9 (M3 Max, macOS 26.7.3 build 25G342, MacBook Pro Speakers). REAPER 7.86/macOS-arm64 scanned the Rust 1.98.0 release bundles in a fresh temporary profile.
 

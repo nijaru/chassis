@@ -2,7 +2,7 @@
 
 **Target: M4, the component core.** Before accepting the [candidate SDK baseline](design/sdk-baseline.md), check that applications can build above the runtime without hitting core-surface blockers. The [architecture](architecture.md) sets ownership; the [roadmap](roadmap.md#core-stability-gates) sets the exit criteria. This plan does not approve compatibility, a release or new packages.
 
-Keep the demonstrated [fixed-resource](design/validation.md#fixed-resource-execution-costs-and-m1-exit--2026-11-12), [control](design/validation.md#bounded-clap-product-controls-and-m2-exit--2026-11-13) and [resource](design/validation.md#prepared-resource-shutdown-and-m3-exit--2026-11-30) behavior. The [headless checks](design/validation.md#headless-candidate--ddda1d7) and [REAPER 7.86 smoke](design/validation.md#reaper-786-candidate-refresh) passed at `ddda1d7`, followed by the [candidate compatibility checks](design/validation.md#candidate-compatibility-review) (independent CHSS v1 wire bytes, pinned trim state/CLAP identities and external lockfile replay). These results apply to their recorded revisions. Keep the [audited Clack pin](research/clack-pinned-adapter-audit.md).
+The [candidate checks at `bda43eb`](design/validation.md#m4-candidate--bda43eb) cover the runtime and CLAP export. The [REAPER smoke](design/validation.md#reaper-786-candidate-refresh) is separate integration evidence. Routine qualification is headless. Keep the [audited Clack pin](research/clack-pinned-adapter-audit.md).
 
 ## Consumer review
 
@@ -13,7 +13,7 @@ The [offline edit and stateful chain](design/validation.md#offline-edit-and-stat
 
 ## Qualify and review the declared core
 
-Consolidate the consumer results with the [candidate review](design/validation.md#candidate-compatibility-review). Preserve the [matched cost checks](design/validation.md#constant-span-cursor-evaluation--2026-11-30), including changing controls, topology, alias and trajectory cases. Refresh the [headless gates](design/validation.md#automated-headless-gates), relevant concurrency, unload and unsafe checks, packaged CLAP validator/fuzz and supported [host scenarios](design/validation.md#reaper-786-candidate-refresh) on the chosen candidate. Record revision, platform, toolchain, exclusions and failures in validation.
+No runtime blocker surfaced in the consumer review. Keep exact pins and use the reviewed core for pre-alpha application work. Before promising compatibility, review the [candidate boundary](design/sdk-baseline.md), close any outstanding target checks and retain the tested sources, lockfile and state fixtures. Investigate the validator’s denormal timing warnings with matched inputs before attributing them to the runtime.
 
 Use the existing [cross-format evidence](design/validation.md#cross-format-differential-gate) to challenge changed contracts. The wrapper screen, native VST3 processing and recall probes, and macOS output probe do not establish production support. Repeat affected comparisons against the same preset, signal and source trajectory. Require exact results for identical arithmetic and justified tolerances for conversion. Keep host automation on recall, device recovery and backend selection separate.
 

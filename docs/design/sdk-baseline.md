@@ -41,9 +41,11 @@ Test the default runtime without third-party dependencies and the opt-in `shared
 
 Use Rust **1.98.0**, Edition 2024, as the reproducible qualification compiler. Development follows stable. This proposes a tested compiler, not a minimum Rust version or a promise about every later compiler. Record the compiler and native tools with each candidate.
 
-| Native target | Candidate checks | Production host scope to qualify |
+The runtime and CLAP gates run without a DAW. A named-host result applies only to the tested version, platform and scenarios. Run that integration check when making or refreshing the corresponding support claim, not for routine core changes.
+
+| Native target | Headless candidate checks | Separate host integration coverage |
 | --- | --- | --- |
-| `aarch64-apple-darwin` | Rust consumer and CLAP package | REAPER 7.86 only: scan, automation, active save/reopen, latency compensation and both restart paths in the [documented scenarios](validation.md#reaper-786-smoke--2026-11-30). |
+| `aarch64-apple-darwin` | Rust consumer and CLAP package | REAPER 7.86: scan, automation, active save/reopen, latency compensation and both restart paths in the [documented scenarios](validation.md#reaper-786-smoke--2026-11-30). |
 | `x86_64-unknown-linux-gnu` | Rust consumer and CLAP package | None proposed. |
 | `x86_64-pc-windows-msvc` | Rust consumer and CLAP package | None proposed. No native worker-unload claim. |
 
