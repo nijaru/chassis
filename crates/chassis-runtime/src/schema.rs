@@ -18,7 +18,8 @@ use crate::{
         validate_event_port_schema,
     },
     parameters::{
-        ParameterDescriptor, ParameterLimits, ParameterSchema, ParameterStore, ParameterStoreError,
+        ParameterDescriptor, ParameterIndex, ParameterLimits, ParameterSchema, ParameterStore,
+        ParameterStoreError,
     },
 };
 
@@ -326,6 +327,18 @@ impl ComponentSchema {
     #[must_use]
     pub fn event_port_index(&self, key: &EventPortKey) -> Option<EventPortIndex> {
         event_port_index(&self.event_ports, key)
+    }
+
+    /// Resolve a stable parameter key to its dense schema-local index.
+    #[must_use]
+    pub fn parameter_index(&self, key: impl AsRef<str>) -> Option<ParameterIndex> {
+        self.parameters.index(key.as_ref())
+    }
+
+    /// Return the parameter descriptor at one dense schema-local index.
+    #[must_use]
+    pub fn parameter(&self, index: ParameterIndex) -> Option<&ParameterDescriptor> {
+        self.parameters.descriptor(index)
     }
 }
 

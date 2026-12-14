@@ -150,7 +150,9 @@ impl LatencySamples {
 
 /// Conservative potential output extent after input stops, at the active sample rate.
 ///
-/// This is independent of latency, current activity, and remaining buffered history.
+/// This is a separate metadata contract from latency (fixed per activation),
+/// current activity, and remaining buffered history. A finite bound covers all
+/// post-input output, including output delayed by [`Processor::latency`].
 /// Products own decay thresholds and estimation; zero means no post-input tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TailLength {
@@ -207,6 +209,11 @@ pub trait Processor {
     /// Chassis samples this after activation and successful process/reset calls.
     /// This query must be realtime-safe and must not allocate, block, or mutate
     /// DSP. Unlike latency, this metadata can change within an activation.
+    ///
+    /// Report the total conservative post-input output extent, including any
+    /// output delayed by [`Self::latency`]. The default [`TailLength::ZERO`]
+    /// does not add latency automatically, so processors with nonzero latency
+    /// should override this method.
     #[must_use]
     fn tail(&self) -> TailLength {
         TailLength::ZERO

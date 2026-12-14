@@ -201,3 +201,25 @@ fn activation_rejects_a_different_state_definition() {
         Err(ActivateError::ComponentBindingMismatch)
     ));
 }
+
+#[test]
+fn component_schema_resolves_stable_parameter_keys_and_descriptors() {
+    use chassis_runtime::parameters::{ParameterDescriptor, ParameterIndex, ParameterKey};
+
+    let schema = ComponentSchema::stereo_effect(vec![
+        ParameterDescriptor::boolean("bypass", "Bypass", false).unwrap(),
+        ParameterDescriptor::float("trim", "Trim", 0.0, 1.0, 0.5).unwrap(),
+    ])
+    .unwrap();
+
+    let trim_key = ParameterKey::new("trim").unwrap();
+    let trim_index = schema.parameter_index(&trim_key).unwrap();
+    assert_eq!(trim_index, ParameterIndex::new(1));
+    assert_eq!(schema.parameter_index("trim"), Some(trim_index));
+    assert_eq!(schema.parameter_index("missing"), None);
+
+    let descriptor = schema.parameter(trim_index).unwrap();
+    assert_eq!(descriptor.key(), &trim_key);
+    assert_eq!(descriptor.name(), "Trim");
+    assert_eq!(schema.parameter(ParameterIndex::new(2)), None);
+}

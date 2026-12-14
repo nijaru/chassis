@@ -1230,6 +1230,24 @@ impl ParameterSchema {
         &self.descriptors
     }
 
+    pub(crate) fn position_for_key(&self, key: &str) -> Option<usize> {
+        self.lookup
+            .binary_search_by(|index| self.descriptors[*index].key().as_str().cmp(key))
+            .ok()
+            .map(|position| self.lookup[position])
+    }
+
+    pub(crate) fn index(&self, key: &str) -> Option<ParameterIndex> {
+        let position = self.position_for_key(key)?;
+        let index = u32::try_from(position).ok()?;
+        Some(ParameterIndex::new(index))
+    }
+
+    pub(crate) fn descriptor(&self, index: ParameterIndex) -> Option<&ParameterDescriptor> {
+        let position = usize::try_from(index.get()).ok()?;
+        self.descriptors.get(position)
+    }
+
     pub(crate) fn new(
         descriptors: Vec<ParameterDescriptor>,
         limits: ParameterLimits,
@@ -1441,16 +1459,13 @@ impl ParameterStore {
     /// Resolve a stable key to its dense schema-local runtime index.
     #[must_use]
     pub fn index(&self, key: impl AsRef<str>) -> Option<ParameterIndex> {
-        let position = self.position_for_key(key.as_ref())?;
-        let index = u32::try_from(position).ok()?;
-        Some(ParameterIndex::new(index))
+        self.schema.index(key.as_ref())
     }
 
     /// Return the descriptor at one dense schema-local index.
     #[must_use]
     pub fn descriptor(&self, index: ParameterIndex) -> Option<&ParameterDescriptor> {
-        let position = usize::try_from(index.get()).ok()?;
-        self.schema.descriptors.get(position)
+        self.schema.descriptor(index)
     }
 
     /// Return the current value at one dense schema-local index.
@@ -1698,11 +1713,7 @@ impl ParameterStore {
     }
 
     fn position_for_key(&self, key: &str) -> Option<usize> {
-        self.schema
-            .lookup
-            .binary_search_by(|index| self.schema.descriptors[*index].key().as_str().cmp(key))
-            .ok()
-            .map(|position| self.schema.lookup[position])
+        self.schema.position_for_key(key)
     }
 }
 

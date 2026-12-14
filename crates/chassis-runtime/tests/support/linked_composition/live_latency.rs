@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use chassis_runtime::runtime::BoundComponent;
+use chassis_runtime::runtime::{BoundComponent, TailLength};
 use chassis_runtime::{audio::DEFAULT_EFFECT_CONFIGURATION, runtime::LatencySamples};
 
 use super::*;
@@ -60,6 +60,10 @@ impl Component for Delay {
 }
 
 impl Processor for DelayLines {
+    fn tail(&self) -> TailLength {
+        TailLength::FiniteSamples(u64::from(self.latency().get()))
+    }
+
     fn latency(&self) -> LatencySamples {
         LatencySamples::new(u32::try_from(self.0[0].len()).unwrap())
     }

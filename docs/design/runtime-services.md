@@ -26,7 +26,7 @@ Prefer stable/worst-case latency across ordinary realtime parameter changes when
 
 ## Tail
 
-`Processor::tail()` reports `TailLength::FiniteSamples(u64)` or `TailLength::Infinite` at the active sample rate. Finite zero is the canonical default. This is a conservative bound on potential output after input stops, not latency, a countdown of current history, or a scheduling/activity hint. Products own any decay threshold used to estimate a finite bound.
+`Processor::tail()` reports `TailLength::FiniteSamples(u64)` or `TailLength::Infinite` at the active sample rate. This is a conservative upper bound on total post-input output, including output delayed by `Processor::latency()`, rather than a countdown of current history or a scheduling/activity hint. Finite zero is the canonical default and does not add latency automatically, so processors with nonzero latency should override `tail()` to report at least `latency()`. Tail remains a separate metadata contract from activation-scoped latency; drivers should not add `latency()` on top of a `tail()` bound that already covers delayed output. Products own any decay threshold used to estimate a finite bound.
 
 `InstanceRuntime::active_tail()` caches the completed activation, successful process, or successful reset result; inactive runtimes return `None`. The realtime-safe hook describes consumed controls/resources, including old resources while reactivation is pending. Validation failure or a panicking hook does not publish a replacement. Query the completed tail before retaining automation endpoints so a hook panic cannot partially commit controls.
 
