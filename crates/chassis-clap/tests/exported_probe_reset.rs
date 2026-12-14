@@ -1,6 +1,14 @@
 #![allow(unsafe_code)]
 //! Exercise the actual exported fixture, not a duplicate delay processor.
 
+#[path = "../../test-support/heap.rs"]
+mod heap;
+#[path = "support/host.rs"]
+mod host;
+
+use heap::HeapProbe;
+use host::Host;
+
 #[path = "support/effect_ports.rs"]
 mod effect_ports;
 #[path = "support/inputs.rs"]
@@ -11,52 +19,9 @@ use clack_extensions::{
     tail::{PluginTail, TailLength},
 };
 use clack_host::prelude::*;
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
-};
 
 #[path = "../../../examples/clap-delayed-probe/src/lib.rs"]
 mod exported_probe;
-
-struct CountingAllocator;
-static COUNT: AtomicBool = AtomicBool::new(false);
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
-static DEALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
-
-// SAFETY: all allocator operations are forwarded unchanged to System.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNT.load(Ordering::Relaxed) {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: layout is forwarded unchanged.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if COUNT.load(Ordering::Relaxed) {
-            DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: pointer and layout are forwarded unchanged.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-#[global_allocator]
-static GLOBAL: CountingAllocator = CountingAllocator;
-
-struct Host;
-impl SharedHandler<'_> for Host {
-    fn request_restart(&self) {}
-    fn request_process(&self) {}
-    fn request_callback(&self) {}
-}
-impl MainThreadHandler<'_> for Host {}
-impl AudioProcessorHandler<'_> for Host {}
-impl HostHandlers for Host {
-    type Shared<'a> = Host;
-    type MainThread<'a> = Host;
-    type AudioProcessor<'a> = Host;
-}
 
 fn process(processor: &mut StartedPluginAudioProcessor<Host>, input: [f32; 17]) -> [[f32; 17]; 2] {
     let mut inputs = [input; 2];
@@ -140,12 +105,10 @@ fn exported_reset_clears_history_and_preserves_activation_latency_without_alloca
     assert_eq!(tail.get(&processor.plugin_handle()), TailLength::Finite(64));
     // A non-ring-aligned block leaves both nonzero history and nonzero positions.
     assert_eq!(process(&mut processor, [1.0; 17]), [[0.0; 17]; 2]);
-    COUNT.store(true, Ordering::Relaxed);
+    let heap = HeapProbe::start();
     processor.reset();
-    COUNT.store(false, Ordering::Relaxed);
+    heap.assert_empty();
     assert_eq!(tail.get(&processor.plugin_handle()), TailLength::Finite(64));
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
 
     let mut impulse = [0.0; 17];
     impulse[0] = 1.0;

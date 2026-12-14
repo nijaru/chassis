@@ -1,13 +1,6 @@
-#![allow(unsafe_code)]
-
 //! Test-only heap instrumentation for the post-activation core process path.
 
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
-    convert::Infallible,
-    num::NonZeroU32,
-};
+use std::{convert::Infallible, num::NonZeroU32};
 
 use chassis_runtime::transport::TransportSnapshot;
 use chassis_runtime::{
@@ -51,83 +44,9 @@ mod trajectory_portability;
 const MAIN_INPUT_INDEX: AudioPortIndex = AudioPortIndex::new(0);
 const MAIN_OUTPUT_INDEX: AudioPortIndex = AudioPortIndex::new(1);
 
-struct CountingAllocator;
-
-thread_local! {
-    static COUNT_THIS_THREAD: Cell<bool> = const { Cell::new(false) };
-    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
-    static DEALLOCATIONS: Cell<u64> = const { Cell::new(0) };
-}
-
-struct HeapProbe;
-impl HeapProbe {
-    fn start() -> Self {
-        assert!(!COUNT_THIS_THREAD.replace(true));
-        ALLOCATIONS.set(0);
-        DEALLOCATIONS.set(0);
-        Self
-    }
-
-    fn assert_empty(self) {
-        drop(self);
-        assert_eq!(ALLOCATIONS.get(), 0);
-        assert_eq!(DEALLOCATIONS.get(), 0);
-    }
-}
-impl Drop for HeapProbe {
-    fn drop(&mut self) {
-        COUNT_THIS_THREAD.set(false);
-    }
-}
-
-fn counting_this_thread() -> bool {
-    COUNT_THIS_THREAD.try_with(Cell::get).unwrap_or(false)
-}
-
-// This allocator is test instrumentation only. It delegates every operation to
-// `System` unchanged and counts only within this thread's measured region.
-// The production format-independent runtime continues to forbid unsafe code.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if counting_this_thread() {
-            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
-        }
-        // SAFETY: `layout` comes from `GlobalAlloc::alloc`; forwarding it to the
-        // system allocator preserves the required allocation contract.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if counting_this_thread() {
-            DEALLOCATIONS.set(DEALLOCATIONS.get() + 1);
-        }
-        // SAFETY: `ptr` and `layout` are the exact pair supplied by the caller
-        // for a prior allocation from this allocator, which delegates to System.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if counting_this_thread() {
-            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
-        }
-        // SAFETY: same forwarding argument as `alloc`; System implements the
-        // requested zero-initialized allocation contract.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if counting_this_thread() {
-            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
-            DEALLOCATIONS.set(DEALLOCATIONS.get() + 1);
-        }
-        // SAFETY: the caller provides a valid allocation/layout pair and the
-        // requested size; forwarding unchanged preserves System's contract.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAllocator = CountingAllocator;
+#[path = "../../test-support/heap.rs"]
+mod heap;
+use heap::HeapProbe;
 
 struct Effect;
 struct GainProcessor;
@@ -278,14 +197,14 @@ fn typed_automation_callbacks_do_not_allocate_or_reclaim() {
         ]
     });
 
-    let heap = HeapProbe::start();
+    let mut heap = HeapProbe::start();
     for block in 0..1_000 {
         if block == 500 {
             // State decoding/publication is non-realtime. The following
             // callback must also replace its decoded choice without freeing it.
-            COUNT_THIS_THREAD.with(|counting| counting.set(false));
+            heap.assert_empty();
             runtime.apply_state(&component, &saved_control).unwrap();
-            COUNT_THIS_THREAD.with(|counting| counting.set(true));
+            heap = HeapProbe::start();
         }
         // Dense synchronization and invalid payload rejection must also remain
         // allocation-free, including after a decoded stable-ID state load.

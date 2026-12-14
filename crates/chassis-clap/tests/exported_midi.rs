@@ -1,6 +1,14 @@
 #![allow(unsafe_code)]
 //! Actual exported MIDI ABI, opaque payload ownership, ordered controls and bounds.
 
+#[path = "../../test-support/heap.rs"]
+mod heap;
+#[path = "support/host.rs"]
+mod host;
+
+use heap::HeapProbe;
+use host::Host;
+
 use clack_extensions::{
     audio_ports::PluginAudioPorts,
     note_ports::{NoteDialect, NoteDialects, NotePortInfoBuffer, PluginNotePorts},
@@ -19,55 +27,10 @@ use clap_sys::events::{
     CLAP_EVENT_MIDI2, clap_event_header, clap_event_midi, clap_event_midi_sysex, clap_event_midi2,
     clap_event_note, clap_event_param_value,
 };
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
-    mem::size_of,
-    ptr,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{mem::size_of, ptr};
 
 #[path = "../../../examples/clap-midi-probe/src/lib.rs"]
 mod exported;
-
-thread_local! { static COUNT: Cell<bool> = const { Cell::new(false) }; }
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-static DEALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-struct Allocator;
-// SAFETY: all allocator operations forward their original arguments to System.
-unsafe impl GlobalAlloc for Allocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNT.try_with(Cell::get).unwrap_or(false) {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: the caller's allocator contract is forwarded unchanged.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        if COUNT.try_with(Cell::get).unwrap_or(false) {
-            DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: the original matching allocation and layout are forwarded.
-        unsafe { System.dealloc(pointer, layout) }
-    }
-}
-#[global_allocator]
-static GLOBAL: Allocator = Allocator;
-
-// Deliberately no HostNotePortsImpl: the pinned upstream host vtable is defective.
-struct Host;
-impl SharedHandler<'_> for Host {
-    fn request_restart(&self) {}
-    fn request_process(&self) {}
-    fn request_callback(&self) {}
-}
-impl MainThreadHandler<'_> for Host {}
-impl AudioProcessorHandler<'_> for Host {}
-impl HostHandlers for Host {
-    type Shared<'a> = Host;
-    type MainThread<'a> = Host;
-    type AudioProcessor<'a> = Host;
-}
 
 fn plugin() -> PluginInstance<Host> {
     // SAFETY: static exported entry with the matching pinned CLAP ABI.
@@ -259,21 +222,9 @@ fn process(
     input: &impl InputEventBuffer,
     capture: &mut Capture,
 ) -> bool {
-    let before = (
-        ALLOCATIONS.load(Ordering::Relaxed),
-        DEALLOCATIONS.load(Ordering::Relaxed),
-    );
-    COUNT.set(true);
+    let heap = HeapProbe::start();
     let ok = invoke(processor, input, capture);
-    COUNT.set(false);
-    assert_eq!(
-        (
-            ALLOCATIONS.load(Ordering::Relaxed),
-            DEALLOCATIONS.load(Ordering::Relaxed)
-        ),
-        before,
-        "activated ABI process must neither allocate nor deallocate",
-    );
+    heap.assert_empty();
     ok
 }
 

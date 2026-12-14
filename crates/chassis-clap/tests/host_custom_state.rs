@@ -1,5 +1,9 @@
-#![allow(unsafe_code)]
 //! Actual-entry resource-backed complete state, including an in-flight DSP load.
+
+#[path = "../../test-support/heap.rs"]
+mod heap;
+
+use heap::HeapProbe;
 
 #[path = "support/inputs.rs"]
 mod inputs;
@@ -20,8 +24,6 @@ use clack_host::{
     prelude::*,
 };
 use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
     convert::Infallible,
     io::Cursor,
     sync::{
@@ -31,38 +33,6 @@ use std::{
     },
     time::Duration,
 };
-
-thread_local! { static COUNT: Cell<bool> = const { Cell::new(false) }; }
-static ALLOC: AtomicUsize = AtomicUsize::new(0);
-static DEALLOC: AtomicUsize = AtomicUsize::new(0);
-struct Allocator;
-// Test-only allocator; every operation forwards the original system contract.
-unsafe impl GlobalAlloc for Allocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNT.try_with(Cell::get).unwrap_or(false) {
-            ALLOC.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: unchanged valid allocation layout.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if COUNT.try_with(Cell::get).unwrap_or(false) {
-            DEALLOC.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: unchanged pointer/layout pair from the caller.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        if COUNT.try_with(Cell::get).unwrap_or(false) {
-            ALLOC.fetch_add(1, Ordering::Relaxed);
-            DEALLOC.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: unchanged live allocation and requested size.
-        unsafe { System.realloc(ptr, layout, size) }
-    }
-}
-#[global_allocator]
-static GLOBAL: Allocator = Allocator;
 
 static DROPS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static BLOCK_ONCE: AtomicBool = AtomicBool::new(false);
@@ -336,7 +306,7 @@ fn run(
         latency: 0,
     }]);
     let mut out_events = EventBuffer::with_capacity(0);
-    COUNT.set(measure);
+    let heap = measure.then(HeapProbe::start);
     for _ in 0..count {
         let result = processor.process(
             &audio,
@@ -351,7 +321,9 @@ fn run(
         }
         assert!(result.is_ok());
     }
-    COUNT.set(false);
+    if let Some(heap) = heap {
+        heap.assert_empty();
+    }
     (processor.stop_processing(), outputs[0][0])
 }
 
@@ -393,13 +365,11 @@ fn custom_defaults_migration_deferred_restart_and_reopen_are_complete() {
     // Forwarding index 1 into the frozen old table would produce 4 instead.
     assert_eq!(output.to_bits(), 2.0_f32.to_bits());
     load(&mut plugin, state, &accepted);
-    ALLOC.store(0, Ordering::Relaxed);
-    DEALLOC.store(0, Ordering::Relaxed);
+
     let mut output;
     (processor, output) = run(processor, &modulated_event(1.0, 1.0), 1000, true);
     assert_eq!(output.to_bits(), 2.0_f32.to_bits());
-    assert_eq!(ALLOC.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOC.load(Ordering::Relaxed), 0);
+
     assert_eq!(DROPS[0].load(Ordering::Relaxed), 0);
     assert_eq!(save(&mut plugin, state), accepted);
     let params = plugin

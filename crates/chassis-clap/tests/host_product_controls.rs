@@ -7,6 +7,11 @@
     reason = "Exact copied coordinates and specified one-step audio values are the contract"
 )]
 
+#[path = "../../test-support/heap.rs"]
+mod heap;
+
+use heap::HeapProbe;
+
 use std::{
     cell::Cell,
     convert::Infallible,
@@ -71,72 +76,10 @@ const INIT_FAIL: u8 = 10;
 const MIDI_INPUT: EventPortKey = EventPortKey::new("trigger.in");
 const MIDI_OUTPUT: EventPortKey = EventPortKey::new("trigger.out");
 
-// Count only the actual consumer call, not component/controller setup or host
-// preparation. TLS isolates concurrent tests and the guard restores on unwind.
-mod allocation {
-    use super::Cell;
-    use std::alloc::{GlobalAlloc, Layout, System};
-    thread_local! {
-        static ENABLED: Cell<bool> = const { Cell::new(false) };
-        static COUNTS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
-    }
-    fn count(allocation: bool) {
-        if ENABLED.try_with(Cell::get).unwrap_or(false) {
-            COUNTS.with(|counts| {
-                let (alloc, dealloc) = counts.get();
-                counts.set((
-                    alloc + usize::from(allocation),
-                    dealloc + usize::from(!allocation),
-                ));
-            });
-        }
-    }
-    struct Allocator;
-    #[allow(unsafe_code)]
-    // SAFETY: instrumentation forwards every original allocation contract to System.
-    unsafe impl GlobalAlloc for Allocator {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            count(true);
-            // SAFETY: unchanged caller-supplied valid layout.
-            unsafe { System.alloc(layout) }
-        }
-        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-            count(true);
-            // SAFETY: unchanged caller-supplied valid layout.
-            unsafe { System.alloc_zeroed(layout) }
-        }
-        unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-            count(false);
-            // SAFETY: unchanged live pointer/layout pair.
-            unsafe { System.dealloc(pointer, layout) }
-        }
-        unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-            count(true);
-            count(false);
-            // SAFETY: unchanged live allocation and requested replacement size.
-            unsafe { System.realloc(pointer, layout, size) }
-        }
-    }
-    #[global_allocator]
-    static ALLOCATOR: Allocator = Allocator;
-    struct Guard;
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            ENABLED.with(|enabled| enabled.set(false));
-        }
-    }
-    pub fn none(f: impl FnOnce()) {
-        COUNTS.with(|counts| counts.set((0, 0)));
-        ENABLED.with(|enabled| assert!(!enabled.replace(true)));
-        let guard = Guard;
-        f();
-        drop(guard);
-        assert_eq!(
-            COUNTS.with(Cell::get),
-            (0, 0),
-            "consumer allocated or reclaimed storage"
-        );
-    }
+fn no_heap(f: impl FnOnce()) {
+    let heap = HeapProbe::start();
+    f();
+    heap.assert_empty();
 }
 
 thread_local! {
@@ -706,7 +649,7 @@ impl Host {
     }
     fn flush(&mut self, input: &InputEvents<'_>, output: &mut impl OutputEventBuffer) {
         let mut inactive = self.plugin.inactive_plugin_handle().unwrap();
-        allocation::none(|| {
+        no_heap(|| {
             self.params
                 .flush(&mut inactive, input, &mut OutputEvents::from_buffer(output));
         });
@@ -832,7 +775,7 @@ fn full_admission_preserves_authority_and_reserved_end_with_bounded_drain() {
     let mut host = Host::new::<FULL>(true);
     host.callback();
     assert!(host.signals.callbacks.load(Ordering::Relaxed) >= 2);
-    allocation::none(|| host.callback()); // reserved End and Full rejections before ANY drain
+    no_heap(|| host.callback()); // reserved End and Full rejections before ANY drain
     assert_eq!(
         host.drain(usize::MAX).records,
         [Record::Begin(GAIN), value(GAIN, 0.25)]
@@ -1031,7 +974,7 @@ fn render_frames<S: Sample, const N: usize>(
                 .unwrap();
         };
         if measure_allocations {
-            allocation::none(process);
+            no_heap(process);
         } else {
             process();
         }
@@ -1064,7 +1007,7 @@ fn coordinate_and_gesture_survive_lifecycle_but_equal_external_flush_clears_only
     host.callback(); // the token remains Active across both activations and reset
     let input = external(GAIN, 0.5);
     let mut sink = Sink::new(16);
-    allocation::none(|| {
+    no_heap(|| {
         host.params.flush_active(
             &mut processor.plugin_handle(),
             &InputEvents::from_buffer(&input),
@@ -1136,7 +1079,7 @@ fn active_stopped_flush_supersedes_same_parameter_values_and_retains_refused_clo
     let mut stopped = host.stopped(1);
     let input = external(GAIN, 0.75);
     let mut sink = Sink::new(1);
-    allocation::none(|| {
+    no_heap(|| {
         host.params.flush_active(
             &mut stopped.plugin_handle(),
             &InputEvents::from_buffer(&input),
@@ -1283,7 +1226,7 @@ impl OutputEventBuffer for ReentrantSink<'_> {
         let mut nested = Sink::new(16);
         let input = InputEvents::empty();
         let mut output = OutputEvents::from_buffer(&mut nested);
-        allocation::none(|| {
+        no_heap(|| {
             // SAFETY: the same inactive-main lifetime as below. The nested
             // consumer has distinct valid event tables and must stop at the
             // already-held delivery claim without attempting any host push.

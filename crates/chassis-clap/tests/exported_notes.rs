@@ -1,6 +1,14 @@
 #![allow(unsafe_code)]
 //! Real exported native-note ABI: topology, mixed timing, voice feedback and failure.
 
+#[path = "../../test-support/heap.rs"]
+mod heap;
+#[path = "support/host.rs"]
+mod host;
+
+use heap::HeapProbe;
+use host::Host;
+
 use clack_extensions::{
     audio_ports::{AudioPortInfoBuffer, PluginAudioPorts},
     note_ports::{NoteDialect, NoteDialects, NotePortInfoBuffer, PluginNotePorts},
@@ -17,52 +25,9 @@ use clack_host::{
     },
     prelude::*,
 };
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
-    sync::atomic::{AtomicU64, Ordering},
-};
 
 #[path = "../../../examples/clap-note-probe/src/lib.rs"]
 mod exported;
-
-thread_local! { static COUNT: Cell<bool> = const { Cell::new(false) }; }
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-static DEALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-struct Allocator;
-// SAFETY: every allocation/deallocation is forwarded unchanged to System.
-unsafe impl GlobalAlloc for Allocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNT.try_with(Cell::get).unwrap_or(false) {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: original allocator contract.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if COUNT.try_with(Cell::get).unwrap_or(false) {
-            DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: original allocation pair.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-#[global_allocator]
-static GLOBAL: Allocator = Allocator;
-
-struct Host;
-impl SharedHandler<'_> for Host {
-    fn request_restart(&self) {}
-    fn request_process(&self) {}
-    fn request_callback(&self) {}
-}
-impl MainThreadHandler<'_> for Host {}
-impl AudioProcessorHandler<'_> for Host {}
-impl HostHandlers for Host {
-    type Shared<'a> = Host;
-    type MainThread<'a> = Host;
-    type AudioProcessor<'a> = Host;
-}
 
 fn plugin() -> PluginInstance<Host> {
     // SAFETY: the actual exported fixture's static entry and matching CLAP ABI.
@@ -137,7 +102,7 @@ macro_rules! renderer {
                 latency: 0,
             }]);
             let input = InputAudioBuffers::empty();
-            COUNT.set(true);
+            let heap = HeapProbe::start();
             let result = processor.process(
                 &input,
                 &mut audio,
@@ -146,7 +111,7 @@ macro_rules! renderer {
                 None,
                 None,
             );
-            COUNT.set(false);
+            heap.assert_empty();
             (
                 result.is_ok(),
                 samples.map(|channel| channel.map(f64::from)),
@@ -205,8 +170,6 @@ fn exported_instrument_metadata_uses_stable_ids_and_direction_local_indices() {
 
 #[test]
 fn mixed_order_expression_and_voice_feedback_are_sample_accurate_in_both_precisions() {
-    let allocations = ALLOCATIONS.load(Ordering::Relaxed);
-    let deallocations = DEALLOCATIONS.load(Ordering::Relaxed);
     for render in [render_f32 as Render, render_f64] {
         let mut plugin = plugin();
         let mut processor = activate(&mut plugin);
@@ -253,16 +216,10 @@ fn mixed_order_expression_and_voice_feedback_are_sample_accurate_in_both_precisi
         assert_eq!(tuples, [(1, 0, 60, 42), (0, 0, 62, 43)]);
         plugin.deactivate(processor.stop_processing());
     }
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), allocations);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), deallocations);
 }
 
 #[test]
 fn native_callback_bounds_cover_notes_mixed_controls_expressions_and_overflow() {
-    let before = (
-        ALLOCATIONS.load(Ordering::Relaxed),
-        DEALLOCATIONS.load(Ordering::Relaxed),
-    );
     for render in [render_f32 as Render, render_f64] {
         let mut plugin = plugin();
         let mut processor = activate(&mut plugin);
@@ -298,13 +255,6 @@ fn native_callback_bounds_cover_notes_mixed_controls_expressions_and_overflow() 
         assert_eq!(samples, [[-99.0; 8]; 2]);
         plugin.deactivate(processor.stop_processing());
     }
-    assert_eq!(
-        (
-            ALLOCATIONS.load(Ordering::Relaxed),
-            DEALLOCATIONS.load(Ordering::Relaxed)
-        ),
-        before
-    );
 }
 
 #[test]
@@ -404,10 +354,7 @@ fn malformed_native_input_is_rejected_before_dsp_without_allocating() {
     cases[12].channel = -2;
     cases[13].key = -2;
     cases[14].note_id = -2;
-    let before = (
-        ALLOCATIONS.load(Ordering::Relaxed),
-        DEALLOCATIONS.load(Ordering::Relaxed),
-    );
+
     for raw in cases {
         let mut plugin = plugin();
         let mut processor = activate(&mut plugin);
@@ -424,13 +371,6 @@ fn malformed_native_input_is_rejected_before_dsp_without_allocating() {
         assert_eq!(capture.events, [] as [NoteEndEvent; 0]);
         plugin.deactivate(processor.stop_processing());
     }
-    assert_eq!(
-        (
-            ALLOCATIONS.load(Ordering::Relaxed),
-            DEALLOCATIONS.load(Ordering::Relaxed)
-        ),
-        before
-    );
 }
 
 #[test]

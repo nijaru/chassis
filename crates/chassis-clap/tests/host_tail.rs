@@ -1,6 +1,11 @@
 #![allow(unsafe_code)]
 //! Tail ABI ownership: concurrent main queries and synchronous audio re-entry.
 
+#[path = "../../test-support/heap.rs"]
+mod heap;
+
+use heap::HeapProbe;
+
 use chassis_clap::{ClapExport, SingleComponentEntry};
 use chassis_runtime::{
     process::{ActivationConfig, ProcessBlock},
@@ -20,7 +25,6 @@ use clap_sys::{
     process::clap_process,
 };
 use std::{
-    alloc::{GlobalAlloc, Layout, System},
     cell::{Cell, OnceCell},
     convert::Infallible,
     sync::{
@@ -30,31 +34,9 @@ use std::{
 };
 
 thread_local! {
-    static COUNT: Cell<bool> = const { Cell::new(false) };
+
     static AUDIO: Cell<bool> = const { Cell::new(false) };
 }
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-static DEALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-struct Allocator;
-// SAFETY: all allocator arguments are forwarded unchanged to System.
-unsafe impl GlobalAlloc for Allocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNT.try_with(Cell::get).unwrap_or(false) {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: unchanged valid allocation layout.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if COUNT.try_with(Cell::get).unwrap_or(false) {
-            DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: unchanged valid allocation pair.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-#[global_allocator]
-static GLOBAL: Allocator = Allocator;
 
 static NEXT_TAIL: AtomicU64 = AtomicU64::new(5);
 static PAUSE: AtomicBool = AtomicBool::new(false);
@@ -208,9 +190,11 @@ impl HostHandlers for Handlers {
 
 fn audio<R>(count: bool, callback: impl FnOnce() -> R) -> R {
     AUDIO.set(true);
-    COUNT.set(count);
+    let heap = count.then(HeapProbe::start);
     let result = callback();
-    COUNT.set(false);
+    if let Some(heap) = heap {
+        heap.assert_empty();
+    }
     AUDIO.set(false);
     result
 }
@@ -319,9 +303,9 @@ fn tail_queries_and_notifications_are_shared_reentrant_and_realtime_bounded() {
     let raw = plugin.plugin_handle().as_raw_ptr();
     // SAFETY: initialized inactive plugin; main-thread query is legal and must
     // not enter the pinned deactivated-audio-processor logging path.
-    COUNT.set(true);
+    let heap = HeapProbe::start();
     let inactive = unsafe { query(raw) };
-    COUNT.set(false);
+    heap.assert_empty();
     assert_eq!(inactive, 0);
     let unstarted = activate(&mut plugin);
     plugin.deactivate(unstarted);
@@ -383,6 +367,4 @@ fn tail_queries_and_notifications_are_shared_reentrant_and_realtime_bounded() {
     assert_eq!(unsafe { query(raw) }, 0);
     assert_eq!(observations.wrong_thread.load(Ordering::Relaxed), 0);
     assert_eq!(observations.logs.load(Ordering::Relaxed), 0);
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
 }

@@ -83,7 +83,7 @@ impl FloatMapping for Mapping {
     }
     fn plain_to_normalized(&self, plain: f64) -> Result<f64, ParameterControlError> {
         assert!(
-            !super::counting_this_thread(),
+            !super::HeapProbe::active(),
             "non-realtime inverse entered tracked mutation"
         );
         Ok(match *self {

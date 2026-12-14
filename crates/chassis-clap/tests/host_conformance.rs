@@ -2,12 +2,15 @@
 
 //! In-process CLAP host qualification for adapter realtime and lifecycle behavior.
 
+#[path = "../../test-support/heap.rs"]
+mod heap;
+
+use heap::HeapProbe;
+
 #[path = "support/inputs.rs"]
 mod inputs;
 
 use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
     convert::Infallible,
     sync::{
         Arc,
@@ -40,58 +43,7 @@ mod modulation;
 const TRIM_CLAP_ID: u32 = 7;
 const MAX_PARAMETER_EVENTS: u32 = 64;
 
-struct CountingAllocator;
-
-thread_local! {
-    static COUNT_THIS_THREAD: Cell<bool> = const { Cell::new(false) };
-}
-
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-static DEALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 static REALTIME_LOG_CALLS: AtomicU64 = AtomicU64::new(0);
-
-fn counting_this_thread() -> bool {
-    COUNT_THIS_THREAD.try_with(Cell::get).unwrap_or(false)
-}
-
-// Test allocator instrumentation, separate from the adapter's raw audio boundary.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if counting_this_thread() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: the layout is forwarded unchanged to the system allocator.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if counting_this_thread() {
-            DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: the allocation/layout pair is forwarded unchanged.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if counting_this_thread() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: the layout is forwarded unchanged to the system allocator.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if counting_this_thread() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-            DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: the allocation/layout pair and requested size are forwarded unchanged.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAllocator = CountingAllocator;
 
 #[path = "../../../examples/clap-conformance/dsp/src/trim_control.rs"]
 mod trim_control;
@@ -290,7 +242,7 @@ impl SharedHandler<'_> for TestHostShared {
 
 impl HostLogImpl for TestHostShared {
     fn log(&self, _severity: LogSeverity, _message: &str) {
-        if counting_this_thread() {
+        if HeapProbe::active() {
             REALTIME_LOG_CALLS.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -386,9 +338,7 @@ fn measure_f32_adapter_path(
             .expect("warmup f32 callback succeeds");
         assert_eq!(output_audio.as_raw_buffers()[0].constant_mask, 0);
 
-        ALLOCATIONS.store(0, Ordering::Relaxed);
-        DEALLOCATIONS.store(0, Ordering::Relaxed);
-        COUNT_THIS_THREAD.with(|counting| counting.set(true));
+        let heap = HeapProbe::start();
         for _ in 0..1_000 {
             processor
                 .process(
@@ -401,11 +351,9 @@ fn measure_f32_adapter_path(
                 )
                 .expect("measured f32 callback succeeds");
         }
-        COUNT_THIS_THREAD.with(|counting| counting.set(false));
+        heap.assert_empty();
     }
 
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
     for channel in &outputs {
         assert!(channel.iter().enumerate().all(|(index, sample)| {
             (*sample - if index % 2 == 0 { 1.0 } else { 0.5 }).abs() <= f32::EPSILON
@@ -462,9 +410,7 @@ fn measure_f64_adapter_path(
             .expect("warmup f64 callback succeeds");
         assert_eq!(output_audio.as_raw_buffers()[0].constant_mask, 0);
 
-        ALLOCATIONS.store(0, Ordering::Relaxed);
-        DEALLOCATIONS.store(0, Ordering::Relaxed);
-        COUNT_THIS_THREAD.with(|counting| counting.set(true));
+        let heap = HeapProbe::start();
         for _ in 0..1_000 {
             processor
                 .process(
@@ -477,11 +423,9 @@ fn measure_f64_adapter_path(
                 )
                 .expect("measured f64 callback succeeds");
         }
-        COUNT_THIS_THREAD.with(|counting| counting.set(false));
+        heap.assert_empty();
     }
 
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
     for channel in &outputs {
         assert!(channel.iter().enumerate().all(|(index, sample)| {
             (*sample - if index % 2 == 0 { 1.0 } else { 0.5 }).abs() <= f64::EPSILON
@@ -523,10 +467,9 @@ fn exercise_raw_aliases(processor: &mut StartedPluginAudioProcessor<TestHostHand
         // Neither host helper creates sample references from these pointers.
         let input_audio = unsafe { InputAudioBuffers::from_raw_buffers(&inputs, 64) };
         let mut output_audio = unsafe { OutputAudioBuffers::from_raw_buffers(&mut outputs, 64) };
-        ALLOCATIONS.store(0, Ordering::Relaxed);
-        DEALLOCATIONS.store(0, Ordering::Relaxed);
+
         // Measure both acceptance and rejection through the actual CLAP entry.
-        COUNT_THIS_THREAD.with(|counting| counting.set(true));
+        let heap = HeapProbe::start();
         let result = processor.process(
             &input_audio,
             &mut output_audio,
@@ -535,10 +478,8 @@ fn exercise_raw_aliases(processor: &mut StartedPluginAudioProcessor<TestHostHand
             None,
             None,
         );
-        COUNT_THIS_THREAD.with(|counting| counting.set(false));
+        heap.assert_empty();
         assert_eq!(result.is_ok(), !partial);
-        assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-        assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
     }
     for channel in main {
         assert!(
@@ -595,13 +536,9 @@ fn exercise_control_text(plugin: &mut PluginInstance<TestHostHandlers>) {
 }
 
 fn assert_no_heap(operation: impl FnOnce()) {
-    ALLOCATIONS.store(0, Ordering::Relaxed);
-    DEALLOCATIONS.store(0, Ordering::Relaxed);
-    COUNT_THIS_THREAD.set(true);
+    let heap = HeapProbe::start();
     operation();
-    COUNT_THIS_THREAD.set(false);
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
+    heap.assert_empty();
 }
 
 fn measure_stopped_flush(
@@ -615,9 +552,7 @@ fn measure_stopped_flush(
         Pckn::match_all(),
         f64::NAN,
     )];
-    ALLOCATIONS.store(0, Ordering::Relaxed);
-    DEALLOCATIONS.store(0, Ordering::Relaxed);
-    COUNT_THIS_THREAD.set(true);
+    let heap = HeapProbe::start();
     for input in [
         InputEvents::from_buffer(events),
         InputEvents::from_buffer(&invalid_flush),
@@ -628,9 +563,7 @@ fn measure_stopped_flush(
             &mut OutputEvents::void(),
         );
     }
-    COUNT_THIS_THREAD.set(false);
-    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), 0);
-    assert_eq!(DEALLOCATIONS.load(Ordering::Relaxed), 0);
+    heap.assert_empty();
 }
 
 #[test]

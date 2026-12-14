@@ -1,11 +1,14 @@
-#![allow(unsafe_code)]
 //! Actual process-ABI transport projection, discontinuities, and realtime bounds.
 
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
-    convert::Infallible,
-};
+#[path = "../../test-support/heap.rs"]
+mod heap;
+#[path = "support/host.rs"]
+mod host;
+
+use heap::HeapProbe;
+use host::Host;
+
+use std::{cell::Cell, convert::Infallible};
 
 use chassis_clap::{ClapAudioPort, ClapExport, F32AndF64, SingleComponentEntry};
 use chassis_runtime::{
@@ -29,33 +32,9 @@ use clack_host::{
 };
 
 thread_local! {
-    static COUNTS: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
+
     static STEADY_TIME: Cell<u64> = const { Cell::new(900_000) };
 }
-struct Allocator;
-// SAFETY: allocator calls forward the original arguments and result to System.
-unsafe impl GlobalAlloc for Allocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = COUNTS.try_with(|counts| {
-            if let Some((allocations, deallocations)) = counts.get() {
-                counts.set(Some((allocations + 1, deallocations)));
-            }
-        });
-        // SAFETY: forwards the caller's valid layout unchanged.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        let _ = COUNTS.try_with(|counts| {
-            if let Some((allocations, deallocations)) = counts.get() {
-                counts.set(Some((allocations, deallocations + 1)));
-            }
-        });
-        // SAFETY: forwards the original matching allocation and layout.
-        unsafe { System.dealloc(pointer, layout) }
-    }
-}
-#[global_allocator]
-static GLOBAL: Allocator = Allocator;
 
 const OUTPUT: AudioPortKey = AudioPortKey::new("out");
 const FIELDS: usize = 17;
@@ -159,19 +138,6 @@ impl Process<f32> for TransportProbe {
     }
 }
 
-struct Host;
-impl SharedHandler<'_> for Host {
-    fn request_restart(&self) {}
-    fn request_process(&self) {}
-    fn request_callback(&self) {}
-}
-impl MainThreadHandler<'_> for Host {}
-impl AudioProcessorHandler<'_> for Host {}
-impl HostHandlers for Host {
-    type Shared<'a> = Host;
-    type MainThread<'a> = Host;
-    type AudioProcessor<'a> = Host;
-}
 fn plugin() -> PluginInstance<Host> {
     let entry =
         PluginEntry::load_from_clack::<SingleComponentEntry<TransportProbe, F32AndF64>>(c"")
@@ -228,7 +194,7 @@ fn invoke(
         time.set(current + u64::try_from(FIELDS).unwrap());
         current
     });
-    COUNTS.with(|counts| counts.set(Some((0, 0))));
+    let heap = HeapProbe::start();
     let result = processor.process(
         &input_audio,
         &mut output_audio,
@@ -237,12 +203,7 @@ fn invoke(
         Some(steady_time),
         transport,
     );
-    let counts = COUNTS.with(|counts| counts.replace(None)).unwrap();
-    assert_eq!(
-        counts,
-        (0, 0),
-        "accepted and rejected callbacks allocate/deallocate nothing"
-    );
+    heap.assert_empty();
     if result.is_err() {
         assert_eq!(samples.map(f64::to_bits), [999.0_f64.to_bits(); FIELDS]);
     }

@@ -1,6 +1,14 @@
 #![allow(unsafe_code)]
 //! Actual exported gain fixture: timed bypass, state, both precisions, callback bounds.
 
+#[path = "../../test-support/heap.rs"]
+mod heap;
+#[path = "support/host.rs"]
+mod host;
+
+use heap::HeapProbe;
+use host::Host;
+
 #[path = "support/effect_ports.rs"]
 mod effect_ports;
 #[path = "support/inputs.rs"]
@@ -26,58 +34,12 @@ use clack_host::{
     events::event_types::{ParamModEvent, ParamValueEvent},
     prelude::*,
 };
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
-    io::Cursor,
-    num::NonZeroU32,
-    ops::Range,
-};
+use std::{cell::Cell, io::Cursor, num::NonZeroU32, ops::Range};
 
 #[path = "../../../examples/clap-conformance/src/lib.rs"]
 mod exported;
 #[path = "../../../examples/clap-conformance/dsp/qualification/trim.rs"]
 mod trim_reference;
-
-thread_local! {
-    static COUNT: Cell<bool> = const { Cell::new(false) };
-    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
-    static DEALLOCATIONS: Cell<u64> = const { Cell::new(0) };
-}
-struct Allocator;
-// SAFETY: allocation arguments are forwarded unchanged to System.
-unsafe impl GlobalAlloc for Allocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNT.try_with(Cell::get).unwrap_or(false) {
-            ALLOCATIONS.with(|count| count.set(count.get() + 1));
-        }
-        // SAFETY: unchanged layout.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if COUNT.try_with(Cell::get).unwrap_or(false) {
-            DEALLOCATIONS.with(|count| count.set(count.get() + 1));
-        }
-        // SAFETY: unchanged allocation pair.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-#[global_allocator]
-static GLOBAL: Allocator = Allocator;
-
-struct Host;
-impl SharedHandler<'_> for Host {
-    fn request_restart(&self) {}
-    fn request_process(&self) {}
-    fn request_callback(&self) {}
-}
-impl MainThreadHandler<'_> for Host {}
-impl AudioProcessorHandler<'_> for Host {}
-impl HostHandlers for Host {
-    type Shared<'a> = Host;
-    type MainThread<'a> = Host;
-    type AudioProcessor<'a> = Host;
-}
 
 fn set(events: &mut EventBuffer, offset: u32, id: u32, value: f64) {
     events.push(&ParamValueEvent::new(
@@ -170,7 +132,7 @@ macro_rules! renderer {
                 ),
                 latency: 0,
             }]);
-            COUNT.set(true);
+            let heap = HeapProbe::start();
             let result = processor.process(
                 &input,
                 &mut output,
@@ -179,7 +141,7 @@ macro_rules! renderer {
                 None,
                 None,
             );
-            COUNT.set(false);
+            heap.assert_empty();
             result.map(|_| ()).map_err(|_| ())
         }
     };
@@ -637,6 +599,4 @@ fn exported_bypass_is_timed_persistent_and_allocation_free_at_mixed_event_bound(
         Some(1.0_f64.to_bits())
     );
     plugin.deactivate(processor.stop_processing());
-    assert_eq!(ALLOCATIONS.with(Cell::get), 0);
-    assert_eq!(DEALLOCATIONS.with(Cell::get), 0);
 }
