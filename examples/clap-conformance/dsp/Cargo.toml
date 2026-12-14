@@ -10,5 +10,9 @@ description = "Runtime-only DSP shared by the independent embedding and CLAP con
 [dependencies]
 chassis-runtime.workspace = true
 
+[[example]]
+name = "offline_edit"
+test = true
+
 [lints]
 workspace = true

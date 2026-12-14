@@ -34,6 +34,12 @@ For a first direct embedding, use [the stereo gain example](crates/chassis-runti
 cargo run --locked -p chassis-runtime --example embedded_gain
 ```
 
+For a [multi-block offline edit](examples/clap-conformance/dsp/examples/offline_edit.rs), restore a preset and render the same trim ramp with four different block schedules. The example checks every stereo sample and the final state without loading a plug-in:
+
+```sh
+cargo run --locked -p chassis-conformance-dsp --example offline_edit
+```
+
 To reuse the same DSP in an application and a plug-in, see the [conformance example](examples/clap-conformance): the CLAP export supplies deployment metadata and constructs the [runtime-only component](examples/clap-conformance/dsp/src/lib.rs). Follow [the build and packaging steps](docs/design/authoring-api.md#build-and-package-a-clap-plug-in) to produce a loadable `.clap`. The adapter uses the audited Clack sources from the pinned checkout; you do not need Cargo `[patch]` entries. Keep your `Cargo.lock` for the rest of the dependency graph. A pin does not promise API or state compatibility across Chassis revisions.
 
 The [authoring guide](docs/design/authoring-api.md) explains which work belongs in setup, processing, and state handling.

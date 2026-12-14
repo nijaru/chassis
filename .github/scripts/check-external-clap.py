@@ -76,6 +76,7 @@ def pin(git_url, revision):
 def copy_dsp(revision, destination):
     copy_committed(revision, FIXTURE / "dsp/src", destination / "src")
     copy_committed(revision, FIXTURE / "dsp/examples", destination / "examples")
+    copy_committed(revision, FIXTURE / "dsp/qualification", destination / "qualification")
 
 
 def run_embedding(dsp, git_url, revision, *example_args):
@@ -94,6 +95,9 @@ def run_embedding(dsp, git_url, revision, *example_args):
         raise SystemExit(f"expected runtime-only embedding at {revision}, got {dependencies}")
     subprocess.run(["cargo", "run", "--release", "--locked", "--example", "embed",
                     "--target-dir", dsp / "target", "--", *example_args], cwd=dsp, check=True)
+    if (dsp / "examples/offline_edit.rs").is_file():  # Older pinned consumers lack this example.
+        subprocess.run(["cargo", "run", "--release", "--locked", "--example", "offline_edit",
+                        "--target-dir", dsp / "target"], cwd=dsp, check=True)
 
 
 def main():
