@@ -846,6 +846,16 @@ The [REAPER smoke](#reaper-786-smoke--2026-11-30) checks sample-exact PDC with t
 
 Additional-format parity is a gate for a selected adapter, not a prerequisite for the initial core; see [cross-format qualification](#cross-format-differential-gate).
 
+### Offline edit and stateful chain at 7ec480b
+
+Local Apple Silicon macOS, Rust 1.100.1. Both locked workspace suites passed (401 default, 408 all features), as did fmt, all-target all-feature Clippy, deny and machete. Deny warned about yanked transitive dev dependency `pin-project-lite` 0.2.17. The local Git [external consumer](../../.github/scripts/check-external-clap.py) ran both examples against only the pinned runtime and packaged the CLAP fixture. No validator, device, host or timing claim follows.
+
+- [Offline edit](../../examples/clap-conformance/dsp/examples/offline_edit.rs): a preset retains the plain 6.25% gain, not its 0.25 source coordinate. Fresh renders with 8+8, 3+4+4+5, 5+5+5+1 and sixteen single frames matched the independent trim oracle bit for bit and saved identical final bytes. Without the initial anchor the normalized ramp failed admission (`MissingSourceCoordinate`); omitting the anchor at frame 3 instead changed that sample without changing final bytes.
+- [Stereo chain](../../crates/chassis-runtime/tests/support/linked_composition/chain.rs): two gain instances around a delayed gain matched the dry/wet oracle offline (8+8) and in callback mode (4+6+5+1). Source frame 4 mapped to block offset 4 or 0 and emerged at frame 7. Thirteen input frames plus three silent frames recovered the final impulse. The stereo-only route rejected a stage requiring a sidechain. The measured paths allocated and freed nothing; the caller loops over three stages, two channels, at most eight frames and one event per block. Setup and teardown stay outside the count.
+- A rejected delay activation left the old three-frame impulse, base, normalized coordinate, held modulation and open gesture intact. Fresh preset restore recovered no impulse. For a two-frame replacement the caller explicitly carried the latest coordinate and modulation, closed the old gesture and used fresh compensation. The new instance rejected the old token. This serialized edit does not prove concurrent reconciliation, arbitrary custom-state transfer or continuous history. The [live merge](#live-parallel-merge-in-a-direct-embedding) separately checks publication and retirement.
+
+Reproduce with `cargo test --locked -p chassis-conformance-dsp --example offline_edit` and `cargo test --locked -p chassis-runtime --all-features --test realtime_alloc linked_composition`.
+
 ### Live parallel merge in a direct embedding
 
 The [allocation fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs), enabled by `shared-preparation`, uses caller-owned SPSC lanes to replace one active branch and its dry delay together. The old plan keeps processing while a worker is late. The caller prepares a newer activation with a different reported latency, installs both branches at the next block boundary, and discards the now-stale worker result. The upstream gain instance is not replaced: timed steps and their committed values carry across the edit.

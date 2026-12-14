@@ -2,14 +2,11 @@
 
 This file owns unresolved decisions, not implemented inventories or a second roadmap. [The execution plan](../next-runtime-slice.md) orders work; [validation](validation.md) owns evidence; [the roadmap](../roadmap.md) owns the initial core boundary, stability gates, and possible later extensions. All APIs and CHSS bytes remain pre-alpha.
 
-## SDK boundaries before a source commitment
+## SDK boundaries beyond the reviewed consumers
 
-Use the [consumer probes](../next-runtime-slice.md) to answer these questions. A successful caller can close a question without a new API.
+The [consumer review](validation.md#offline-edit-and-stateful-chain-at-7ec480b) covers a closed set of stages and a serialized replacement with reset histories. Reopen dispatch or activation design if a caller needs an open set of types, edits during preparation without a caller-owned revision check, or continuous history across a switch.
 
-- Can a caller prepare a latency-changing replacement activation for a stateful component without displacing the active plan, losing held modulation or normalized provenance, or breaking instance-bound control tokens?
-- Can a caller assemble different processor types and repeat an instance definition without losing typed controls, state isolation, bounded failure handling or explicit teardown? Where, if anywhere, must dispatch become dynamic?
-- Which clients need machine-readable units beyond a typed range and product text policy? Which time conversions need more than caller-owned sample indices? Neither question presupposes a universal vocabulary.
-- (Phase 2) When two real callers share sample/measurement operations, do ordinary Rust slices suffice or does a shared foundation outside process-block lifetimes earn maintenance?
+For Phase 2, which callers need machine-readable units or shared time conversions? When two real callers share measurement operations, do ordinary slices suffice or does a shared foundation outside process-block lifetimes earn maintenance?
 
 ## Prepared data and background-work lifetime
 
