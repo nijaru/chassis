@@ -9,16 +9,13 @@ use std::{sync::Arc, vec::Vec};
 
 use crate::{
     audio::{
-        AudioEndpointError, AudioIoConfiguration, AudioIoConfigurationError, AudioPortDescriptor,
-        AudioPortIndex, AudioPortKey, ConfiguredAudioPort, ResolvedAudioIoConfiguration,
+        AudioEndpointError, AudioIoConfiguration, AudioIoConfigurationError, ConfiguredAudioPort,
+        ResolvedAudioIoConfiguration,
     },
     automation::{ParameterEventChange, ParameterEvents},
     buffer::{BufferAccessError, ChannelBuffer, InputEndpoint, OutputEndpoint},
     controls::{self, ControlError, ControlObservation, GestureProtocol, ParameterControls},
-    events::{
-        EventOutputError, EventPortDescriptor, EventPortIndex, EventPortKey, EventSink,
-        NoteEventPortError,
-    },
+    events::{EventOutputError, EventSink, NoteEventPortError},
     midi::MidiEventPortError,
     parameters::{ParameterEventValueError, ParameterIndex, ParameterStore, ParameterValuesMut},
     process::{
@@ -689,30 +686,6 @@ where
     #[must_use]
     pub fn schema(&self) -> &ComponentSchema {
         &self.custom_state.schema
-    }
-
-    /// Return the immutable validated audio-port schema.
-    #[must_use]
-    pub fn audio_ports(&self) -> &[AudioPortDescriptor] {
-        self.schema().audio_ports()
-    }
-
-    /// Resolve a stable audio-port key to its dense schema-local index.
-    #[must_use]
-    pub fn audio_port_index(&self, key: &AudioPortKey) -> Option<AudioPortIndex> {
-        self.schema().audio_port_index(key)
-    }
-
-    /// Return the immutable validated event-port schema.
-    #[must_use]
-    pub fn event_ports(&self) -> &[EventPortDescriptor] {
-        self.schema().event_ports()
-    }
-
-    /// Resolve a stable event-port key to the schema-local dense index.
-    #[must_use]
-    pub fn event_port_index(&self, key: &EventPortKey) -> Option<EventPortIndex> {
-        self.schema().event_port_index(key)
     }
 
     /// Return durable desired base/control values.

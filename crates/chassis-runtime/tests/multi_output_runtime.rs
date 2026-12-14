@@ -136,9 +136,11 @@ fn distinct_output_buses_are_routed_by_dense_port_identity() {
     let component = BoundComponent::new(MultiOutput).unwrap();
     let mut runtime: InstanceRuntime<MultiOutputProcessor> = component.instantiate();
     let main = runtime
+        .schema()
         .audio_port_index(&MAIN_OUTPUT)
         .expect("main output has a dense runtime index");
     let aux = runtime
+        .schema()
         .audio_port_index(&AUX_OUTPUT)
         .expect("aux output has a dense runtime index");
     assert_ne!(main, aux);

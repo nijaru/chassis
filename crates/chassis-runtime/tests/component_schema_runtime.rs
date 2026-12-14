@@ -98,10 +98,10 @@ fn runtime_owns_complete_schema_and_dense_audio_lookup() {
     assert_eq!(identity.component().as_str(), "org.nijaru.schema-runtime");
     assert_eq!(identity.schema_version(), StateSchemaVersion::new(1));
     assert_eq!(
-        runtime.audio_port_index(&MAIN_INPUT),
+        runtime.schema().audio_port_index(&MAIN_INPUT),
         Some(AudioPortIndex::new(0))
     );
-    assert_eq!(runtime.audio_ports(), DEFAULT_EFFECT_PORTS);
+    assert_eq!(runtime.schema().audio_ports(), DEFAULT_EFFECT_PORTS);
 }
 
 struct PolicyProbe {
@@ -157,7 +157,7 @@ fn policy_enumeration_order_is_not_semantic_schema_drift() {
         .activate(&component, process_config(), DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
     assert_eq!(
-        runtime.audio_port_index(&MAIN_INPUT),
+        runtime.schema().audio_port_index(&MAIN_INPUT),
         Some(AudioPortIndex::new(0))
     );
 }

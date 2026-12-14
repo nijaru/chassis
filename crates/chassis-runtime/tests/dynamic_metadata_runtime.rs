@@ -153,15 +153,29 @@ fn runtime_owned_metadata_resolves_to_dense_process_identities() {
     let component = BoundComponent::new(HostedComponent::discovered()).unwrap();
     let mut runtime: InstanceRuntime<HostedProcessor> = component.instantiate();
 
-    assert_eq!(runtime.audio_ports()[0].key.as_str(), "hosted.audio.out");
-    assert_eq!(runtime.audio_ports()[0].name.as_ref(), "Discovered Output");
-    assert_eq!(runtime.event_ports()[0].key.as_str(), "hosted.notes.in");
-    assert_eq!(runtime.event_ports()[0].name.as_ref(), "Discovered Notes");
+    assert_eq!(
+        runtime.schema().audio_ports()[0].key.as_str(),
+        "hosted.audio.out"
+    );
+    assert_eq!(
+        runtime.schema().audio_ports()[0].name.as_ref(),
+        "Discovered Output"
+    );
+    assert_eq!(
+        runtime.schema().event_ports()[0].key.as_str(),
+        "hosted.notes.in"
+    );
+    assert_eq!(
+        runtime.schema().event_ports()[0].name.as_ref(),
+        "Discovered Notes"
+    );
 
     let output = runtime
+        .schema()
         .audio_port_index(&AudioPortKey::owned(String::from("hosted.audio.out")))
         .expect("owned audio key resolves by semantic identity");
     let note_port = runtime
+        .schema()
         .event_port_index(&EventPortKey::owned(String::from("hosted.notes.in")))
         .expect("owned event key resolves by semantic identity");
 

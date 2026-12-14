@@ -132,7 +132,7 @@ fn process_rejects_unknown_note_port_before_product_dsp() {
     let component = BoundComponent::new(EventComponent { ports: INPUT_PORTS }).unwrap();
     let mut runtime = component.instantiate();
     assert_eq!(
-        runtime.event_port_index(&INPUT_KEY),
+        runtime.schema().event_port_index(&INPUT_KEY),
         Some(EventPortIndex::new(0))
     );
     runtime

@@ -224,12 +224,15 @@ fn reactivation_changes_layout_resources_and_rejects_unsupported_combinations() 
     let component = BoundComponent::new(LayoutEffect).unwrap();
     let mut runtime: InstanceRuntime<LayoutProcessor> = component.instantiate();
     let main_input = runtime
+        .schema()
         .audio_port_index(&MAIN_INPUT)
         .expect("main input has a dense runtime index");
     let main_output = runtime
+        .schema()
         .audio_port_index(&MAIN_OUTPUT)
         .expect("main output has a dense runtime index");
     let sidechain = runtime
+        .schema()
         .audio_port_index(&SIDECHAIN)
         .expect("sidechain has a dense runtime index");
 

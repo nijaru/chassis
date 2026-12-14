@@ -122,9 +122,10 @@ fn zero_audio_processor_receives_bounded_semantic_note_events() {
     .unwrap();
     let mut runtime: InstanceRuntime<NoteProbeProcessor> = component.instantiate();
     let note_port = runtime
+        .schema()
         .event_port_index(&NOTE_INPUT)
         .expect("stable note port resolves to a dense runtime index");
-    assert_eq!(runtime.event_ports(), NOTE_PORTS);
+    assert_eq!(runtime.schema().event_ports(), NOTE_PORTS);
 
     runtime
         .activate(&component, process_config(), AudioIoConfiguration::new(&[]))

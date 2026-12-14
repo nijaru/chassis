@@ -176,15 +176,17 @@ fn note_input_drives_stereo_output_without_audio_input() {
     let component = BoundComponent::new(Instrument).unwrap();
     let mut runtime: InstanceRuntime<InstrumentProcessor> = component.instantiate();
 
-    assert_eq!(runtime.audio_ports().len(), 1);
+    assert_eq!(runtime.schema().audio_ports().len(), 1);
     assert_eq!(
-        runtime.audio_ports()[0].direction,
+        runtime.schema().audio_ports()[0].direction,
         AudioPortDirection::Output
     );
     let output = runtime
+        .schema()
         .audio_port_index(&AUDIO_OUTPUT)
         .expect("instrument output has a dense runtime index");
     let note_port = runtime
+        .schema()
         .event_port_index(&NOTE_INPUT)
         .expect("instrument note input has a dense runtime index");
 
