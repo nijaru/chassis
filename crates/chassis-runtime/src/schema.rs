@@ -61,12 +61,6 @@ impl ComponentId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    /// Consume the identity and return its text.
-    #[must_use]
-    pub fn into_string(self) -> String {
-        self.0
-    }
 }
 
 impl AsRef<str> for ComponentId {
