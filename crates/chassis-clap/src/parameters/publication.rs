@@ -211,7 +211,7 @@ impl StatePublication {
             }
             let mut value = ControlSnapshot::plain(0.0);
             if self
-                .try_snapshot(1, |_, target| value = target, |_| index)
+                .try_snapshot(1, |_, target| value = target, |_| self.read_value(index))
                 .is_some()
             {
                 return Ok(value);
@@ -376,7 +376,7 @@ impl StatePublication {
         self.try_snapshot(
             output.len(),
             |index, value| output[index] = value.plain,
-            |index| index,
+            |index| self.read_value(index),
         )
     }
 
@@ -390,7 +390,7 @@ impl StatePublication {
         self.try_snapshot(
             output.len(),
             |index, value| output[index] = value,
-            |index| index,
+            |index| self.read_value(index),
         )
     }
 
@@ -398,7 +398,7 @@ impl StatePublication {
         &self,
         count: usize,
         mut assign: impl FnMut(usize, ControlSnapshot),
-        index_for: impl Fn(usize) -> usize,
+        read: impl Fn(usize) -> ControlSnapshot,
     ) -> Option<Snapshot> {
         for _ in 0..SNAPSHOT_RETRIES {
             let ingress = self.ingress_sequence.load(Ordering::Acquire);
@@ -408,7 +408,7 @@ impl StatePublication {
                 continue;
             }
             for index in 0..count {
-                assign(index, self.read_value(index_for(index)));
+                assign(index, read(index));
             }
             let custom_generation = self.custom_generation.load(Ordering::Acquire);
             if self.control_sequence.load(Ordering::Acquire) == control
