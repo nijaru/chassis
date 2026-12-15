@@ -1,6 +1,7 @@
 use std::{
     fmt,
     hint::spin_loop,
+    ops::Range,
     sync::atomic::{AtomicU8, AtomicU64, Ordering},
     vec::Vec,
 };
@@ -211,7 +212,7 @@ impl StatePublication {
             }
             let mut value = ControlSnapshot::plain(0.0);
             if self
-                .try_snapshot(1, |_, target| value = target, |_| self.read_value(index))
+                .try_snapshot(index..index + 1, |_, target| value = target)
                 .is_some()
             {
                 return Ok(value);
@@ -373,11 +374,7 @@ impl StatePublication {
         if output.len() != self.len() {
             return None;
         }
-        self.try_snapshot(
-            output.len(),
-            |index, value| output[index] = value.plain,
-            |index| self.read_value(index),
-        )
+        self.try_snapshot(0..output.len(), |index, value| output[index] = value.plain)
     }
 
     pub(super) fn try_snapshot_controls_into(
@@ -387,18 +384,13 @@ impl StatePublication {
         if output.len() != self.len() {
             return None;
         }
-        self.try_snapshot(
-            output.len(),
-            |index, value| output[index] = value,
-            |index| self.read_value(index),
-        )
+        self.try_snapshot(0..output.len(), |index, value| output[index] = value)
     }
 
     fn try_snapshot(
         &self,
-        count: usize,
+        range: Range<usize>,
         mut assign: impl FnMut(usize, ControlSnapshot),
-        read: impl Fn(usize) -> ControlSnapshot,
     ) -> Option<Snapshot> {
         for _ in 0..SNAPSHOT_RETRIES {
             let ingress = self.ingress_sequence.load(Ordering::Acquire);
@@ -407,8 +399,8 @@ impl StatePublication {
                 spin_loop();
                 continue;
             }
-            for index in 0..count {
-                assign(index, read(index));
+            for index in range.clone() {
+                assign(index, self.read_value(index));
             }
             let custom_generation = self.custom_generation.load(Ordering::Acquire);
             if self.control_sequence.load(Ordering::Acquire) == control
