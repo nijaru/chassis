@@ -307,7 +307,6 @@ impl std::error::Error for ProcessError {
 /// The active runtime retains the schema, not the definition or a borrow of it.
 pub struct BoundComponent<C> {
     definition: C,
-    schema: Arc<ComponentSchema>,
     defaults: ValidatedState,
 }
 
@@ -318,11 +317,10 @@ impl<C: Component> BoundComponent<C> {
     /// Rejects an invalid schema or invalid defaults without creating a binding.
     pub fn new(definition: C) -> Result<Self, ComponentBindError> {
         let schema = Arc::new(definition.schema().map_err(ComponentBindError::Schema)?);
-        let defaults = ValidatedState::defaults(&definition, Arc::clone(&schema))
-            .map_err(ComponentBindError::Defaults)?;
+        let defaults =
+            ValidatedState::defaults(&definition, schema).map_err(ComponentBindError::Defaults)?;
         Ok(Self {
             definition,
-            schema,
             defaults,
         })
     }
@@ -355,7 +353,6 @@ impl<C: Component> BoundComponent<C> {
 
     fn runtime_with(&self, custom_state: ValidatedCustomState) -> InstanceRuntime<C::Processor> {
         InstanceRuntime {
-            schema: Arc::clone(&self.schema),
             parameters: self.defaults.parameters.clone(),
             custom_state,
             modulation: vec![0.0; self.schema().parameters().len()],
@@ -373,19 +370,19 @@ impl<C: Component> BoundComponent<C> {
     /// Borrow the frozen generation shared by this definition and its runtimes.
     #[must_use]
     pub fn schema(&self) -> &ComponentSchema {
-        &self.schema
+        self.defaults.schema()
     }
 
     /// Whether a custom payload was admitted by this exact binding generation.
     fn is_generation(&self, custom: &ValidatedCustomState) -> bool {
-        Arc::ptr_eq(&self.schema, &custom.schema)
+        Arc::ptr_eq(&self.defaults.custom.schema, &custom.schema)
     }
 
     /// Share this generation's immutable metadata without retaining the definition
     /// or copying descriptors. Acquire and release the handle off the audio thread.
     #[must_use]
     pub fn shared_schema(&self) -> Arc<ComponentSchema> {
-        Arc::clone(&self.schema)
+        Arc::clone(&self.defaults.custom.schema)
     }
 }
 
@@ -634,7 +631,6 @@ pub struct InstanceRuntime<P>
 where
     P: Processor,
 {
-    schema: Arc<ComponentSchema>,
     parameters: ParameterStore,
     modulation: Vec<f64>,
     custom_state: ValidatedCustomState,
@@ -694,7 +690,7 @@ where
     /// Return the immutable validated component schema owned by this instance.
     #[must_use]
     pub fn schema(&self) -> &ComponentSchema {
-        &self.schema
+        &self.custom_state.schema
     }
 
     /// Return durable desired base/control values.
@@ -749,9 +745,9 @@ where
     /// are not delivered; the embedding owns ordered delivery outside this borrow.
     /// Unused controls add no queue, callback scan or observation work.
     pub fn controls(&mut self) -> ParameterControls<'_> {
-        let protocol = self
-            .gesture_protocol
-            .get_or_insert_with(|| GestureProtocol::new(self.schema.parameters().len()));
+        let protocol = self.gesture_protocol.get_or_insert_with(|| {
+            GestureProtocol::new(self.custom_state.schema.parameters().len())
+        });
         ParameterControls::new(&mut self.parameters, protocol)
     }
 
@@ -1093,7 +1089,6 @@ where
         Install: FnOnce(&mut P),
     {
         let Self {
-            schema,
             parameters,
             custom_state,
             gesture_protocol,
@@ -1128,13 +1123,14 @@ where
             .validate_events(context.original_parameter_events())
             .map_err(ProcessBlockError::InvalidParameterEvents)
             .map_err(InstanceProcessError::InvalidBlock)?;
+        let ports = custom_state.schema.event_ports();
         context
             .note_events()
-            .validate_ports(schema.event_ports())
+            .validate_ports(ports)
             .map_err(InstanceProcessError::InvalidNoteEvents)?;
         context
             .midi_events()
-            .validate_ports(schema.event_ports())
+            .validate_ports(ports)
             .map_err(InstanceProcessError::InvalidMidiEvents)?;
 
         *failed = true;
@@ -1166,8 +1162,11 @@ where
             Some(frozen) => (&frozen.parameters, frozen.modulation.as_slice()),
             None => (&*parameters, modulation.as_slice()),
         };
-        let config =
-            ActivationConfig::new(*process, AudioIoConfiguration::new(audio_ports), schema);
+        let config = ActivationConfig::new(
+            *process,
+            AudioIoConfiguration::new(audio_ports),
+            &custom_state.schema,
+        );
         let mut block = ProcessBlock::from_validated(
             &config,
             dsp_parameters,

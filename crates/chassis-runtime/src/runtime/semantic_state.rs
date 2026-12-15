@@ -21,7 +21,6 @@ use std::sync::Arc;
 /// This is a control-thread value, not a serialized document or active DSP.
 #[must_use]
 pub struct ValidatedState {
-    pub(super) schema: Arc<ComponentSchema>,
     pub(super) parameters: ParameterStore,
     pub(super) custom: ValidatedCustomState,
 }
@@ -31,6 +30,8 @@ pub struct ValidatedState {
 /// the handle without changing its reference count on the callback.
 #[derive(Clone)]
 pub struct ValidatedCustomState {
+    // The payload can travel independently, so it carries the binding token
+    // even when empty. Enclosing states and runtimes borrow this same schema.
     pub(super) schema: Arc<ComponentSchema>,
     entries: Arc<[StateEntry]>,
 }
@@ -47,7 +48,7 @@ impl ValidatedState {
     /// Immutable schema for these values.
     #[must_use]
     pub fn schema(&self) -> &ComponentSchema {
-        &self.schema
+        &self.custom.schema
     }
 
     /// Complete, typed base controls in schema order.
@@ -407,12 +408,10 @@ impl<C: Component> BoundComponent<C> {
         self.definition()
             .validate_custom_state(&custom)
             .map_err(StateValidationError::Product)?;
-        let schema = self.shared_schema();
         Ok(ValidatedState {
-            schema: Arc::clone(&schema),
             parameters,
             custom: ValidatedCustomState {
-                schema,
+                schema: self.shared_schema(),
                 entries: custom.into(),
             },
         })
@@ -478,7 +477,6 @@ impl<P: Processor> InstanceRuntime<P> {
         let ValidatedState {
             parameters: candidate_parameters,
             custom: candidate_custom,
-            ..
         } = candidate;
         if let Some(active) = &mut self.active {
             // Even an identical accepted load invalidates unfinished resource work.
@@ -569,7 +567,6 @@ impl ValidatedState {
             .validate_custom_state(&custom)
             .map_err(StateValidationError::Product)?;
         Ok(Self {
-            schema: Arc::clone(&schema),
             parameters,
             custom: ValidatedCustomState {
                 schema,

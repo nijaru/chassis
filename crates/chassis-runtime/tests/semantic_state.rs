@@ -283,8 +283,10 @@ fn pending_complete_generation_never_retargets_old_resources_or_accepts_old_endp
         !runtime.restart_requested(),
         "parameter-only loads remain live"
     );
+    let schema = component.shared_schema();
     let replacement = document(1.0, &[3, 7]);
     runtime.apply_state(&component, &replacement).unwrap();
+    assert!(std::ptr::eq(runtime.schema(), schema.as_ref()));
     assert!(runtime.restart_requested());
     assert_eq!(runtime.state_document().unwrap(), replacement);
     // Mixing the replacement's index with the old table would yield 4, not 2.
