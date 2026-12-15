@@ -409,7 +409,7 @@ impl<C: Component> BoundComponent<C> {
         Ok(ValidatedState {
             parameters,
             custom: ValidatedCustomState {
-                schema: Arc::clone(&self.defaults.custom.schema),
+                schema: self.shared_schema(),
                 entries: custom.into(),
             },
         })
@@ -530,7 +530,7 @@ impl<P: Processor> InstanceRuntime<P> {
         &self,
         component: &BoundComponent<C>,
     ) -> Result<(), StateValidationError> {
-        if !Arc::ptr_eq(&self.custom_state.schema, &component.defaults.custom.schema) {
+        if !component.is_generation(&self.custom_state) {
             return Err(StateValidationError::ComponentBindingMismatch);
         }
         Ok(())

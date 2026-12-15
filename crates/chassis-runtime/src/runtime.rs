@@ -307,6 +307,7 @@ impl std::error::Error for ProcessError {
 /// The active runtime retains the schema, not the definition or a borrow of it.
 pub struct BoundComponent<C> {
     definition: C,
+    schema: Arc<ComponentSchema>,
     defaults: ValidatedState,
 }
 
@@ -317,10 +318,11 @@ impl<C: Component> BoundComponent<C> {
     /// Rejects an invalid schema or invalid defaults without creating a binding.
     pub fn new(definition: C) -> Result<Self, ComponentBindError> {
         let schema = Arc::new(definition.schema().map_err(ComponentBindError::Schema)?);
-        let defaults =
-            ValidatedState::defaults(&definition, schema).map_err(ComponentBindError::Defaults)?;
+        let defaults = ValidatedState::defaults(&definition, Arc::clone(&schema))
+            .map_err(ComponentBindError::Defaults)?;
         Ok(Self {
             definition,
+            schema,
             defaults,
         })
     }
@@ -345,7 +347,7 @@ impl<C: Component> BoundComponent<C> {
         &self,
         custom: ValidatedCustomState,
     ) -> Result<InstanceRuntime<C::Processor>, StateValidationError> {
-        if !Arc::ptr_eq(&self.defaults.custom.schema, &custom.schema) {
+        if !self.is_generation(&custom) {
             return Err(StateValidationError::ComponentBindingMismatch);
         }
         Ok(self.runtime_with(custom))
@@ -370,14 +372,19 @@ impl<C: Component> BoundComponent<C> {
     /// Borrow the frozen generation shared by this definition and its runtimes.
     #[must_use]
     pub fn schema(&self) -> &ComponentSchema {
-        self.defaults.schema()
+        &self.schema
+    }
+
+    /// Whether a custom payload was admitted by this exact binding generation.
+    fn is_generation(&self, custom: &ValidatedCustomState) -> bool {
+        Arc::ptr_eq(&self.schema, &custom.schema)
     }
 
     /// Share this generation's immutable metadata without retaining the definition
     /// or copying descriptors. Acquire and release the handle off the audio thread.
     #[must_use]
     pub fn shared_schema(&self) -> Arc<ComponentSchema> {
-        Arc::clone(&self.defaults.custom.schema)
+        Arc::clone(&self.schema)
     }
 }
 
@@ -865,7 +872,7 @@ where
             return Err(ActivateError::AlreadyActive);
         }
 
-        if !Arc::ptr_eq(&self.custom_state.schema, &component.defaults.custom.schema) {
+        if !component.is_generation(&self.custom_state) {
             return Err(ActivateError::ComponentBindingMismatch);
         }
         let component = component.definition();
