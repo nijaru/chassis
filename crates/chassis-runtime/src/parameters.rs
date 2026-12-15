@@ -381,7 +381,7 @@ impl ParameterDescriptor {
     ///
     /// Returns [`ParameterDefinitionError`] when the key, display name, domain,
     /// or default is invalid.
-    pub fn new(
+    pub(crate) fn new(
         key: impl Into<String>,
         name: impl Into<String>,
         kind: ParameterKind,
