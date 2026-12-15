@@ -143,15 +143,6 @@ impl ChoiceId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    /// Consume the choice identity and return its text.
-    ///
-    /// Shared identities are not uniquely owned once a schema references them,
-    /// so this conversion may copy the text rather than reusing one allocation.
-    #[must_use]
-    pub fn into_string(self) -> String {
-        self.0.as_ref().to_owned()
-    }
 }
 
 impl AsRef<str> for ChoiceId {
@@ -381,7 +372,7 @@ impl ParameterDescriptor {
     ///
     /// Returns [`ParameterDefinitionError`] when the key, display name, domain,
     /// or default is invalid.
-    pub(crate) fn new(
+    pub fn new(
         key: impl Into<String>,
         name: impl Into<String>,
         kind: ParameterKind,

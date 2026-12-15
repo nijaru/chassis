@@ -210,7 +210,7 @@ pub(crate) fn validate_event_port_schema(
 
 /// Resolve a stable event-port key to a dense index for one immutable schema.
 #[must_use]
-pub(crate) fn event_port_index(
+pub fn event_port_index(
     descriptors: &[EventPortDescriptor],
     key: &EventPortKey,
 ) -> Option<EventPortIndex> {
