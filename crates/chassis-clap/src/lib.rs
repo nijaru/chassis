@@ -1053,18 +1053,9 @@ where
     }
 }
 
-impl<P> PluginAudioProcessorParams for ChassisAudioProcessor<'_, P, F32Only>
+impl<P, M> PluginAudioProcessorParams for ChassisAudioProcessor<'_, P, M>
 where
-    P: ChassisProcess<f32> + Processor + Send + 'static,
-{
-    fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
-        self.flush_parameters(input, output);
-    }
-}
-
-impl<P> PluginAudioProcessorParams for ChassisAudioProcessor<'_, P, F32AndF64>
-where
-    P: ChassisProcess<f32> + ChassisProcess<f64> + Processor + Send + 'static,
+    P: Processor + Send + 'static,
 {
     fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
         self.flush_parameters(input, output);
