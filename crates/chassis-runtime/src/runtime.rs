@@ -809,12 +809,6 @@ where
             .map(|active| active.config(self.schema()))
     }
 
-    /// Return the activation-owned dense audio configuration when active.
-    #[must_use]
-    pub fn active_audio(&self) -> Option<&ResolvedAudioIoConfiguration> {
-        self.active.as_ref().map(|active| &active.resolved_audio)
-    }
-
     /// Return the latency captured for the current activation.
     #[must_use]
     pub fn active_latency(&self) -> Option<LatencySamples> {
