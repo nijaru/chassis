@@ -1093,7 +1093,7 @@ where
         Install: FnOnce(&mut P),
     {
         let Self {
-            schema: _,
+            schema,
             parameters,
             custom_state,
             gesture_protocol,
@@ -1122,7 +1122,6 @@ where
             .map_err(InstanceProcessError::InvalidBlock)?;
         audio_buffers.validate(source, resolved_audio, frames)?;
 
-        let schema = &custom_state.schema;
         replacement
             .as_mut()
             .map_or(&mut *parameters, |(candidate, _)| &mut candidate.parameters)
@@ -1167,11 +1166,8 @@ where
             Some(frozen) => (&frozen.parameters, frozen.modulation.as_slice()),
             None => (&*parameters, modulation.as_slice()),
         };
-        let config = ActivationConfig::new(
-            *process,
-            AudioIoConfiguration::new(audio_ports),
-            &custom_state.schema,
-        );
+        let config =
+            ActivationConfig::new(*process, AudioIoConfiguration::new(audio_ports), schema);
         let mut block = ProcessBlock::from_validated(
             &config,
             dsp_parameters,
