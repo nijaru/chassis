@@ -21,6 +21,7 @@ use std::sync::Arc;
 /// This is a control-thread value, not a serialized document or active DSP.
 #[must_use]
 pub struct ValidatedState {
+    pub(super) schema: Arc<ComponentSchema>,
     pub(super) parameters: ParameterStore,
     pub(super) custom: ValidatedCustomState,
 }
@@ -46,7 +47,7 @@ impl ValidatedState {
     /// Immutable schema for these values.
     #[must_use]
     pub fn schema(&self) -> &ComponentSchema {
-        &self.custom.schema
+        &self.schema
     }
 
     /// Complete, typed base controls in schema order.
@@ -406,10 +407,12 @@ impl<C: Component> BoundComponent<C> {
         self.definition()
             .validate_custom_state(&custom)
             .map_err(StateValidationError::Product)?;
+        let schema = self.shared_schema();
         Ok(ValidatedState {
+            schema: Arc::clone(&schema),
             parameters,
             custom: ValidatedCustomState {
-                schema: self.shared_schema(),
+                schema,
                 entries: custom.into(),
             },
         })
@@ -566,6 +569,7 @@ impl ValidatedState {
             .validate_custom_state(&custom)
             .map_err(StateValidationError::Product)?;
         Ok(Self {
+            schema: Arc::clone(&schema),
             parameters,
             custom: ValidatedCustomState {
                 schema,

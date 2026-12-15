@@ -355,6 +355,7 @@ impl<C: Component> BoundComponent<C> {
 
     fn runtime_with(&self, custom_state: ValidatedCustomState) -> InstanceRuntime<C::Processor> {
         InstanceRuntime {
+            schema: Arc::clone(&self.schema),
             parameters: self.defaults.parameters.clone(),
             custom_state,
             modulation: vec![0.0; self.schema().parameters().len()],
@@ -633,6 +634,7 @@ pub struct InstanceRuntime<P>
 where
     P: Processor,
 {
+    schema: Arc<ComponentSchema>,
     parameters: ParameterStore,
     modulation: Vec<f64>,
     custom_state: ValidatedCustomState,
@@ -692,7 +694,7 @@ where
     /// Return the immutable validated component schema owned by this instance.
     #[must_use]
     pub fn schema(&self) -> &ComponentSchema {
-        &self.custom_state.schema
+        &self.schema
     }
 
     /// Return durable desired base/control values.
@@ -747,9 +749,9 @@ where
     /// are not delivered; the embedding owns ordered delivery outside this borrow.
     /// Unused controls add no queue, callback scan or observation work.
     pub fn controls(&mut self) -> ParameterControls<'_> {
-        let protocol = self.gesture_protocol.get_or_insert_with(|| {
-            GestureProtocol::new(self.custom_state.schema.parameters().len())
-        });
+        let protocol = self
+            .gesture_protocol
+            .get_or_insert_with(|| GestureProtocol::new(self.schema.parameters().len()));
         ParameterControls::new(&mut self.parameters, protocol)
     }
 
@@ -1091,6 +1093,7 @@ where
         Install: FnOnce(&mut P),
     {
         let Self {
+            schema: _,
             parameters,
             custom_state,
             gesture_protocol,
