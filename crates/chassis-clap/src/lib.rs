@@ -223,13 +223,27 @@ where
 }
 
 // Expose the processor requirements, not the private Clack domain types.
-impl<E, M, D> Entry for SingleComponentEntry<E, M, D>
+impl<E, D> Entry for SingleComponentEntry<E, F32Only, D>
 where
     E: ClapExport,
-    M: Precision + 'static,
     D: ClapController<E::Component>,
     <E::Component as Component>::Processor: ChassisProcess<f32> + Send + 'static,
-    ComponentFactory<E, M, D>: PluginFactoryImpl,
+{
+    fn new(_: Option<&std::ffi::CStr>) -> Result<Self, EntryLoadError> {
+        Ok(single_entry())
+    }
+
+    fn declare_factories<'a>(&'a self, builder: &mut EntryFactories<'a>) {
+        builder.register_factory(&self.factory);
+    }
+}
+
+impl<E, D> Entry for SingleComponentEntry<E, F32AndF64, D>
+where
+    E: ClapExport,
+    D: ClapController<E::Component>,
+    <E::Component as Component>::Processor:
+        ChassisProcess<f32> + ChassisProcess<f64> + Send + 'static,
 {
     fn new(_: Option<&std::ffi::CStr>) -> Result<Self, EntryLoadError> {
         Ok(single_entry())
