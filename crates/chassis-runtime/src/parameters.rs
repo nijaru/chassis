@@ -47,6 +47,12 @@ impl ParameterKey {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Consume the key and return its text.
+    #[must_use]
+    pub fn into_string(self) -> String {
+        self.0
+    }
 }
 
 impl AsRef<str> for ParameterKey {
@@ -136,6 +142,15 @@ impl ChoiceId {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Consume the choice identity and return its text.
+    ///
+    /// Shared identities are not uniquely owned once a schema references them,
+    /// so this conversion may copy the text rather than reusing one allocation.
+    #[must_use]
+    pub fn into_string(self) -> String {
+        self.0.as_ref().to_owned()
     }
 }
 

@@ -89,6 +89,18 @@ impl F32Telemetry {
         }
     }
 
+    /// Return the number of values in one snapshot.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Return whether the snapshot contains no values.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
     /// Return the most recently completed generation when no publisher is active.
     #[must_use]
     pub fn completed_generation(&self) -> Option<TelemetryGeneration> {
