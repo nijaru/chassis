@@ -1045,7 +1045,7 @@ impl std::error::Error for ParameterValueError {}
 
 /// Bounds for a parameter schema/store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ParameterLimits {
+pub(crate) struct ParameterLimits {
     /// Maximum number of parameters in one schema.
     pub max_parameters: u32,
     /// Maximum number of choices on one parameter.
@@ -1420,7 +1420,7 @@ impl ParameterStore {
     ///
     /// Returns [`ParameterStoreError`] when a descriptor is invalid, a key is
     /// duplicated, or a configured count is exceeded.
-    pub fn new_with_limits(
+    pub(crate) fn new_with_limits(
         descriptors: &[ParameterDescriptor],
         limits: ParameterLimits,
     ) -> Result<Self, ParameterStoreError> {
