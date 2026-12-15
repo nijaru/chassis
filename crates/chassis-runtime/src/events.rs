@@ -180,7 +180,7 @@ impl std::error::Error for EventPortSchemaError {}
 ///
 /// Returns [`EventPortSchemaError`] for empty/duplicate keys, empty dialect
 /// capability lists, or repeated dialects on one port.
-pub(crate) fn validate_event_port_schema(
+pub fn validate_event_port_schema(
     descriptors: &[EventPortDescriptor],
 ) -> Result<(), EventPortSchemaError> {
     for (index, descriptor) in descriptors.iter().enumerate() {

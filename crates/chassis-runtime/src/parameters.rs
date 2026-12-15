@@ -1034,9 +1034,10 @@ impl fmt::Display for ParameterValueError {
 
 impl std::error::Error for ParameterValueError {}
 
-/// Bounds for a parameter schema/store.
+/// Admission bounds for a standalone [`ParameterStore`]. Component schemas
+/// always use the defaults (4096 parameters, 1024 choices per parameter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ParameterLimits {
+pub struct ParameterLimits {
     /// Maximum number of parameters in one schema.
     pub max_parameters: u32,
     /// Maximum number of choices on one parameter.
@@ -1411,7 +1412,7 @@ impl ParameterStore {
     ///
     /// Returns [`ParameterStoreError`] when a descriptor is invalid, a key is
     /// duplicated, or a configured count is exceeded.
-    pub(crate) fn new_with_limits(
+    pub fn new_with_limits(
         descriptors: &[ParameterDescriptor],
         limits: ParameterLimits,
     ) -> Result<Self, ParameterStoreError> {
@@ -1948,21 +1949,6 @@ mod tests {
         assert!(matches!(
             store.validate_events(unknown),
             Err(ParameterAutomationError::UnknownParameter { index: 0 })
-        ));
-    }
-
-    #[test]
-    fn explicit_parameter_bounds_are_enforced() {
-        let definitions = descriptors();
-        assert!(matches!(
-            ParameterStore::new_with_limits(
-                &definitions,
-                ParameterLimits {
-                    max_parameters: 2,
-                    max_choices_per_parameter: 2,
-                }
-            ),
-            Err(ParameterStoreError::SchemaTooLarge { .. })
         ));
     }
 }

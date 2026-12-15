@@ -23,6 +23,7 @@ CLAP packaging, pinned validator, and bounded fuzz commands live in `.github/wor
 - Keep reusable DSP and analysis usable without a component. Keep composition, rendering and deployment optional for one processor. Products own sound, documents and workflow; see `docs/architecture.md#layers-and-packages`.
 - Existing product ports are evidence sources, not roadmap authorities. Do not duplicate or silently migrate separate audio-product repositories.
 - These packages are unpublished pre-alpha. Replace weak interfaces and migrate all callers; there is no compatibility-shim requirement. Existing tests and prior plans do not make an abstraction mandatory.
+- Before removing or narrowing a public API, trace how an SDK consumer would perform the same task. A lack of in-tree callers is not enough; check for lost capabilities, extra allocation, or duplicated validation.
 - Add package boundaries for actual dependency, safety, platform, optionality, or release needs. Do not preallocate a catalog of future crates or introduce a facade solely to hide crate names.
 - Keep plugin-format, toolkit, device-backend, and OS types out of `chassis-runtime` public APIs. Domain identifiers must remain independent of labels, Rust names, declaration order, dense indices, and backend IDs.
 

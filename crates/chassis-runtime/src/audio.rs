@@ -198,7 +198,7 @@ impl AudioPortDescriptor {
 /// Returns [`AudioIoConfigurationError::EmptyDescriptorKey`] when a stable key
 /// is empty or [`AudioIoConfigurationError::DuplicateDescriptorPort`] when a
 /// key is repeated.
-pub(crate) fn validate_audio_port_schema(
+pub fn validate_audio_port_schema(
     descriptors: &[AudioPortDescriptor],
 ) -> Result<(), AudioIoConfigurationError> {
     for (index, descriptor) in descriptors.iter().enumerate() {

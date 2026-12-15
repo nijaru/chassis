@@ -4,7 +4,8 @@ use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
     parameters::{
         ChoiceOption, FloatMapping, ParameterControlError, ParameterControlPolicy,
-        ParameterDescriptor, ParameterKind, ParameterStore, ParameterValue,
+        ParameterDescriptor, ParameterKind, ParameterLimits, ParameterStore, ParameterStoreError,
+        ParameterValue,
     },
     process::{ActivationConfig, ProcessConfig},
     runtime::{BoundComponent, Component, Processor},
@@ -24,6 +25,43 @@ fn trim(precision: u8) -> ParameterDescriptor {
         .unwrap()
         .with_float_mapping(TrimMapping)
         .unwrap()
+}
+
+#[test]
+fn standalone_store_enforces_both_admission_limits() {
+    let mode = ParameterDescriptor::choice(
+        "mode",
+        "Mode",
+        vec![
+            ChoiceOption::new("a", "A").unwrap(),
+            ChoiceOption::new("b", "B").unwrap(),
+        ],
+        "a",
+    )
+    .unwrap();
+    let descriptors = [trim(1), mode];
+    let mut limits = ParameterLimits {
+        max_parameters: 1,
+        max_choices_per_parameter: 1,
+    };
+    assert!(matches!(
+        ParameterStore::new_with_limits(&descriptors, limits),
+        Err(ParameterStoreError::SchemaTooLarge {
+            actual: 2,
+            maximum: 1
+        })
+    ));
+    limits.max_parameters = 2;
+    assert!(matches!(
+        ParameterStore::new_with_limits(&descriptors, limits),
+        Err(ParameterStoreError::ChoicesTooLarge {
+            actual: 2,
+            maximum: 1,
+            ..
+        })
+    ));
+    limits.max_choices_per_parameter = 2;
+    ParameterStore::new_with_limits(&descriptors, limits).unwrap();
 }
 
 #[test]
