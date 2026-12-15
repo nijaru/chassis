@@ -66,19 +66,6 @@ impl OutputEndpoint {
     }
 }
 
-/// Proven relationship between the host buffers represented by one channel view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum BufferRelationship {
-    /// Input and output are the same exact memory range and are represented by one mutable slice.
-    InPlace,
-    /// Input and output are disjoint memory ranges.
-    Separate,
-    /// The channel has only an input endpoint.
-    InputOnly,
-    /// The channel has only an output endpoint.
-    OutputOnly,
-}
-
 /// Safe process-time view of one channel or one paired input/output channel.
 ///
 /// `InPlace` contains exactly one mutable reference, so product code can never
@@ -274,17 +261,6 @@ impl<'a, S> ChannelBuffer<'a, S> {
                 output: *output,
                 samples,
             },
-        }
-    }
-
-    /// Return the proven buffer relationship.
-    #[must_use]
-    pub const fn relationship(&self) -> BufferRelationship {
-        match self {
-            Self::InPlace { .. } => BufferRelationship::InPlace,
-            Self::Separate { .. } => BufferRelationship::Separate,
-            Self::InputOnly { .. } => BufferRelationship::InputOnly,
-            Self::OutputOnly { .. } => BufferRelationship::OutputOnly,
         }
     }
 
@@ -550,7 +526,7 @@ mod tests {
             )
             .expect("test buffer is long enough");
 
-            assert_eq!(buffer.relationship(), BufferRelationship::InPlace);
+            assert!(matches!(buffer, ChannelBuffer::InPlace { .. }));
             buffer
                 .copy_input_to_output()
                 .expect("paired buffer has input and output")[1] = 4.0;
