@@ -283,16 +283,6 @@ impl<'a> ParameterEvents<'a> {
         self.events.iter()
     }
 
-    /// Iterate only events targeting one dense parameter index.
-    pub fn for_parameter(
-        self,
-        parameter: ParameterIndex,
-    ) -> impl Iterator<Item = &'a ParameterEvent> {
-        self.events
-            .iter()
-            .filter(move |event| event.parameter == parameter)
-    }
-
     pub(crate) fn has_normalized(self) -> bool {
         self.events.iter().any(|event| {
             matches!(
