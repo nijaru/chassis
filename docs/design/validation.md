@@ -41,6 +41,12 @@ MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-tree-borrows" cargo +nightly miri tes
 
 The [SDK baseline](sdk-baseline.md) remains a proposal. Check the runtime and CLAP export without a DAW. A host run qualifies only the named integration. It cannot replace the headless checks.
 
+### Runtime review at 96c9ee5
+
+Rust 1.98.0, macOS 26.7.4 arm64. Both locked workspace suites passed (403 default, 410 all features). The [offline edit and chain commands](#offline-edit-and-stateful-chain-at-7ec480b) passed separately (two edit tests and three linked-composition tests). The [external runtime consumer](../../.github/scripts/check-external-runtime.py) built from a local Git pin, rendered stereo gain and restored state. This used the example from the tested revision, not an unchanged older consumer.
+
+Since `bda43eb`, the runtime and adapter share immutable schema metadata, and the adapter changed parameter snapshot reads and flush handling. The local checks cover the exercised Rust paths, including allocation assertions. They do not refresh the native target matrix, packaged CLAP validation, fuzzing, exhaustive Loom, Miri, performance comparisons or upgrade rehearsal below.
+
 ### M4 candidate — `bda43eb`
 
 Local checks used Rust 1.98.0 on Apple M3 Max, macOS 26.7.3 arm64 (25G342), except Miri.

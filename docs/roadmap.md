@@ -98,7 +98,7 @@ Completeness is relative to this declared boundary, not every future audio capab
 
 ## Phase 2 — foundations and composition
 
-Prioritize the work shared by audio tools, applications and plug-ins alongside deployment work. Each capability can ship independently. Start with working callers and extract the smallest useful part; a successful caller can also justify leaving code outside the SDK.
+Pre-alpha applications can exercise the core before M4 closes. Keep those integrations caller-owned. Once the core gates close, use repeated work in real consumers to choose the first SDK extraction. Require matching semantics and a reference check; a working application alone does not justify a shared API.
 
 ### DSP and analysis
 

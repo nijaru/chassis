@@ -2,7 +2,7 @@
 
 **Pre-alpha.** This is the proposed support boundary for the first qualified core (M4). Today, pin an exact Git commit and keep the consumer lockfile. No revision has been approved as a compatibility baseline. See [qualification evidence](validation.md#pre-release-qualification-scope) for what has actually run and [the execution plan](../next-runtime-slice.md#qualify-and-review-the-declared-core) for remaining work.
 
-M4 covers component authoring, direct execution and CLAP export. The [wider SDK design](../architecture.md#layers-and-packages) does not extend that promise to a numerical library, composition API, rendering service or backend. The [consumer review](../next-runtime-slice.md) tests whether the proposed core leaves those uses possible.
+M4 covers component authoring, direct execution and CLAP export. The [wider SDK design](../architecture.md#layers-and-packages) does not extend that promise to a numerical library, composition API, rendering service or backend. The [consumer probes](validation.md#offline-edit-and-stateful-chain-at-7ec480b) exercised caller-owned rendering and composition.
 
 ## Two consumer workflows
 
@@ -30,6 +30,12 @@ The candidate covers the public API of both crates, including re-exports, trait 
 | [CLAP export](authoring-api.md#build-and-package-a-clap-plug-in) | `ClapExport`, descriptor and port mappings, `SingleComponentEntry`, `clack_export_entry!`, `F32Only` or `F32AndF64`, and the optional [product controller](authoring-api.md#clap-product-controller). The host supplies plain steps, not the runtime's full trajectory language. |
 
 Test the default runtime without third-party dependencies and the opt-in `shared-preparation` feature separately. The latter is not required for CLAP. Examples, benchmarks, qualification tools, private implementation choices and Rust binary layout are not SDK interfaces.
+
+### Updating from `bda43eb` to `96c9ee5`
+
+- Use `runtime.schema()` for audio and event port lists and key lookups. To retain metadata independently of the definition, acquire and release `BoundComponent::shared_schema()` off the audio thread.
+- Match `ChannelBuffer` variants directly instead of calling `relationship()`. Replace `events.for_parameter(index)` with `events.iter().filter(move |event| event.parameter() == index)`.
+- Borrow choice text with `ChoiceId::as_str()`. Where an owned string is necessary, use `choice.as_str().to_owned()` in place of `into_string()`; the removed conversion also copied the text.
 
 ### Bounds and failure
 
