@@ -1,23 +1,24 @@
-# Current task — event and control routing
+# Current task — sequential rendering
 
-Implement [step 3 of composition and rendering](roadmap.md#active-milestone--composition-and-rendering). The [serial path](design/composition.md) requires callers to build one process context per stage, and it accepts only main stereo ports. The caller still decides which repeated instance receives a control and how a sidechain or other input reaches a processor.
+Implement [step 4 of composition and rendering](roadmap.md#active-milestone--composition-and-rendering). Serial chains and parallel merges now process caller-owned blocks with setup-prepared routes. Callers still translate source positions into block-local offsets, choose latency trimming and tail limits, and decide how many silent blocks drain a tail.
 
 ## Start from the working callers
 
-Read [architecture: parameters, events and state](architecture.md#parameters-events-and-state), the [event contract](design/events-transport.md), the [serial composition contract](design/composition.md), and the per-stage contexts in the [stereo chain fixture](../crates/chassis-runtime/tests/support/linked_composition/chain.rs). Identify repeated component instances with independent parameter state, note/midi sources and sidechain inputs already supported by the runtime.
+Read the [composition contract](design/composition.md), [runtime processing](design/runtime.md), and the [offline edit example](../examples/clap-conformance/dsp/examples/offline_edit.rs). Trace how callers currently partition a source range, supply block-relative events, preserve final state, and handle delayed output.
 
 ## Implement and verify
 
-- Add an optional setup-prepared route description that maps source parameter streams to explicit instance targets and maps event sources to explicit destination capabilities. The caller keeps instance ownership and can use the route without adopting a project model, clock or scheduler. Route limits are explicit and prepared before processing.
-- Route timed controls to two instances of the same component independently. Preserve source offsets and ordering; do not broadcast by matching parameter indices or merge independent streams into a fabricated total order. Exercise an event source to an instrument input and preserve note identity, offsets and bounded output ordering through the caller's sink.
-- Support an explicit caller sidechain route into an active stage that requires it before generalizing arbitrary port connections. Reject a missing, duplicate, inactive, unsupported or over-capacity route at setup or before any stage advances. Keep main serial routing and existing single-instance use unchanged.
-- Exercise successful and rejected routes offline and in callback mode. Measure allocation/deallocation and bounded work for routing, event collection and sink delivery. Reuse the independent audio oracle and test repetition counts and event-capacity limits.
+- Add an optional sequential render driver over one active instance and a prepared serial chain without requiring a device, wall clock or host. The caller owns the source and output buffers, render range, latency-trimming policy, cancellation and tail cutoff. Keep callback streaming and composition API behavior unchanged.
+- Translate source positions into block-local offsets for routed controls/notes, preserve final base and routed state, and accept arbitrary legal block partitions including a short final block. Do not invent history on seek or random access; keep that caller policy explicit.
+- Handle output latency distinctly from tail: allow latency trimming or reporting without adding latency again to already delayed output. Drain only within caller bounds and return a non-success status for cancellation or an unbounded tail rather than looping forever. Release prepared resources without allocating or destroying them on a simulated callback path.
+- Exercise offline and callback-mode equivalence on the existing bit-exact chain/merge fixtures and routing tests. Include cancellation, zero/short blocks, bounded infinite-tail refusal, exact final state and representative callback bounds.
 
-Reproduce the current references before changing them:
+Reproduce the current references:
 
 ```sh
+cargo run --locked -p chassis-conformance-dsp --example offline_edit
 cargo test --locked -p chassis-runtime --all-features --test realtime_alloc linked_composition
-cargo test --locked -p chassis-runtime --test serial_chain
+cargo test --locked -p chassis-runtime --test routing
 ```
 
-**Done when** a working caller uses the public routes instead of manually indexing every stage context or wiring the sidechain port, destination isolation and event ordering are covered by regression tests, rejected routes do not partially advance processing, and callback bounds are verified. Record the public contract and exact checks in [composition](design/composition.md), then advance this file to sequential rendering. Keep arbitrary graph topology, device transport, editable timeline routing and plug-in hosting out of this slice.
+**Done when** a working caller uses the public render driver instead of writing its own block loop, partition, position, latency and tail bookkeeping; equivalent schedules and final state are checked; bounded cancellation and infinite-tail behavior are explicit; and callback/reclamation bounds are verified. Record the public contract and exact checks in [composition](design/composition.md), then advance this file to the next roadmap milestone. Keep media decoding, devices, editable timelines, transport policy and plug-in hosting out of this slice.

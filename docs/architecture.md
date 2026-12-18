@@ -4,7 +4,7 @@
 
 Chassis is a modular Rust audio SDK. Developers should be able to write DSP, run it in applications, or deploy it as plug-ins. A meter should work on a slice of samples. An effect should run in an offline tool or a host. A larger application should be able to use either without adopting a Chassis project model, event loop, or global engine.
 
-The [qualified baseline](design/sdk-baseline.md) covers the component runtime and CLAP export. Independent [measurements](design/measurement.md) are available outside that baseline. Pre-alpha [serial and parallel stereo composition paths](design/composition.md) now run runtime instances without imposing a graph, device or render timeline. The layers below describe where capabilities belong, not what has shipped or what to build next. See the [roadmap](roadmap.md) for priorities.
+The [qualified baseline](design/sdk-baseline.md) covers the component runtime and CLAP export. Independent [measurements](design/measurement.md) are available outside that baseline. Pre-alpha [composition paths](design/composition.md) now run runtime instances serially or as a parallel merge, with setup-prepared control, note and sidechain routes, without imposing a graph, device or render timeline. The layers below describe where capabilities belong, not what has shipped or what to build next. See the [roadmap](roadmap.md) for priorities.
 
 ## Layers and packages
 

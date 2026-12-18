@@ -5,18 +5,24 @@
 
 #[cfg(feature = "shared-preparation")]
 pub mod parallel;
+pub mod routing;
 
 use core::{fmt, num::NonZeroU32};
 
 use crate::{
     audio::{
-        AudioEndpointError, AudioPortDirection, AudioPortRole, ChannelLayout,
+        AudioEndpointError, AudioPortDirection, AudioPortIndex, AudioPortRole, ChannelLayout,
         ResolvedAudioIoConfiguration,
     },
-    buffer::ChannelBuffer,
-    process::{ProcessBlockError, ProcessContext},
+    automation::ParameterEvents,
+    buffer::{ChannelBuffer, InputEndpoint},
+    parameters::ParameterIndex,
+    process::{ProcessBlockError, ProcessContext, ProcessMode},
     runtime::{InstanceLifecycleError, InstanceProcessError, InstanceRuntime, Process},
+    transport::TransportSnapshot,
 };
+
+use routing::{ParameterRoutes, RouteError};
 
 mod sealed {
     pub trait Sealed<S> {}
@@ -25,19 +31,30 @@ mod sealed {
 /// One active stereo processor that can run as a serial-chain stage.
 ///
 /// Implemented only by [`InstanceRuntime`] for processors that accept the
-/// chain's sample type. The stage must have exactly one active main stereo
-/// input and one active main stereo output. Stage DSP receives disjoint input
-/// and output slices; callers provide the final in-place buffers.
+/// chain's sample type. The stage must expose one active main stereo input and
+/// output, optionally with one active stereo sidechain input when explicitly
+/// routed by [`SerialChain::with_sidechain`] or [`SerialChain::with_routes`].
+/// Stage DSP receives disjoint input and output slices; callers provide the
+/// final in-place buffers.
 pub trait StereoStage<S>: sealed::Sealed<S> {
-    /// Return the active sample rate and maximum frame count after checking
-    /// that this stage can participate in a stereo serial chain.
+    /// Return the active sample rate and maximum frame count when main-only.
     ///
     /// # Errors
-    /// Returns an inactive or failed lifecycle error. A stereo mismatch is
-    /// reported as [`InstanceProcessError::InvalidAudioEndpoint`].
+    /// Returns an inactive or failed lifecycle error, or an endpoint error for
+    /// any topology other than one main stereo input and output.
     fn serial_stereo_bounds(&self) -> Result<(f64, NonZeroU32), InstanceProcessError>;
 
-    /// Process one block from disjoint input slices into output slices.
+    /// Return sample rate, maximum frame count and whether a sidechain input
+    /// is active for a valid main stereo stage.
+    ///
+    /// # Errors
+    /// Returns an inactive/failed lifecycle error or invalid endpoint topology.
+    fn serial_stereo_layout(&self) -> Result<(f64, NonZeroU32, bool), InstanceProcessError>;
+
+    /// Return whether this stage schema contains a parameter index.
+    fn serial_has_parameter(&self, parameter: ParameterIndex) -> bool;
+
+    /// Process one main stereo block from disjoint input into output slices.
     ///
     /// # Errors
     /// Returns the same validation and product errors as [`InstanceRuntime::process`].
@@ -47,6 +64,21 @@ pub trait StereoStage<S>: sealed::Sealed<S> {
         context: ProcessContext<'_>,
         input: [&[S]; 2],
         output: [&mut [S]; 2],
+    ) -> Result<(), InstanceProcessError> {
+        self.process_serial_stereo_with_sidechain(frame_count, context, input, output, None)
+    }
+
+    /// Process one main stereo block with an optional active stereo sidechain.
+    ///
+    /// # Errors
+    /// Returns the same validation and product errors as [`InstanceRuntime::process`].
+    fn process_serial_stereo_with_sidechain(
+        &mut self,
+        frame_count: u32,
+        context: ProcessContext<'_>,
+        input: [&[S]; 2],
+        output: [&mut [S]; 2],
+        sidechain: Option<[&[S]; 2]>,
     ) -> Result<(), InstanceProcessError>;
 }
 
@@ -57,12 +89,26 @@ where
     P: Process<S>,
 {
     fn serial_stereo_bounds(&self) -> Result<(f64, NonZeroU32), InstanceProcessError> {
+        let (rate, maximum, has_sidechain) = self.serial_stereo_layout()?;
+        if has_sidechain {
+            let active = self.active_audio().ok_or(InstanceProcessError::NotActive)?;
+            return Err(InstanceProcessError::InvalidAudioEndpoint(
+                AudioEndpointError::IncompleteTopology {
+                    expected: 2,
+                    actual: active.active_ports().count(),
+                },
+            ));
+        }
+        Ok((rate, maximum))
+    }
+
+    fn serial_stereo_layout(&self) -> Result<(f64, NonZeroU32, bool), InstanceProcessError> {
         self.check_processing().map_err(|error| match error {
             InstanceLifecycleError::NotActive => InstanceProcessError::NotActive,
             InstanceLifecycleError::ActivationFailed => InstanceProcessError::ActivationFailed,
         })?;
         let active = self.active_audio().ok_or(InstanceProcessError::NotActive)?;
-        stereo_endpoints(active).ok_or(InstanceProcessError::InvalidAudioEndpoint(
+        let layout = stereo_layout(active).ok_or(InstanceProcessError::InvalidAudioEndpoint(
             AudioEndpointError::IncompleteTopology {
                 expected: 2,
                 actual: active.active_ports().count(),
@@ -72,56 +118,86 @@ where
             .active_config()
             .ok_or(InstanceProcessError::NotActive)?
             .process();
-        Ok((config.sample_rate(), config.max_frames()))
+        Ok((
+            config.sample_rate(),
+            config.max_frames(),
+            layout.sidechain.is_some(),
+        ))
     }
 
-    fn process_serial_stereo(
+    fn serial_has_parameter(&self, parameter: ParameterIndex) -> bool {
+        usize::try_from(parameter.get()).is_ok_and(|index| index < self.schema().parameters().len())
+    }
+
+    fn process_serial_stereo_with_sidechain(
         &mut self,
         frame_count: u32,
         context: ProcessContext<'_>,
         input: [&[S]; 2],
         output: [&mut [S]; 2],
+        sidechain: Option<[&[S]; 2]>,
     ) -> Result<(), InstanceProcessError> {
         let active = self.active_audio().ok_or(InstanceProcessError::NotActive)?;
-        let (input_port, output_port) = stereo_endpoints(active).ok_or(
-            InstanceProcessError::InvalidAudioEndpoint(AudioEndpointError::IncompleteTopology {
+        let layout = stereo_layout(active).ok_or(InstanceProcessError::InvalidAudioEndpoint(
+            AudioEndpointError::IncompleteTopology {
                 expected: 2,
                 actual: active.active_ports().count(),
-            }),
-        )?;
+            },
+        ))?;
         let [left_input, right_input] = input;
         let [left_output, right_output] = output;
         let frames = usize::try_from(frame_count).map_err(|_| {
             InstanceProcessError::InvalidBlock(ProcessBlockError::FrameCountNotRepresentable)
         })?;
-        let mut channels = [
-            separate_channel(
-                input_port,
-                output_port,
-                0,
-                left_input,
-                left_output,
-                frames,
-                frame_count,
-            )?,
-            separate_channel(
-                input_port,
-                output_port,
-                1,
-                right_input,
-                right_output,
-                frames,
-                frame_count,
-            )?,
-        ];
-        self.process(frame_count, context, &mut channels)
+        let main_left = separate_channel(
+            layout.input,
+            layout.output,
+            0,
+            left_input,
+            left_output,
+            frames,
+            frame_count,
+        )?;
+        let main_right = separate_channel(
+            layout.input,
+            layout.output,
+            1,
+            right_input,
+            right_output,
+            frames,
+            frame_count,
+        )?;
+        match (layout.sidechain, sidechain) {
+            (None, None) => {
+                let mut channels = [main_left, main_right];
+                self.process(frame_count, context, &mut channels)
+            }
+            (Some(port), Some([left, right])) => {
+                let side_left = input_channel(port, 0, left, frames, frame_count)?;
+                let side_right = input_channel(port, 1, right, frames, frame_count)?;
+                let mut channels = [main_left, main_right, side_left, side_right];
+                self.process(frame_count, context, &mut channels)
+            }
+            (Some(_), None) => Err(InstanceProcessError::InvalidAudioEndpoint(
+                AudioEndpointError::IncompleteTopology {
+                    expected: 4,
+                    actual: 2,
+                },
+            )),
+            (None, Some(_)) => Err(InstanceProcessError::InvalidAudioEndpoint(
+                AudioEndpointError::IncompleteTopology {
+                    expected: 2,
+                    actual: 4,
+                },
+            )),
+        }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn separate_channel<'s, S>(
-    input_port: crate::audio::AudioPortIndex,
-    output_port: crate::audio::AudioPortIndex,
+    input_port: AudioPortIndex,
+    output_port: AudioPortIndex,
     channel: u32,
     input: &'s [S],
     output: &'s mut [S],
@@ -138,7 +214,7 @@ fn separate_channel<'s, S>(
         ));
     }
     ChannelBuffer::separate(
-        crate::buffer::InputEndpoint::new(input_port, channel),
+        InputEndpoint::new(input_port, channel),
         &input[..frames],
         crate::buffer::OutputEndpoint::new(output_port, channel),
         &mut output[..frames],
@@ -152,29 +228,95 @@ fn separate_channel<'s, S>(
     })
 }
 
+fn input_channel<S>(
+    port: AudioPortIndex,
+    channel: u32,
+    samples: &[S],
+    frames: usize,
+    frame_count: u32,
+) -> Result<ChannelBuffer<'_, S>, InstanceProcessError> {
+    if samples.len() < frames {
+        return Err(InstanceProcessError::InvalidBlock(
+            ProcessBlockError::BufferFrameCountMismatch {
+                expected: frames,
+                actual: samples.len(),
+            },
+        ));
+    }
+    ChannelBuffer::input_only(
+        InputEndpoint::new(port, channel),
+        &samples[..frames],
+        frame_count,
+    )
+    .map_err(|_| {
+        InstanceProcessError::InvalidBlock(ProcessBlockError::BufferFrameCountMismatch {
+            expected: frames,
+            actual: samples.len(),
+        })
+    })
+}
+
+struct StereoLayout {
+    input: AudioPortIndex,
+    output: AudioPortIndex,
+    sidechain: Option<AudioPortIndex>,
+}
+
+fn stereo_layout(resolved: &ResolvedAudioIoConfiguration) -> Option<StereoLayout> {
+    let mut input = None;
+    let mut output = None;
+    let mut sidechain = None;
+    for port in resolved.active_ports() {
+        match (
+            port.role(),
+            port.direction(),
+            port.layout(),
+            input,
+            output,
+            sidechain,
+        ) {
+            (AudioPortRole::Main, AudioPortDirection::Input, ChannelLayout::Stereo, None, _, _) => {
+                input = Some(port.index());
+            }
+            (
+                AudioPortRole::Main,
+                AudioPortDirection::Output,
+                ChannelLayout::Stereo,
+                _,
+                None,
+                _,
+            ) => {
+                output = Some(port.index());
+            }
+            (
+                AudioPortRole::Sidechain,
+                AudioPortDirection::Input,
+                ChannelLayout::Stereo,
+                _,
+                _,
+                None,
+            ) => {
+                sidechain = Some(port.index());
+            }
+            _ => return None,
+        }
+    }
+    Some(StereoLayout {
+        input: input?,
+        output: output?,
+        sidechain,
+    })
+}
+
+#[cfg(feature = "shared-preparation")]
 fn stereo_endpoints(
     resolved: &ResolvedAudioIoConfiguration,
-) -> Option<(crate::audio::AudioPortIndex, crate::audio::AudioPortIndex)> {
-    let mut ports = resolved.active_ports();
-    let first = ports.next()?;
-    let second = ports.next()?;
-    if ports.next().is_some()
-        || first.role() != AudioPortRole::Main
-        || second.role() != AudioPortRole::Main
-        || first.layout() != ChannelLayout::Stereo
-        || second.layout() != ChannelLayout::Stereo
-    {
-        return None;
-    }
-    match (first.direction(), second.direction()) {
-        (AudioPortDirection::Input, AudioPortDirection::Output) => {
-            Some((first.index(), second.index()))
-        }
-        (AudioPortDirection::Output, AudioPortDirection::Input) => {
-            Some((second.index(), first.index()))
-        }
-        _ => None,
-    }
+) -> Option<(AudioPortIndex, AudioPortIndex)> {
+    let layout = stereo_layout(resolved)?;
+    layout
+        .sidechain
+        .is_none()
+        .then_some((layout.input, layout.output))
 }
 
 /// Failure constructing or processing a serial stereo chain.
@@ -246,6 +388,8 @@ pub enum SerialChainError {
         /// Runtime failure reported by that stage.
         error: InstanceProcessError,
     },
+    /// Parameter, sidechain or note-route setup or admission failure.
+    Route(RouteError),
 }
 
 impl fmt::Display for SerialChainError {
@@ -305,6 +449,7 @@ impl fmt::Display for SerialChainError {
             Self::Stage { stage, error } => {
                 write!(formatter, "serial stage {stage} failed: {error}")
             }
+            Self::Route(error) => write!(formatter, "serial route failed: {error}"),
         }
     }
 }
@@ -313,6 +458,7 @@ impl std::error::Error for SerialChainError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Stage { error, .. } => Some(error),
+            Self::Route(error) => Some(error),
             _ => None,
         }
     }
@@ -320,35 +466,71 @@ impl std::error::Error for SerialChainError {
 
 /// Setup-prepared serial execution over borrowed active stereo instances.
 ///
-/// The chain allocates two fixed scratch buffers for its construction lifetime.
-/// Stage DSP reads and writes disjoint slices inside those buffers. Caller audio
-/// is copied in at admission and copied back only after every stage succeeds.
-/// A stage admission rejection or DSP failure poisons the chain because earlier
-/// stages may already have advanced; drop it before retrying with fresh
-/// processing histories. Chain-level validation errors before stage execution
-/// do not poison it.
+/// The chain allocates two fixed sample scratch buffers and any configured
+/// route storage for its construction lifetime. Stage DSP reads and writes
+/// disjoint slices inside scratch; caller audio changes only after every stage
+/// succeeds. A stage admission rejection or DSP failure poisons the chain
+/// because earlier stages may already have advanced. Chain-level validation and
+/// route admission errors before stage execution leave it usable.
 pub struct SerialChain<'a, S> {
     stages: Vec<&'a mut dyn StereoStage<S>>,
     scratch: [Vec<S>; 2],
     capacity: NonZeroU32,
     failed: bool,
+    routes: Option<ParameterRoutes>,
+    sidechain_stage: Option<usize>,
 }
 
 impl<'a, S> SerialChain<'a, S>
 where
     S: Copy + Default,
 {
-    /// Validate active stages and prepare fixed scratch for the shared capacity.
-    ///
-    /// Every stage must be active, use the same sample rate, and expose exactly
-    /// one main stereo input and one main stereo output with no other active
-    /// audio ports. Capacity is the minimum maximum frame count across stages.
-    /// A stage with an unavailable required sidechain cannot join this chain.
+    /// Validate active main-only stages and prepare fixed scratch.
     ///
     /// # Errors
-    /// Returns a [`SerialChainError`] for an empty list, an unusable stage, a
-    /// sample-rate mismatch, or scratch allocation failure.
+    /// Returns a [`SerialChainError`] for invalid stages, conflicting sample
+    /// rates or scratch allocation failure.
     pub fn new<I>(input: I) -> Result<Self, SerialChainError>
+    where
+        I: IntoIterator<Item = &'a mut dyn StereoStage<S>>,
+    {
+        Self::build(input, None, None)
+    }
+
+    /// Validate stages and route one caller stereo sidechain to one stage.
+    ///
+    /// # Errors
+    /// Returns a [`SerialChainError`] when the selected stage lacks an active
+    /// stereo sidechain, another stage has one, or ordinary validation fails.
+    pub fn with_sidechain<I>(input: I, stage: usize) -> Result<Self, SerialChainError>
+    where
+        I: IntoIterator<Item = &'a mut dyn StereoStage<S>>,
+    {
+        Self::build(input, None, Some(stage))
+    }
+
+    /// Validate stages, parameter routes and optional sidechain route.
+    ///
+    /// # Errors
+    /// Rejects invalid route stages or target parameters, duplicate routes,
+    /// missing or unexpected sidechain routes, sample-rate conflicts and
+    /// scratch allocation failure.
+    pub fn with_routes<I>(
+        input: I,
+        routes: ParameterRoutes,
+        sidechain_stage: Option<usize>,
+    ) -> Result<Self, SerialChainError>
+    where
+        I: IntoIterator<Item = &'a mut dyn StereoStage<S>>,
+    {
+        Self::build(input, Some(routes), sidechain_stage)
+    }
+
+    fn build<I>(
+        input: I,
+        mut routes: Option<ParameterRoutes>,
+        sidechain_stage: Option<usize>,
+    ) -> Result<Self, SerialChainError>
     where
         I: IntoIterator<Item = &'a mut dyn StereoStage<S>>,
     {
@@ -356,9 +538,18 @@ where
         let mut expected_rate = None;
         let mut capacity: Option<NonZeroU32> = None;
         for (index, stage) in input.into_iter().enumerate() {
-            let (rate, maximum) = stage
-                .serial_stereo_bounds()
+            let (rate, maximum, has_sidechain) = stage
+                .serial_stereo_layout()
                 .map_err(|error| stage_error(index, error))?;
+            if index == sidechain_stage.unwrap_or(usize::MAX) {
+                if !has_sidechain {
+                    return Err(SerialChainError::Route(RouteError::MissingSidechain {
+                        stage: index,
+                    }));
+                }
+            } else if has_sidechain {
+                return Err(SerialChainError::StageNotStereo { stage: index });
+            }
             match expected_rate {
                 None => expected_rate = Some(rate.to_bits()),
                 Some(expected) if expected != rate.to_bits() => {
@@ -370,6 +561,44 @@ where
             stages.push(stage);
         }
         let capacity = capacity.ok_or(SerialChainError::EmptyStages)?;
+        if let Some(stage) = sidechain_stage
+            && stage >= stages.len()
+        {
+            return Err(SerialChainError::Route(
+                RouteError::SidechainStageOutOfRange { stage },
+            ));
+        }
+        if let Some(routes) = &mut routes {
+            for (route_index, route) in routes.entries.iter().enumerate() {
+                let Some(stage) = stages.get(route.stage) else {
+                    return Err(SerialChainError::Route(RouteError::StageOutOfRange {
+                        route: route_index,
+                        stage: route.stage,
+                    }));
+                };
+                if !stage.serial_has_parameter(route.target) {
+                    return Err(SerialChainError::Route(RouteError::UnknownParameter {
+                        route: route_index,
+                        stage: route.stage,
+                        parameter: route.target,
+                    }));
+                }
+            }
+            let maximum = usize::try_from(routes.max_events_per_stage)
+                .map_err(|_| SerialChainError::Route(RouteError::ScratchAllocation))?;
+            let mut scratch = Vec::new();
+            scratch
+                .try_reserve_exact(stages.len())
+                .map_err(|_| SerialChainError::Route(RouteError::ScratchAllocation))?;
+            for _ in 0..stages.len() {
+                let mut events = Vec::new();
+                events
+                    .try_reserve_exact(maximum)
+                    .map_err(|_| SerialChainError::Route(RouteError::ScratchAllocation))?;
+                scratch.push(events);
+            }
+            routes.scratch = scratch;
+        }
         let elements = usize::try_from(capacity.get())
             .ok()
             .and_then(|frames| frames.checked_mul(2))
@@ -389,31 +618,122 @@ where
             scratch: [first, second],
             capacity,
             failed: false,
+            routes,
+            sidechain_stage,
         })
     }
 
-    /// Process one stereo block through every stage in order.
-    ///
-    /// `contexts` supplies one context per stage, so callers route timed edits
-    /// explicitly rather than replaying every stage's events everywhere. Every
-    /// context must describe `frame_count` and the same scheduling mode. Each
-    /// stage may request reactivation; this method does not replace or reset
-    /// stages. Caller samples are unchanged when validation or a stage fails.
-    /// Stage admission failures and DSP errors poison the chain; shape and
-    /// scheduling validation before execution do not.
+    /// Process one stereo block through every stage with explicit contexts.
     ///
     /// # Errors
     /// Returns a [`SerialChainError`] for a poisoned chain, invalid block shape,
-    /// or a stage failure. No block is retried and rollback is not attempted.
+    /// a required sidechain route or a stage failure. No block is retried and
+    /// rollback is not attempted.
     ///
     /// # Panics
-    /// Stage DSP and metadata panics propagate after the runtime marks that
-    /// stage's activation failed. The chain is poisoned and should be dropped.
+    /// Stage DSP and metadata panics propagate and poison the chain.
     pub fn process(
         &mut self,
         frame_count: u32,
         contexts: &[ProcessContext<'_>],
         audio: &mut [impl AsMut<[S]>; 2],
+    ) -> Result<(), SerialChainError> {
+        if self.sidechain_stage.is_some() {
+            return Err(SerialChainError::Route(RouteError::SidechainRequired));
+        }
+        self.process_contexts(frame_count, contexts, audio, None)
+    }
+
+    /// Process one stereo block with explicit contexts and a configured sidechain.
+    ///
+    /// # Errors
+    /// Returns a [`SerialChainError`] for a poisoned chain, invalid shape, an
+    /// unconfigured sidechain or a stage failure.
+    ///
+    /// # Panics
+    /// Stage DSP and metadata panics propagate and poison the chain.
+    pub fn process_with_sidechain(
+        &mut self,
+        frame_count: u32,
+        contexts: &[ProcessContext<'_>],
+        audio: &mut [impl AsMut<[S]>; 2],
+        sidechain: &mut [impl AsMut<[S]>; 2],
+    ) -> Result<(), SerialChainError> {
+        if self.sidechain_stage.is_none() {
+            return Err(SerialChainError::Route(RouteError::UnexpectedSidechain));
+        }
+        let [side_left, side_right] = sidechain;
+        self.process_contexts(
+            frame_count,
+            contexts,
+            audio,
+            Some([side_left.as_mut(), side_right.as_mut()]),
+        )
+    }
+
+    /// Route source parameter events through setup mappings and process a block.
+    ///
+    /// Source order and offsets are preserved. Unrouted events and over-capacity
+    /// targets reject the block before any stage advances.
+    ///
+    /// # Errors
+    /// Returns a [`SerialChainError`] for missing routes, invalid routed input,
+    /// required sidechain input or stage failure. Parameter routes cannot receive
+    /// sidechain audio directly; call [`Self::process_routed_with_sidechain`].
+    ///
+    /// # Panics
+    /// Stage DSP and metadata panics propagate and poison the chain.
+    pub fn process_routed(
+        &mut self,
+        frame_count: u32,
+        mode: ProcessMode,
+        transport: &TransportSnapshot,
+        parameters: ParameterEvents<'_>,
+        audio: &mut [impl AsMut<[S]>; 2],
+    ) -> Result<(), SerialChainError> {
+        if self.sidechain_stage.is_some() {
+            return Err(SerialChainError::Route(RouteError::SidechainRequired));
+        }
+        self.process_routed_inner(frame_count, mode, transport, parameters, audio, None)
+    }
+
+    /// Route parameter events and process a block with a configured sidechain.
+    ///
+    /// # Errors
+    /// Returns a [`SerialChainError`] for missing routes, invalid routed input,
+    /// unconfigured sidechain input or stage failure.
+    ///
+    /// # Panics
+    /// Stage DSP and metadata panics propagate and poison the chain.
+    pub fn process_routed_with_sidechain(
+        &mut self,
+        frame_count: u32,
+        mode: ProcessMode,
+        transport: &TransportSnapshot,
+        parameters: ParameterEvents<'_>,
+        audio: &mut [impl AsMut<[S]>; 2],
+        sidechain: &mut [impl AsMut<[S]>; 2],
+    ) -> Result<(), SerialChainError> {
+        if self.sidechain_stage.is_none() {
+            return Err(SerialChainError::Route(RouteError::UnexpectedSidechain));
+        }
+        let [side_left, side_right] = sidechain;
+        self.process_routed_inner(
+            frame_count,
+            mode,
+            transport,
+            parameters,
+            audio,
+            Some([side_left.as_mut(), side_right.as_mut()]),
+        )
+    }
+
+    fn process_contexts(
+        &mut self,
+        frame_count: u32,
+        contexts: &[ProcessContext<'_>],
+        audio: &mut [impl AsMut<[S]>; 2],
+        sidechain: Option<[&mut [S]; 2]>,
     ) -> Result<(), SerialChainError> {
         if self.failed {
             return Err(SerialChainError::Poisoned);
@@ -442,15 +762,15 @@ where
                 return Err(SerialChainError::SchedulingModeMismatch { stage });
             }
         }
-        let [left, right] = audio;
-        let left = left.as_mut();
-        let right = right.as_mut();
         let frames = usize::try_from(frame_count).map_err(|_| {
             SerialChainError::FrameCountExceedsCapacity {
                 actual: frame_count,
                 maximum: self.capacity.get(),
             }
         })?;
+        let [left, right] = audio;
+        let left = left.as_mut();
+        let right = right.as_mut();
         for (channel, samples) in [&*left, &*right].into_iter().enumerate() {
             if samples.len() != frames {
                 return Err(SerialChainError::AudioLengthMismatch {
@@ -460,6 +780,23 @@ where
                 });
             }
         }
+        let sidechain_slices = match sidechain {
+            Some([side_left, side_right]) => {
+                for (channel, samples) in [&*side_left, &*side_right].into_iter().enumerate() {
+                    if samples.len() != frames {
+                        return Err(SerialChainError::Route(
+                            RouteError::SidechainLengthMismatch {
+                                channel,
+                                expected: frames,
+                                actual: samples.len(),
+                            },
+                        ));
+                    }
+                }
+                Some([&*side_left, &*side_right])
+            }
+            None => None,
+        };
         let capacity = usize::try_from(self.capacity.get())
             .map_err(|_| SerialChainError::ScratchAllocation)?;
         let Self {
@@ -467,47 +804,221 @@ where
             scratch,
             capacity: _,
             failed,
+            routes: _,
+            sidechain_stage,
         } = self;
         scratch[0][..frames].copy_from_slice(left);
         scratch[0][capacity..capacity + frames].copy_from_slice(right);
         let mut input = 0;
         for (index, stage) in stages.iter_mut().enumerate() {
-            let output = 1 - input;
-            let (first, second) = scratch.split_at_mut(1);
-            let (input_buffer, output_buffer) = if input == 0 {
-                (&first[0], &mut second[0])
-            } else {
-                (&second[0], &mut first[0])
-            };
-            let (input_head, input_tail) = input_buffer.split_at(capacity);
-            let inputs = [&input_head[..frames], &input_tail[..frames]];
-            let (output_head, output_tail) = output_buffer.split_at_mut(capacity);
-            let outputs = [&mut output_head[..frames], &mut output_tail[..frames]];
-            let result = {
-                let mut poison = PoisonGuard {
-                    failed,
-                    armed: true,
-                };
-                let result =
-                    stage.process_serial_stereo(frame_count, contexts[index], inputs, outputs);
-                if result.is_ok() {
-                    poison.armed = false;
-                }
-                result
-            };
-            if let Err(error) = result {
-                return Err(SerialChainError::Stage {
-                    stage: index,
-                    error,
-                });
-            }
-            input = output;
+            let stage_sidechain = (Some(index) == *sidechain_stage)
+                .then_some(sidechain_slices)
+                .flatten();
+            process_one_stage(
+                index,
+                &mut **stage,
+                scratch,
+                capacity,
+                &mut input,
+                frame_count,
+                contexts[index],
+                failed,
+                stage_sidechain,
+            )?;
         }
         let result = &scratch[input];
         left.copy_from_slice(&result[..frames]);
         right.copy_from_slice(&result[capacity..capacity + frames]);
         Ok(())
     }
+
+    #[allow(clippy::too_many_lines)]
+    fn process_routed_inner(
+        &mut self,
+        frame_count: u32,
+        mode: ProcessMode,
+        transport: &TransportSnapshot,
+        parameters: ParameterEvents<'_>,
+        audio: &mut [impl AsMut<[S]>; 2],
+        sidechain: Option<[&mut [S]; 2]>,
+    ) -> Result<(), SerialChainError> {
+        if self.failed {
+            return Err(SerialChainError::Poisoned);
+        }
+        if frame_count > self.capacity.get() {
+            return Err(SerialChainError::FrameCountExceedsCapacity {
+                actual: frame_count,
+                maximum: self.capacity.get(),
+            });
+        }
+        if parameters.frame_count() != frame_count {
+            return Err(SerialChainError::Route(RouteError::FrameCountMismatch {
+                expected: frame_count,
+                actual: parameters.frame_count(),
+            }));
+        }
+        let frames = usize::try_from(frame_count).map_err(|_| {
+            SerialChainError::FrameCountExceedsCapacity {
+                actual: frame_count,
+                maximum: self.capacity.get(),
+            }
+        })?;
+        {
+            let Some(routes) = self.routes.as_mut() else {
+                return Err(SerialChainError::Route(RouteError::ParameterRoutesMissing));
+            };
+            let maximum = usize::try_from(routes.max_events_per_stage)
+                .map_err(|_| SerialChainError::Route(RouteError::ScratchAllocation))?;
+            for scratch in &mut routes.scratch {
+                scratch.clear();
+            }
+            for event in parameters.iter() {
+                let mut matched = false;
+                for route in &routes.entries {
+                    if route.source != event.parameter() {
+                        continue;
+                    }
+                    matched = true;
+                    let target = &mut routes.scratch[route.stage];
+                    if target.len() >= maximum {
+                        return Err(SerialChainError::Route(
+                            RouteError::ParameterCapacityExceeded {
+                                stage: route.stage,
+                                actual: target.len() + 1,
+                                maximum,
+                            },
+                        ));
+                    }
+                    target.push(event.with_parameter(route.target));
+                }
+                if !matched {
+                    return Err(SerialChainError::Route(RouteError::UnroutedParameter {
+                        offset: event.offset(),
+                        parameter: event.parameter(),
+                    }));
+                }
+            }
+        }
+        let [left, right] = audio;
+        let left = left.as_mut();
+        let right = right.as_mut();
+        for (channel, samples) in [&*left, &*right].into_iter().enumerate() {
+            if samples.len() != frames {
+                return Err(SerialChainError::AudioLengthMismatch {
+                    channel,
+                    expected: frames,
+                    actual: samples.len(),
+                });
+            }
+        }
+        let sidechain_slices = match sidechain {
+            Some([side_left, side_right]) => {
+                for (channel, samples) in [&*side_left, &*side_right].into_iter().enumerate() {
+                    if samples.len() != frames {
+                        return Err(SerialChainError::Route(
+                            RouteError::SidechainLengthMismatch {
+                                channel,
+                                expected: frames,
+                                actual: samples.len(),
+                            },
+                        ));
+                    }
+                }
+                Some([&*side_left, &*side_right])
+            }
+            None => None,
+        };
+        let capacity = usize::try_from(self.capacity.get())
+            .map_err(|_| SerialChainError::ScratchAllocation)?;
+        let Self {
+            stages,
+            scratch,
+            capacity: _,
+            failed,
+            routes,
+            sidechain_stage,
+        } = self;
+        let routes = routes
+            .as_ref()
+            .ok_or(SerialChainError::Route(RouteError::ParameterRoutesMissing))?;
+        let maximum = routes.max_events_per_stage;
+        scratch[0][..frames].copy_from_slice(left);
+        scratch[0][capacity..capacity + frames].copy_from_slice(right);
+        let mut input = 0;
+        for (index, stage) in stages.iter_mut().enumerate() {
+            let stage_events = ParameterEvents::new(&routes.scratch[index], frame_count, maximum)
+                .expect("routed events were prepared within capacity");
+            let context = ProcessContext::new(mode, transport, stage_events);
+            let stage_sidechain = (Some(index) == *sidechain_stage)
+                .then_some(sidechain_slices)
+                .flatten();
+            process_one_stage(
+                index,
+                &mut **stage,
+                scratch,
+                capacity,
+                &mut input,
+                frame_count,
+                context,
+                failed,
+                stage_sidechain,
+            )?;
+        }
+        let result = &scratch[input];
+        left.copy_from_slice(&result[..frames]);
+        right.copy_from_slice(&result[capacity..capacity + frames]);
+        Ok(())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn process_one_stage<S>(
+    index: usize,
+    stage: &mut dyn StereoStage<S>,
+    sample_scratch: &mut [Vec<S>; 2],
+    capacity: usize,
+    input: &mut usize,
+    frame_count: u32,
+    context: ProcessContext<'_>,
+    failed: &mut bool,
+    sidechain: Option<[&[S]; 2]>,
+) -> Result<(), SerialChainError> {
+    let output = 1 - *input;
+    let (first, second) = sample_scratch.split_at_mut(1);
+    let (input_buffer, output_buffer) = if *input == 0 {
+        (&first[0], &mut second[0])
+    } else {
+        (&second[0], &mut first[0])
+    };
+    let (input_head, input_tail) = input_buffer.split_at(capacity);
+    let inputs = [input_head, input_tail];
+    let (output_head, output_tail) = output_buffer.split_at_mut(capacity);
+    let outputs = [&mut output_head[..], &mut output_tail[..]];
+    let result = {
+        let mut poison = PoisonGuard {
+            failed,
+            armed: true,
+        };
+        let result = stage.process_serial_stereo_with_sidechain(
+            frame_count,
+            context,
+            inputs,
+            outputs,
+            sidechain,
+        );
+        if result.is_ok() {
+            poison.armed = false;
+        }
+        result
+    };
+    if let Err(error) = result {
+        return Err(SerialChainError::Stage {
+            stage: index,
+            error,
+        });
+    }
+    *input = output;
+    Ok(())
 }
 
 struct PoisonGuard<'a> {

@@ -2,9 +2,12 @@
 use super::*;
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
-    composition::{SerialChain, StereoStage},
+    composition::{
+        SerialChain, StereoStage,
+        routing::{ParameterRoute, ParameterRoutes},
+    },
     controls::{ControlError, ControlValue},
-    parameters::ParameterValue,
+    parameters::{ParameterIndex, ParameterValue},
     runtime::{ActivateError, BoundComponent, LatencySamples, TailLength},
     state::StateLimits,
 };
@@ -154,6 +157,7 @@ enum Spec {
     Delay(usize),
 }
 
+#[allow(clippy::too_many_lines)]
 fn render_chain(mode: ProcessMode, blocks: &[usize]) -> [[f64; 16]; 2] {
     let gain = BoundComponent::new(Gain).unwrap();
     let plan = [Spec::Gain(0.5), Spec::Delay(3), Spec::Gain(0.25)];
@@ -186,11 +190,17 @@ fn render_chain(mode: ProcessMode, blocks: &[usize]) -> [[f64; 16]; 2] {
     let TailLength::FiniteSamples(tail) = delay.active_tail().unwrap() else {
         panic!("needs a cutoff")
     };
-    let mut chain = SerialChain::new([
-        first as &mut dyn StereoStage<f64>,
-        delay as &mut dyn StereoStage<f64>,
-        third as &mut dyn StereoStage<f64>,
-    ])
+    let routes =
+        ParameterRoutes::new([ParameterRoute::new(ParameterIndex::new(9), 0, trim)], 1).unwrap();
+    let mut chain = SerialChain::with_routes(
+        [
+            first as &mut dyn StereoStage<f64>,
+            delay as &mut dyn StereoStage<f64>,
+            third as &mut dyn StereoStage<f64>,
+        ],
+        routes,
+        None,
+    )
     .unwrap();
     let mut dry = DelayLines::new(latency);
     // 13 source frames, then silence. The last impulse must emerge on frame 15.
@@ -213,17 +223,20 @@ fn render_chain(mode: ProcessMode, blocks: &[usize]) -> [[f64; 16]; 2] {
         let event = (start..end).contains(&4).then(|| {
             ParameterEvent::set(
                 u32::try_from(4 - start).unwrap(),
-                trim,
+                ParameterIndex::new(9),
                 ParameterEventValue::Float(0.75),
             )
         });
-        let contexts = [
-            context(mode, frames, event.as_slice()),
-            context(mode, frames, &[]),
-            context(mode, frames, &[]),
-        ];
+        let frame_count = u32::try_from(frames).unwrap();
+        let parameters = ParameterEvents::new(event.as_slice(), frame_count, 1).unwrap();
         chain
-            .process(u32::try_from(frames).unwrap(), &contexts, &mut wet)
+            .process_routed(
+                frame_count,
+                mode,
+                &TransportSnapshot::UNKNOWN,
+                parameters,
+                &mut wet,
+            )
             .unwrap();
         for (wet, dry) in wet.into_iter().zip(aligned) {
             for (sample, aligned) in wet.iter_mut().zip(dry) {

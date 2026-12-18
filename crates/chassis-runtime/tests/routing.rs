@@ -1,0 +1,788 @@
+//! Setup-prepared control, note and sidechain routing checks.
+
+use std::{convert::Infallible, num::NonZeroU32};
+
+use chassis_runtime::{
+    audio::{
+        AudioIoConfiguration, AudioIoConfigurationSpec, AudioIoPolicy, AudioPortDescriptor,
+        AudioPortDirection, AudioPortRole, ChannelLayout, ConfiguredAudioPort,
+        DEFAULT_EFFECT_CONFIGURATION, DEFAULT_EFFECT_PORTS, MAIN_INPUT, MAIN_OUTPUT,
+        SIDECHAIN_INPUT,
+    },
+    automation::{ParameterEvent, ParameterEventValue, ParameterEvents},
+    buffer::{ChannelBuffer, OutputEndpoint},
+    composition::{
+        SerialChain, SerialChainError,
+        routing::{
+            NoteRoute, NoteRoutes, ParameterRoute, ParameterRoutes, RouteError, RoutedInstance,
+        },
+    },
+    events::{
+        EventDialect, EventOutputError, EventPortDescriptor, EventPortDirection, EventPortIndex,
+        EventPortKey, EventSink, NormalizedValue, NoteAddress, NoteEvent, NoteEventKind,
+        NoteEvents, NoteExpression, NoteExpressionKind, NoteId, NoteKey, OutputEvent,
+    },
+    parameters::{
+        FloatParameter, ParameterDescriptor, ParameterIndex, ParameterStore, ParameterValue,
+    },
+    process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessMode},
+    runtime::{BoundComponent, Component, InstanceRuntime, Process, ProcessError, Processor},
+    schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
+    state::StateEntry,
+    transport::TransportSnapshot,
+};
+
+#[path = "../../test-support/heap.rs"]
+mod heap;
+use heap::HeapProbe;
+
+struct Gain;
+struct GainProcessor(FloatParameter);
+
+impl Component for Gain {
+    type Processor = GainProcessor;
+    type ActivationError = Infallible;
+
+    fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
+        ComponentSchema::stereo_effect_with_state(
+            ComponentId::new("test.routing-gain").unwrap(),
+            StateSchemaVersion::new(1),
+            vec![
+                ParameterDescriptor::float("gain", "Gain", 0.0, 1.0, 1.0)
+                    .unwrap()
+                    .with_global_modulation()
+                    .unwrap(),
+            ],
+        )
+    }
+
+    fn activate(
+        &self,
+        _: &ActivationConfig<'_>,
+        parameters: &ParameterStore,
+        _: &[StateEntry],
+    ) -> Result<GainProcessor, Infallible> {
+        Ok(GainProcessor(parameters.float_parameter("gain").unwrap()))
+    }
+}
+
+impl Processor for GainProcessor {}
+impl Process<f64> for GainProcessor {
+    fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
+        let cursor = self.0.cursor(block)?;
+        block.try_for_each_channel(|mut channel| {
+            let mut gain = cursor.clone();
+            channel.try_map_samples(|frame, sample| Ok(sample * gain.value_at(frame)?))
+        })
+    }
+}
+
+const SIDECHAIN_CONFIG: [ConfiguredAudioPort; 3] = [
+    ConfiguredAudioPort::new(MAIN_INPUT, ChannelLayout::Stereo),
+    ConfiguredAudioPort::new(MAIN_OUTPUT, ChannelLayout::Stereo),
+    ConfiguredAudioPort::new(SIDECHAIN_INPUT, ChannelLayout::Stereo),
+];
+
+struct SidechainGain;
+struct SidechainProcessor {
+    input: chassis_runtime::audio::AudioPortIndex,
+    output: chassis_runtime::audio::AudioPortIndex,
+    sidechain: chassis_runtime::audio::AudioPortIndex,
+}
+
+impl Component for SidechainGain {
+    type Processor = SidechainProcessor;
+    type ActivationError = Infallible;
+
+    fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
+        ComponentSchema::new(
+            ComponentId::new("test.routing-sidechain").unwrap(),
+            StateSchemaVersion::new(1),
+            {
+                let mut ports = DEFAULT_EFFECT_PORTS.to_vec();
+                ports[2].optional = false;
+                ports
+            },
+            AudioIoPolicy::enumerated(vec![AudioIoConfigurationSpec::new(
+                SIDECHAIN_CONFIG.to_vec(),
+            )]),
+            Vec::new(),
+            Vec::new(),
+        )
+    }
+
+    fn activate(
+        &self,
+        config: &ActivationConfig<'_>,
+        _: &ParameterStore,
+        _: &[StateEntry],
+    ) -> Result<SidechainProcessor, Infallible> {
+        Ok(SidechainProcessor {
+            input: config.schema().audio_port_index(&MAIN_INPUT).unwrap(),
+            output: config.schema().audio_port_index(&MAIN_OUTPUT).unwrap(),
+            sidechain: config.schema().audio_port_index(&SIDECHAIN_INPUT).unwrap(),
+        })
+    }
+}
+
+impl Processor for SidechainProcessor {}
+impl Process<f64> for SidechainProcessor {
+    fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
+        block.with_channels(|channels| {
+            let (mut left, mut right) = (None, None);
+            let (mut side_left, mut side_right) = (None, None);
+            for channel in channels {
+                match channel {
+                    ChannelBuffer::Separate {
+                        input,
+                        input_samples,
+                        output,
+                        output_samples,
+                    } if input.port_index() == self.input && output.port_index() == self.output => {
+                        if input.channel() == 0 {
+                            left = Some((input_samples, output_samples));
+                        } else {
+                            right = Some((input_samples, output_samples));
+                        }
+                    }
+                    ChannelBuffer::InputOnly { input, samples }
+                        if input.port_index() == self.sidechain =>
+                    {
+                        if input.channel() == 0 {
+                            side_left = Some(samples);
+                        } else {
+                            side_right = Some(samples);
+                        }
+                    }
+                    _ => panic!("unexpected channel"),
+                }
+            }
+            let (left_in, left_out) = left.unwrap();
+            let (right_in, right_out) = right.unwrap();
+            let side_left = side_left.unwrap();
+            let side_right = side_right.unwrap();
+            for frame in 0..left_in.len() {
+                left_out[frame] = left_in[frame] * side_left[frame];
+                right_out[frame] = right_in[frame] * side_right[frame];
+            }
+            Ok(())
+        })
+    }
+}
+
+const NOTE_INPUT: &str = "notes.in";
+const NOTE_OUTPUT: &str = "notes.out";
+
+fn note_ports() -> Vec<EventPortDescriptor> {
+    vec![
+        EventPortDescriptor::new(
+            EventPortKey::new(NOTE_INPUT),
+            "Notes In",
+            EventPortDirection::Input,
+            &[EventDialect::Notes],
+        ),
+        EventPortDescriptor::new(
+            EventPortKey::new(NOTE_OUTPUT),
+            "Notes Out",
+            EventPortDirection::Output,
+            &[EventDialect::Notes],
+        ),
+    ]
+}
+static INSTRUMENT_AUDIO: [AudioPortDescriptor; 1] = [AudioPortDescriptor::new(
+    MAIN_OUTPUT,
+    "Main Output",
+    AudioPortDirection::Output,
+    AudioPortRole::Main,
+    false,
+)];
+static INSTRUMENT_CONFIG: [ConfiguredAudioPort; 1] =
+    [ConfiguredAudioPort::new(MAIN_OUTPUT, ChannelLayout::Stereo)];
+
+struct Instrument;
+struct InstrumentProcessor {
+    input: EventPortIndex,
+    output: EventPortIndex,
+    audio: chassis_runtime::audio::AudioPortIndex,
+    gate: bool,
+}
+
+impl Component for Instrument {
+    type Processor = InstrumentProcessor;
+    type ActivationError = Infallible;
+
+    fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
+        ComponentSchema::unidentified(
+            INSTRUMENT_AUDIO.to_vec(),
+            AudioIoPolicy::enumerated(vec![AudioIoConfigurationSpec::new(
+                INSTRUMENT_CONFIG.to_vec(),
+            )]),
+            note_ports(),
+            Vec::new(),
+        )
+    }
+
+    fn activate(
+        &self,
+        config: &ActivationConfig<'_>,
+        _: &ParameterStore,
+        _: &[StateEntry],
+    ) -> Result<InstrumentProcessor, Infallible> {
+        Ok(InstrumentProcessor {
+            input: config
+                .schema()
+                .event_port_index(&EventPortKey::new(NOTE_INPUT))
+                .unwrap(),
+            output: config
+                .schema()
+                .event_port_index(&EventPortKey::new(NOTE_OUTPUT))
+                .unwrap(),
+            audio: config.schema().audio_port_index(&MAIN_OUTPUT).unwrap(),
+            gate: false,
+        })
+    }
+}
+
+impl Processor for InstrumentProcessor {}
+impl Process<f64> for InstrumentProcessor {
+    fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
+        let notes = block.note_events();
+        for event in notes.iter() {
+            let kind = event.kind();
+            if kind.address().port() != Some(self.input) {
+                continue;
+            }
+            match kind {
+                NoteEventKind::On { .. } => self.gate = true,
+                NoteEventKind::Off { .. }
+                | NoteEventKind::Choke { .. }
+                | NoteEventKind::End { .. } => {
+                    self.gate = false;
+                }
+                NoteEventKind::Expression { .. } => {}
+            }
+            let address = kind.address();
+            let out_address = NoteAddress::new(
+                self.output,
+                address.note_id(),
+                address.channel(),
+                address.key(),
+            );
+            let mapped = match kind {
+                NoteEventKind::On { velocity, .. } => NoteEventKind::On {
+                    address: out_address,
+                    velocity,
+                },
+                NoteEventKind::Off { velocity, .. } => NoteEventKind::Off {
+                    address: out_address,
+                    velocity,
+                },
+                NoteEventKind::Choke { .. } => NoteEventKind::Choke {
+                    address: out_address,
+                },
+                NoteEventKind::Expression { expression, .. } => NoteEventKind::Expression {
+                    address: out_address,
+                    expression,
+                },
+                NoteEventKind::End { .. } => NoteEventKind::End {
+                    address: out_address,
+                },
+            };
+            block.try_push_note_event(NoteEvent::new(event.offset(), mapped))?;
+        }
+        let gate = self.gate;
+        block.for_each_channel(|mut channel| {
+            if channel
+                .output_endpoint()
+                .is_none_or(|endpoint| endpoint.port_index() != self.audio)
+            {
+                return;
+            }
+            for sample in channel.output_mut().unwrap() {
+                *sample = if gate { 0.5 } else { 0.0 };
+            }
+        });
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Capture {
+    events: [Option<NoteEvent>; 8],
+    len: usize,
+    rejected: usize,
+}
+
+impl EventSink for Capture {
+    fn try_push(&mut self, event: OutputEvent<'_>) -> Result<(), EventOutputError> {
+        let OutputEvent::Note(note) = event else {
+            self.rejected += 1;
+            return Err(EventOutputError::TargetRejected);
+        };
+        if self.len >= self.events.len() {
+            self.rejected += 1;
+            return Err(EventOutputError::LimitExceeded);
+        }
+        self.events[self.len] = Some(note);
+        self.len += 1;
+        Ok(())
+    }
+}
+
+fn config(maximum: u32, events: u32) -> ProcessConfig {
+    ProcessConfig::new(48_000.0, None, NonZeroU32::new(maximum).unwrap(), events).unwrap()
+}
+
+fn make_gain(events: u32) -> InstanceRuntime<GainProcessor> {
+    let component = BoundComponent::new(Gain).unwrap();
+    let mut runtime = component.instantiate();
+    runtime
+        .activate(&component, config(8, events), DEFAULT_EFFECT_CONFIGURATION)
+        .unwrap();
+    runtime
+}
+
+fn gain_index(runtime: &InstanceRuntime<GainProcessor>) -> ParameterIndex {
+    runtime.schema().parameter_index("gain").unwrap()
+}
+
+#[test]
+fn repeated_instances_receive_independent_control_routes() {
+    let mut first = make_gain(1);
+    let mut second = make_gain(1);
+    let first_gain = gain_index(&first);
+    let second_gain = gain_index(&second);
+    let source_first = ParameterIndex::new(5);
+    let source_second = ParameterIndex::new(9);
+    let routes = ParameterRoutes::new(
+        [
+            ParameterRoute::new(source_first, 0, first_gain),
+            ParameterRoute::new(source_second, 1, second_gain),
+        ],
+        1,
+    )
+    .unwrap();
+    let mut chain = SerialChain::with_routes(
+        [
+            &mut first as &mut dyn chassis_runtime::composition::StereoStage<f64>,
+            &mut second,
+        ],
+        routes,
+        None,
+    )
+    .unwrap();
+    let events = [
+        ParameterEvent::set(1, source_first, ParameterEventValue::Float(0.5)),
+        ParameterEvent::set(3, source_second, ParameterEventValue::Float(0.25)),
+    ];
+    let parameters = ParameterEvents::new(&events, 4, 4).unwrap();
+    let mut audio = [[1.0_f64; 4]; 2];
+    let heap = HeapProbe::start();
+    chain
+        .process_routed(
+            4,
+            ProcessMode::Offline,
+            &TransportSnapshot::UNKNOWN,
+            parameters,
+            &mut audio,
+        )
+        .unwrap();
+    heap.assert_empty();
+    assert_eq!(audio, [[1.0, 0.5, 0.5, 0.125]; 2]);
+
+    // Source events are routed only to their explicit destinations.
+    assert!(matches!(
+        chain.process_routed(
+            4,
+            ProcessMode::Offline,
+            &TransportSnapshot::UNKNOWN,
+            ParameterEvents::new(
+                &[ParameterEvent::set(
+                    0,
+                    ParameterIndex::new(77),
+                    ParameterEventValue::Float(0.1)
+                )],
+                4,
+                4,
+            )
+            .unwrap(),
+            &mut audio,
+        ),
+        Err(SerialChainError::Route(
+            RouteError::UnroutedParameter { .. }
+        ))
+    ));
+    drop(chain);
+    assert_eq!(
+        first.parameters().get("gain"),
+        Some(&ParameterValue::Float(0.5))
+    );
+    assert_eq!(
+        second.parameters().get("gain"),
+        Some(&ParameterValue::Float(0.25))
+    );
+    first.deactivate().unwrap();
+    second.deactivate().unwrap();
+}
+
+#[test]
+fn route_setup_and_capacity_failures_do_not_advance_stages() {
+    let mut first = make_gain(1);
+    let mut second = make_gain(1);
+    let first_gain = gain_index(&first);
+    let second_gain = gain_index(&second);
+    let source = ParameterIndex::new(3);
+    let duplicate = ParameterRoutes::new(
+        [
+            ParameterRoute::new(source, 0, first_gain),
+            ParameterRoute::new(source, 0, first_gain),
+        ],
+        1,
+    );
+    assert!(matches!(
+        duplicate,
+        Err(RouteError::DuplicateParameterRoute { .. })
+    ));
+    let invalid_routes =
+        ParameterRoutes::new([ParameterRoute::new(source, 2, first_gain)], 1).unwrap();
+    assert!(matches!(
+        SerialChain::with_routes(
+            [
+                &mut first as &mut dyn chassis_runtime::composition::StereoStage<f64>,
+                &mut second,
+            ],
+            invalid_routes,
+            None,
+        ),
+        Err(SerialChainError::Route(RouteError::StageOutOfRange { .. }))
+    ));
+    let missing_parameter =
+        ParameterRoutes::new([ParameterRoute::new(source, 0, ParameterIndex::new(9))], 1).unwrap();
+    assert!(matches!(
+        SerialChain::with_routes(
+            [
+                &mut first as &mut dyn chassis_runtime::composition::StereoStage<f64>,
+                &mut second,
+            ],
+            missing_parameter,
+            None,
+        ),
+        Err(SerialChainError::Route(RouteError::UnknownParameter { .. }))
+    ));
+
+    let routes = ParameterRoutes::new([ParameterRoute::new(source, 0, first_gain)], 1).unwrap();
+    let mut chain = SerialChain::with_routes(
+        [
+            &mut first as &mut dyn chassis_runtime::composition::StereoStage<f64>,
+            &mut second,
+        ],
+        routes,
+        None,
+    )
+    .unwrap();
+    let too_many = [
+        ParameterEvent::set(0, source, ParameterEventValue::Float(0.5)),
+        ParameterEvent::set(2, source, ParameterEventValue::Float(0.25)),
+    ];
+    let mut audio = [[1.0_f64; 4]; 2];
+    assert!(matches!(
+        chain.process_routed(
+            4,
+            ProcessMode::Offline,
+            &TransportSnapshot::UNKNOWN,
+            ParameterEvents::new(&too_many, 4, 4).unwrap(),
+            &mut audio,
+        ),
+        Err(SerialChainError::Route(
+            RouteError::ParameterCapacityExceeded { .. }
+        ))
+    ));
+    assert_eq!(audio, [[1.0; 4]; 2]);
+    drop(chain);
+    assert_eq!(
+        first.parameters().get("gain"),
+        Some(&ParameterValue::Float(1.0))
+    );
+    assert_eq!(
+        second.parameters().get("gain"),
+        Some(&ParameterValue::Float(1.0))
+    );
+    let _ = second_gain;
+    first.deactivate().unwrap();
+    second.deactivate().unwrap();
+}
+
+fn make_sidechain(maximum: u32) -> InstanceRuntime<SidechainProcessor> {
+    let component = BoundComponent::new(SidechainGain).unwrap();
+    let mut runtime = component.instantiate();
+    runtime
+        .activate(
+            &component,
+            config(maximum, 0),
+            AudioIoConfiguration::new(&SIDECHAIN_CONFIG),
+        )
+        .unwrap();
+    runtime
+}
+
+#[test]
+fn explicit_sidechain_route_reaches_only_the_designated_stage() {
+    let mut gain = make_gain(0);
+    let mut side = make_sidechain(8);
+    assert!(matches!(
+        SerialChain::new([&mut side as &mut dyn chassis_runtime::composition::StereoStage<f64>]),
+        Err(SerialChainError::StageNotStereo { stage: 0 })
+    ));
+    assert!(
+        SerialChain::new([&mut gain as &mut dyn chassis_runtime::composition::StereoStage<f64>])
+            .is_ok()
+    );
+    let missing_sidechain = ParameterRoutes::new(std::iter::empty::<ParameterRoute>(), 0).unwrap();
+    assert!(matches!(
+        SerialChain::with_routes(
+            [
+                &mut gain as &mut dyn chassis_runtime::composition::StereoStage<f64>,
+                &mut side,
+            ],
+            missing_sidechain,
+            Some(0),
+        ),
+        Err(SerialChainError::Route(RouteError::MissingSidechain { .. }))
+    ));
+
+    let mut gain = make_gain(0);
+    let mut side = make_sidechain(8);
+    let routes = ParameterRoutes::new(std::iter::empty::<ParameterRoute>(), 0).unwrap();
+    let mut chain = SerialChain::with_routes(
+        [
+            &mut gain as &mut dyn chassis_runtime::composition::StereoStage<f64>,
+            &mut side,
+        ],
+        routes,
+        Some(1),
+    )
+    .unwrap();
+    let mut audio = [[2.0_f64; 4]; 2];
+    let mut sidechain = [[0.5_f64; 4]; 2];
+    let heap = HeapProbe::start();
+    chain
+        .process_routed_with_sidechain(
+            4,
+            ProcessMode::Realtime,
+            &TransportSnapshot::UNKNOWN,
+            ParameterEvents::new(&[], 4, 1).unwrap(),
+            &mut audio,
+            &mut sidechain,
+        )
+        .unwrap();
+    heap.assert_empty();
+    assert_eq!(audio, [[1.0; 4]; 2]);
+    assert_eq!(sidechain, [[0.5; 4]; 2]);
+    drop(chain);
+    gain.deactivate().unwrap();
+    side.deactivate().unwrap();
+}
+
+const NOTE_FRAMES: u32 = 8;
+
+fn note_key(key: u8) -> NoteKey {
+    NoteKey::new(key).unwrap()
+}
+
+fn source_note(offset: u32, kind: NoteEventKind) -> NoteEvent {
+    NoteEvent::new(offset, kind)
+}
+
+fn note_address(port: EventPortIndex, id: u32, key: u8) -> NoteAddress {
+    NoteAddress::new(port, Some(NoteId::new(id)), None, Some(note_key(key)))
+}
+
+fn make_instrument() -> (
+    InstanceRuntime<InstrumentProcessor>,
+    EventPortIndex,
+    EventPortIndex,
+) {
+    let component = BoundComponent::new(Instrument).unwrap();
+    let mut runtime = component.instantiate();
+    runtime
+        .activate(
+            &component,
+            config(NOTE_FRAMES, 0)
+                .with_max_note_events(8)
+                .with_max_output_note_events(8),
+            AudioIoConfiguration::new(&INSTRUMENT_CONFIG),
+        )
+        .unwrap();
+    let input = runtime
+        .schema()
+        .event_port_index(&EventPortKey::new(NOTE_INPUT))
+        .unwrap();
+    let output = runtime
+        .schema()
+        .event_port_index(&EventPortKey::new(NOTE_OUTPUT))
+        .unwrap();
+    (runtime, input, output)
+}
+
+#[test]
+fn note_route_preserves_identity_offsets_and_output_order() {
+    let (mut runtime, input_port, output_port) = make_instrument();
+    let source_port = EventPortIndex::new(7);
+    let routes = NoteRoutes::new([NoteRoute::new(Some(source_port), input_port)]).unwrap();
+    let output_buffer = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
+    let mut route = RoutedInstance::new(&mut runtime, routes, 3).unwrap();
+    let expression = NoteExpression::new(NoteExpressionKind::Expression, 0.5).unwrap();
+    let events = [
+        source_note(
+            1,
+            NoteEventKind::On {
+                address: note_address(source_port, 42, 60),
+                velocity: NormalizedValue::new(0.75).unwrap(),
+            },
+        ),
+        source_note(
+            3,
+            NoteEventKind::Expression {
+                address: note_address(source_port, 42, 60),
+                expression,
+            },
+        ),
+        source_note(
+            5,
+            NoteEventKind::Off {
+                address: note_address(source_port, 42, 60),
+                velocity: NormalizedValue::new(0.25).unwrap(),
+            },
+        ),
+    ];
+    let notes = NoteEvents::new(&events, NOTE_FRAMES, 8).unwrap();
+    let mut left = [0.0; NOTE_FRAMES as usize];
+    let mut right = [0.0; NOTE_FRAMES as usize];
+    let mut buffers = [
+        ChannelBuffer::output_only(
+            OutputEndpoint::new(output_buffer, 0),
+            &mut left,
+            NOTE_FRAMES,
+        )
+        .unwrap(),
+        ChannelBuffer::output_only(
+            OutputEndpoint::new(output_buffer, 1),
+            &mut right,
+            NOTE_FRAMES,
+        )
+        .unwrap(),
+    ];
+    let mut capture = Capture::default();
+    let heap = HeapProbe::start();
+    route
+        .process_with_output(
+            NOTE_FRAMES,
+            ProcessMode::Realtime,
+            &TransportSnapshot::UNKNOWN,
+            notes,
+            &mut buffers,
+            &mut capture,
+        )
+        .unwrap();
+    heap.assert_empty();
+    assert_eq!(capture.len, 3);
+    assert_eq!(capture.rejected, 0);
+    assert_eq!(capture.events[0].unwrap().offset(), 1);
+    assert_eq!(capture.events[1].unwrap().offset(), 3);
+    assert_eq!(capture.events[2].unwrap().offset(), 5);
+    for event in capture.events[..3].iter().flatten() {
+        assert_eq!(event.kind().address().port(), Some(output_port));
+        assert_eq!(event.kind().address().note_id(), Some(NoteId::new(42)));
+        assert_eq!(event.kind().address().key(), Some(note_key(60)));
+    }
+    drop(route);
+    assert_eq!(left, [0.0; NOTE_FRAMES as usize]);
+    assert_eq!(right, [0.0; NOTE_FRAMES as usize]);
+    runtime.deactivate().unwrap();
+}
+
+#[test]
+fn note_routes_reject_duplicates_targets_and_unrouted_events_before_processing() {
+    let (mut runtime, input_port, _) = make_instrument();
+    let source = EventPortIndex::new(7);
+    let audio_port = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
+    assert!(matches!(
+        NoteRoutes::new([
+            NoteRoute::new(Some(source), input_port),
+            NoteRoute::new(Some(source), input_port),
+        ]),
+        Err(RouteError::DuplicateNoteRoute { .. })
+    ));
+    let invalid = NoteRoutes::new([NoteRoute::new(Some(source), EventPortIndex::new(99))]).unwrap();
+    assert!(matches!(
+        RoutedInstance::new(&mut runtime, invalid, 3),
+        Err(RouteError::InvalidNoteTarget { .. })
+    ));
+
+    let routes = NoteRoutes::new([NoteRoute::new(Some(source), input_port)]).unwrap();
+    let mut route = RoutedInstance::new(&mut runtime, routes, 2).unwrap();
+    let event = source_note(
+        0,
+        NoteEventKind::On {
+            address: note_address(EventPortIndex::new(8), 1, 60),
+            velocity: NormalizedValue::new(0.5).unwrap(),
+        },
+    );
+    let events = [event];
+    let notes = NoteEvents::new(&events, NOTE_FRAMES, 4).unwrap();
+    let mut left = [0.0; NOTE_FRAMES as usize];
+    let mut right = [0.0; NOTE_FRAMES as usize];
+    let mut buffers = [
+        ChannelBuffer::output_only(OutputEndpoint::new(audio_port, 0), &mut left, NOTE_FRAMES)
+            .unwrap(),
+        ChannelBuffer::output_only(OutputEndpoint::new(audio_port, 1), &mut right, NOTE_FRAMES)
+            .unwrap(),
+    ];
+    assert!(matches!(
+        route.process(
+            NOTE_FRAMES,
+            ProcessMode::Offline,
+            &TransportSnapshot::UNKNOWN,
+            notes,
+            &mut buffers,
+        ),
+        Err(RouteError::UnroutedNotePort { .. })
+    ));
+    assert_eq!(left, [0.0; NOTE_FRAMES as usize]);
+    drop(route);
+
+    let capacity_routes = NoteRoutes::new([NoteRoute::new(Some(source), input_port)]).unwrap();
+    let mut capacity_route = RoutedInstance::new(&mut runtime, capacity_routes, 1).unwrap();
+    let source_event = source_note(
+        0,
+        NoteEventKind::On {
+            address: note_address(source, 1, 60),
+            velocity: NormalizedValue::new(0.5).unwrap(),
+        },
+    );
+    let source_events = [source_event, source_event];
+    let notes = NoteEvents::new(&source_events, NOTE_FRAMES, 4).unwrap();
+    let mut left = [0.0; NOTE_FRAMES as usize];
+    let mut right = [0.0; NOTE_FRAMES as usize];
+    let mut buffers = [
+        ChannelBuffer::output_only(OutputEndpoint::new(audio_port, 0), &mut left, NOTE_FRAMES)
+            .unwrap(),
+        ChannelBuffer::output_only(OutputEndpoint::new(audio_port, 1), &mut right, NOTE_FRAMES)
+            .unwrap(),
+    ];
+    assert!(matches!(
+        capacity_route.process(
+            NOTE_FRAMES,
+            ProcessMode::Offline,
+            &TransportSnapshot::UNKNOWN,
+            notes,
+            &mut buffers,
+        ),
+        Err(RouteError::NoteCapacityExceeded {
+            actual: 2,
+            maximum: 1
+        })
+    ));
+    drop(capacity_route);
+    runtime.deactivate().unwrap();
+}

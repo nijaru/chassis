@@ -6,18 +6,18 @@ Build a modular Rust SDK for audio software. A developer should be able to use a
 
 The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct embedding and CLAP export at `90dd4b6`. Keep those workflows working as the pre-alpha APIs evolve. [Sample measurements](design/measurement.md) also work independently. Neither a stability declaration nor a broader DSP catalog is needed to continue development.
 
-The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch and a parallel dry/wet merge whose replacement includes matched latency compensation. They are outside the M4 baseline. **The caller still maps event and control streams to instances and routes sidechains and other ports.** Moving that repeated work into optional SDK code is the active milestone.
+The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/note routes and one caller stereo sidechain route. They are outside the M4 baseline. **The caller still drives sequential rendering, block positions, last-block handling and bounded tail draining.** Moving that repeated work into optional SDK code is the active milestone.
 
 ## Active milestone — composition and rendering
 
-Steps 1 and 2 are implemented. Step 3 is the [current task](next-runtime-slice.md). Each step should leave a usable public path and a reference check for the next step.
+Steps 1–3 are implemented. Step 4 is the [current task](next-runtime-slice.md). Each step should leave a usable public path and a reference check for the next step.
 
 | Step | What the SDK should do | How to tell it works |
 | --- | --- | --- |
 | 1. Serial processing — done | Prepare a chain at setup and run it on caller-owned blocks. Keep each instance’s state and history separate. | [`SerialChain`](design/composition.md) is used by the chain fixture and example. Offline and callback callers share routing code; timed edits, short blocks and no callback allocation are checked. |
 | 2. Parallel paths — done | Split and merge audio, compensate unequal latency and prepare replacements off the callback. | [`StereoMergePlan`](design/composition.md#parallel-stereo-merge) swaps matched branches and compensation atomically. Impulses, stale and failed publications, two post-switch blocks, callback allocation and off-audio retirement are checked. |
-| 3. Event and control routing — next | Route timed controls to repeated instances and events from a source to an instrument. Exercise a sidechain before generalizing port routing. | Preserve sample offsets, ordering and identity. Test unsupported routes and explicit capacity failures. |
-| 4. Sequential rendering | Drive one instance or a prepared chain from buffers. Translate positions, handle the last block and drain according to caller limits. | Equivalent block partitions produce the expected audio, length and final state. Cover latency trimming, cancellation and bounded handling of infinite tails without a device or wall clock. |
+| 3. Event and control routing — done | Route timed controls to repeated instances and events from a source to an instrument. Exercise a sidechain before generalizing port routing. | [`ParameterRoutes`](design/composition.md#control-note-and-sidechain-routes) isolate repeated instances; [`RoutedInstance`](design/composition.md#control-note-and-sidechain-routes) preserves note identity, offsets, ordering and sink bounds; explicit sidechain routing is validated. |
+| 4. Sequential rendering — next | Drive one instance or a prepared chain from buffers. Translate positions, handle the last block and drain according to caller limits. | Equivalent block partitions produce the expected audio, length and final state. Cover latency trimming, cancellation and bounded handling of infinite tails without a device or wall clock. |
 
 **Milestone exit:** an application can render and stream the same processing description with independent instances, without duplicating routing or compensation. Demonstrate this through public APIs. Verify callback work and reclamation separately from offline correctness. Keep timeline, edit history, transport policy and render choices with the caller.
 

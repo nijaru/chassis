@@ -26,11 +26,20 @@ Replacement resets wet history and dry compensation. Callers may initialize a fr
 
 Block-shape rejection or wet failure leaves caller audio unchanged and does not advance dry compensation. Wet failure can end the activation, leaving further calls failed until replacement. Dropping the audio endpoint closes publication.
 
+## Control, note and sidechain routes
+
+`ParameterRoutes` maps source `ParameterIndex` streams to explicit target stages and parameters. `SerialChain::with_routes` validates stage and target parameter indices at setup and allocates bounded per-stage event scratch. `process_routed` preserves source offsets and order, supports explicit fan-out, rejects duplicate or ambiguous routes, and rejects unrouted events or exhausted stage capacity before any stage runs. Manual per-stage contexts remain available.
+
+`RoutedInstance` borrows one active runtime and maps explicit source note ports (including a `None` wildcard route) to a validated `Notes` input port. It preserves offsets, source order and note identity in fixed scratch. `process` and `process_with_output` reject unrouted or over-capacity notes before runtime processing. MIDI streams remain on the runtime's native process context.
+
+`SerialChain::with_sidechain` and `SerialChain::with_routes(..., Some(stage))` route one caller stereo sidechain input to one stage with an active stereo sidechain port. Other stages stay main-only. Missing, unexpected, out-of-range or wrong-length sidechain input is rejected before processing.
+
 ## Verification
 
-On 2026-12-17, macOS arm64 with Rust 1.100.1, formatting, warning-denied all-feature/all-target Clippy and warning-denied all-feature rustdoc passed. Workspace tests passed 416 default and 429 all-feature. The serial example and these test suites passed:
+On 2026-12-17, macOS arm64 with Rust 1.100.1, formatting, warning-denied all-feature/all-target Clippy and warning-denied all-feature rustdoc passed. Workspace tests passed 421 default and 434 all-feature. The serial example and these test suites passed:
 
 - `cargo test --locked -p chassis-runtime --test serial_chain`
+- `cargo test --locked -p chassis-runtime --test routing`
 - `cargo test --locked -p chassis-runtime --all-features --test parallel_merge`
 - `cargo test --locked -p chassis-runtime --all-features --test realtime_alloc linked_composition`
 

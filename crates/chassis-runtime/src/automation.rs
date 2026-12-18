@@ -164,6 +164,12 @@ impl ParameterEvent {
     pub const fn change(self) -> ParameterEventChange {
         self.change
     }
+
+    /// Return the same timed change targeting another schema-local parameter.
+    #[must_use]
+    pub const fn with_parameter(self, parameter: ParameterIndex) -> Self {
+        Self { parameter, ..self }
+    }
 }
 
 /// Validated borrowed parameter events for one process block.
