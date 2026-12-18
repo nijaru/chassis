@@ -2,7 +2,7 @@
 
 ## Navigation and checks
 
-- `docs/architecture.md` owns scope and architectural constraints; `docs/design/` owns individual contracts. Read the affected contract before changing it and update its owner when the decision changes.
+- `docs/architecture.md` owns scope and architectural constraints; `docs/design/` owns individual contracts. Before changing a contract, read the relevant architecture sections and design document. Update both where affected and migrate callers in the same change.
 - `docs/roadmap.md` owns deferred framework work; `docs/next-runtime-slice.md` owns the immediate implementation sequence; `docs/design/validation.md` owns qualification evidence. Do not duplicate their status here.
 - `docs/dependencies.md` and `docs/licensing.md` govern dependency and distribution changes.
 - Workspace packages: `chassis-runtime` (format-independent semantics and lifecycle), `chassis-clap` (CLAP deployment), and exported qualification fixtures under `examples/`.
@@ -11,6 +11,7 @@
 ```sh
 cargo fmt --all -- --check
 cargo test --workspace --locked
+cargo test --workspace --all-features --locked
 cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
 cargo deny check
 cargo machete
@@ -27,9 +28,8 @@ CLAP packaging, pinned validator, and bounded fuzz commands live in `.github/wor
 - Add package boundaries for actual dependency, safety, platform, optionality, or release needs. Do not preallocate a catalog of future crates or introduce a facade solely to hide crate names.
 - Keep plugin-format, toolkit, device-backend, and OS types out of `chassis-runtime` public APIs. Domain identifiers must remain independent of labels, Rust names, declaration order, dense indices, and backend IDs.
 
-## Contract changes
+## Realtime and failure boundaries
 
-- For schema ownership, activation, latency, parameters, events, or state changes, read the affected sections of `docs/architecture.md` and the matching contract in `docs/design/`. Update those owners and migrate callers together; do not preserve a superseded type shape because it appeared in agent guidance.
 - For callback, resource-reclamation, unsafe, or FFI changes, read `docs/architecture.md#realtime-and-failure-boundaries` and `docs/design/runtime.md`. Verify realtime bounds and failure behavior separately from ordinary Rust correctness; `Arc` release and panic containment are not evidence of safe continued processing.
 
 ## Evidence and dependencies
