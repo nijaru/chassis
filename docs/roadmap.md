@@ -101,7 +101,7 @@ Keep downstream integrations caller-owned. Maintain the qualified M4 surface rat
 2. Review repeated buffer, time, gain and envelope operations in real consumers. Share operations with the same semantics, not merely similar names. For example, an explicit automation ramp and smoothing an abrupt control change have different jobs.
 3. Evaluate existing FFT, resampling, filtering and convolution libraries when a workload needs them. Check numerical accuracy, setup and callback costs, dependencies and distribution terms before choosing an integration.
 
-**Exit for each utility:** a caller can use it without constructing a runtime, its numerical and allocation behavior is tested, and an independent use justifies maintenance.
+**Exit for each utility:** it lives without a runtime dependency (initially in `chassis-dsp`), its numerical and allocation behavior is tested, and an independent use justifies maintenance. The [sample-peak meter](design/measurement.md#sample-peak) is the first utility.
 
 ### Composition and rendering
 

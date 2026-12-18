@@ -2,7 +2,7 @@
 
 **Pre-alpha; M4-qualified at `90dd4b6`.** This is the supported core boundary for that revision, covering direct embedding and CLAP export. Pin an exact Git commit and keep the consumer lockfile. The M4 scope does not authorize a release or a host-session compatibility claim. See [qualification evidence](validation.md#pre-release-qualification-scope) and [the execution plan](../next-runtime-slice.md).
 
-M4 covers component authoring, direct execution and CLAP export. The [wider SDK design](../architecture.md#layers-and-packages) does not extend that boundary to a numerical library, composition API, rendering service or backend. The [consumer probes](validation.md#offline-edit-and-stateful-chain-at-7ec480b) exercised caller-owned rendering and composition.
+M4 covers component authoring, direct execution and CLAP export. The [wider SDK design](../architecture.md#layers-and-packages) does not extend that boundary to a numerical library, composition API, rendering service or backend. The initial `chassis-dsp` peak meter is later pre-alpha work outside the M4 commitment. The [consumer probes](validation.md#offline-edit-and-stateful-chain-at-7ec480b) exercised caller-owned rendering and composition.
 
 ## Two consumer workflows
 

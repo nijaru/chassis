@@ -88,6 +88,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "chassis-dsp"
+version = "0.0.0"
+
+[[package]]
 name = "chassis-runtime"
 version = "0.0.0"
 dependencies = [

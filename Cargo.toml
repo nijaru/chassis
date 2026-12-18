@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/chassis-dsp",
     "crates/chassis-runtime",
     "crates/chassis-clap",
     "examples/clap-conformance",

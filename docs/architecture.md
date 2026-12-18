@@ -4,7 +4,7 @@
 
 Chassis is a modular Rust audio SDK. Developers should be able to write DSP, run it in applications, or deploy it as plug-ins. A meter should work on a slice of samples. An effect should run in an offline tool or a host. A larger application should be able to use either without adopting a Chassis project model, event loop, or global engine.
 
-**Today** the production libraries provide a component runtime and CLAP export. The [candidate baseline](design/sdk-baseline.md) covers those libraries only. The following design also defines where new capabilities belong; the [roadmap](roadmap.md) separates that direction from supported features.
+**Today** the production libraries provide a component runtime, CLAP export and an initial independent sample-peak meter. The [SDK baseline](design/sdk-baseline.md) covers the component runtime and CLAP export; newer DSP utilities remain pre-alpha and outside that commitment. The following design also defines where new capabilities belong; the [roadmap](roadmap.md) separates that direction from supported features.
 
 ## Layers and packages
 
@@ -92,6 +92,6 @@ Prepared-resource publication, reclamation, tasks, and telemetry are specified i
 
 ## Qualification and evolution
 
-Separate Rust correctness, realtime bounds, format conformance, state/identity compatibility, performance, and production-host support. Historical baselines do not qualify later revisions. The [candidate SDK baseline](design/sdk-baseline.md) defines the proposed consumer boundary. [Validation](design/validation.md) owns exact evidence; [execution plan](next-runtime-slice.md) owns immediate sequencing; [roadmap](roadmap.md) owns the core-stability gates and the boundary between committed work and possible extensions. No stability claim, version milestone, or release follows automatically from completing a phase.
+Separate Rust correctness, realtime bounds, format conformance, state/identity compatibility, performance, and production-host support. Historical baselines do not qualify later revisions. The [SDK baseline](design/sdk-baseline.md) defines the qualified M4 consumer boundary. [Validation](design/validation.md) owns exact evidence; [execution plan](next-runtime-slice.md) owns immediate sequencing; [roadmap](roadmap.md) owns the core-stability gates and the boundary between committed work and possible extensions. No stability claim, version milestone, or release follows automatically from completing a phase.
 
 Development tracks stable Rust and Edition 2024 without a declared MSRV promise. CI's explicit compiler is a validation baseline. Dependency/source changes follow [dependency policy](dependencies.md) and the AGPL/commercial distribution constraints in [licensing](licensing.md).

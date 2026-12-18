@@ -1,6 +1,6 @@
 # Chassis
 
-Chassis is a modular Rust audio SDK in development. Today you can build an effect, instrument or event processor, run it directly on caller-owned buffers, and export it as a CLAP plug-in. The same component handles timed controls, state and resources in realtime and sequential offline processing.
+Chassis is a modular Rust audio SDK in development. Today you can measure samples independently, build an effect, instrument or event processor, run it directly on caller-owned buffers, and export it as a CLAP plug-in. The same component handles timed controls, state and resources in realtime and sequential offline processing.
 
 The [design](docs/architecture.md) also covers independent DSP and analysis utilities, processing chains, rendering and playback. Chassis does not yet supply a general DSP library, graph engine, media or device backend, or third-party plug-in host.
 
@@ -48,6 +48,7 @@ The [authoring guide](docs/design/authoring-api.md) explains which work belongs 
 
 | Crate | Purpose |
 | --- | --- |
+| [chassis-dsp](crates/chassis-dsp) | Component-independent measurement and DSP foundations, starting with streaming sample peak |
 | [chassis-runtime](crates/chassis-runtime) | Format-independent lifecycle, audio/event ports, process buffers, parameters, automation, state, and realtime communication contracts |
 | [chassis-clap](crates/chassis-clap) | CLAP deployment through Clack; mapped audio and coherent parameter/custom-state projection |
 | [clap-conformance](examples/clap-conformance) | One DSP library used in direct embedding and a CLAP export for parameter, automation, and state checks |
@@ -69,6 +70,7 @@ DSP implements `Process<S>` with a borrowed `ProcessBlock<'_, S>`. Safe channel 
 - [Parameters, automation, and state](docs/design/parameters-state.md)
 - [Events, notes, MIDI, and transport](docs/design/events-transport.md)
 - [Process buffers](docs/design/process-buffers.md)
+- [Measurement foundations](docs/design/measurement.md)
 - [Open questions / freeze gates](docs/design/open-questions.md)
 - [Dependency policy](docs/dependencies.md)
 
