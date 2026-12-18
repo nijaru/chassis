@@ -1,6 +1,10 @@
 //! Public serial-chain validation and failure behavior.
 
-use std::{convert::Infallible, num::NonZeroU32};
+use std::{
+    convert::Infallible,
+    num::NonZeroU32,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
@@ -193,4 +197,65 @@ fn block_validation_does_not_poison_and_stage_failure_does() {
     );
     first.0.deactivate().unwrap();
     second.0.deactivate().unwrap();
+}
+
+struct PanicEffect;
+struct PanicProcessor;
+
+impl Component for PanicEffect {
+    type Processor = PanicProcessor;
+    type ActivationError = Infallible;
+
+    fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
+        ComponentSchema::stereo_effect_with_state(
+            ComponentId::new("test.serial-panic").unwrap(),
+            StateSchemaVersion::new(1),
+            Vec::new(),
+        )
+    }
+
+    fn activate(
+        &self,
+        _: &ActivationConfig<'_>,
+        _: &ParameterStore,
+        _: &[StateEntry],
+    ) -> Result<PanicProcessor, Infallible> {
+        Ok(PanicProcessor)
+    }
+}
+
+impl Processor for PanicProcessor {}
+
+impl Process<f64> for PanicProcessor {
+    fn process(&mut self, _: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
+        panic!("processor panic")
+    }
+}
+
+#[test]
+fn panicking_stage_poisons_the_chain() {
+    let definition = BoundComponent::new(PanicEffect).unwrap();
+    let mut runtime = definition.instantiate();
+    runtime
+        .activate(
+            &definition,
+            config(48_000.0, 8),
+            DEFAULT_EFFECT_CONFIGURATION,
+        )
+        .unwrap();
+    let mut chain = SerialChain::new([&mut runtime as &mut dyn StereoStage<f64>]).unwrap();
+    let contexts = [context(ProcessMode::Offline, 4, &[])];
+    let mut audio = [[1.0_f64; 4]; 2];
+    assert!(
+        catch_unwind(AssertUnwindSafe(|| {
+            let _ = chain.process(4, &contexts, &mut audio);
+        }))
+        .is_err()
+    );
+    assert!(matches!(
+        chain.process(4, &contexts, &mut audio),
+        Err(SerialChainError::Poisoned)
+    ));
+    drop(chain);
+    runtime.deactivate().unwrap();
 }

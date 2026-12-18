@@ -97,10 +97,11 @@ where
 ///
 /// RMS is computed across every observed sample without distinguishing channels
 /// or frames. Keep one meter per channel for channel-specific measurements.
-/// Empty input has RMS `0.0`. Squared samples and the sample count are accumulated as `f64`, with
-/// compensated summation for the squares, after exact `f32` widening. Observing
-/// arbitrary partial blocks in order produces the same result as [`rms`] over
-/// the concatenated samples.
+/// Empty input has RMS `0.0`. Squared contributions are normalized by the largest
+/// observed magnitude and accumulated in `f64` with compensated summation, so
+/// finite samples across the full `f64` range do not overflow or underflow merely
+/// from squaring. Observing arbitrary partial blocks in order produces the same
+/// result as [`rms`] over the concatenated samples.
 ///
 /// Any NaN sample makes [`rms`](Self::rms) return NaN until [`reset`](Self::reset)
 /// is called. Otherwise any infinite sample makes the result infinite. The meter
@@ -121,6 +122,7 @@ where
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct RmsMeter {
+    scale: f64,
     sum_squares: f64,
     compensation: f64,
     count: f64,
@@ -133,6 +135,7 @@ impl RmsMeter {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            scale: 0.0,
             sum_squares: 0.0,
             compensation: 0.0,
             count: 0.0,
@@ -162,8 +165,33 @@ impl RmsMeter {
         if self.infinite_seen {
             return;
         }
+        let magnitude = sample.abs();
+        if magnitude == 0.0 {
+            self.count += 1.0;
+            return;
+        }
+        if self.scale == 0.0 {
+            self.scale = magnitude;
+            self.sum_squares = 1.0;
+            self.compensation = 0.0;
+            self.count += 1.0;
+            return;
+        }
+        if magnitude > self.scale {
+            let ratio = self.scale / magnitude;
+            let factor = ratio * ratio;
+            self.sum_squares *= factor;
+            self.compensation *= factor;
+            self.scale = magnitude;
+            self.add_normalized(1.0);
+        } else {
+            let ratio = magnitude / self.scale;
+            self.add_normalized(ratio * ratio);
+        }
+        self.count += 1.0;
+    }
 
-        let square = sample * sample;
+    fn add_normalized(&mut self, square: f64) {
         let total = self.sum_squares + square;
         if self.sum_squares >= square {
             self.compensation += (self.sum_squares - total) + square;
@@ -171,7 +199,6 @@ impl RmsMeter {
             self.compensation += (square - total) + self.sum_squares;
         }
         self.sum_squares = total;
-        self.count += 1.0;
     }
 
     /// Observe every sample in a block.
@@ -197,7 +224,7 @@ impl RmsMeter {
             return f64::INFINITY;
         }
         if self.count > 0.0 {
-            ((self.sum_squares + self.compensation) / self.count).sqrt()
+            self.scale * ((self.sum_squares + self.compensation) / self.count).sqrt()
         } else {
             0.0
         }

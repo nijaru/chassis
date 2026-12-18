@@ -71,7 +71,7 @@ DSP implements `Process<S>` with a borrowed `ProcessBlock<'_, S>`. Safe channel 
 - [Events, notes, MIDI, and transport](docs/design/events-transport.md)
 - [Process buffers](docs/design/process-buffers.md)
 - [Measurement foundations](docs/design/measurement.md)
-- [Open questions / freeze gates](docs/design/open-questions.md)
+- [Open questions](docs/design/open-questions.md)
 - [Dependency policy](docs/dependencies.md)
 
 ## License

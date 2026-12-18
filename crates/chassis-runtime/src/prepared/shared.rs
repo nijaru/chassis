@@ -239,4 +239,22 @@ mod tests {
             assert_eq!(*rejected.resource, 73);
         });
     }
+
+    #[test]
+    fn full_return_slot_retains_the_displaced_resource() {
+        let (mut audio, mut publisher, _) = AudioPreparation::connect(|_: &u32| true);
+        audio
+            .returns
+            .push(PreparedReturn::Retired(Box::new(99)))
+            .unwrap();
+        let ticket = publisher.begin_preparation().unwrap();
+        publisher.try_stage(ticket, Box::new(1)).unwrap();
+        let mut active = Box::new(0);
+        audio.adopt(&mut active);
+        assert_eq!(*active, 1);
+        let Some(PreparedReturn::Retired(retained)) = &audio.unreturned else {
+            panic!("displaced resource must remain owned off audio");
+        };
+        assert_eq!(**retained, 0);
+    }
 }

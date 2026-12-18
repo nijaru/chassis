@@ -462,12 +462,18 @@ where
         }
         let capacity = usize::try_from(self.capacity.get())
             .map_err(|_| SerialChainError::ScratchAllocation)?;
-        self.scratch[0][..frames].copy_from_slice(left);
-        self.scratch[0][capacity..capacity + frames].copy_from_slice(right);
+        let Self {
+            stages,
+            scratch,
+            capacity: _,
+            failed,
+        } = self;
+        scratch[0][..frames].copy_from_slice(left);
+        scratch[0][capacity..capacity + frames].copy_from_slice(right);
         let mut input = 0;
-        for (index, stage) in self.stages.iter_mut().enumerate() {
+        for (index, stage) in stages.iter_mut().enumerate() {
             let output = 1 - input;
-            let (first, second) = self.scratch.split_at_mut(1);
+            let (first, second) = scratch.split_at_mut(1);
             let (input_buffer, output_buffer) = if input == 0 {
                 (&first[0], &mut second[0])
             } else {
@@ -477,10 +483,19 @@ where
             let inputs = [&input_head[..frames], &input_tail[..frames]];
             let (output_head, output_tail) = output_buffer.split_at_mut(capacity);
             let outputs = [&mut output_head[..frames], &mut output_tail[..frames]];
-            if let Err(error) =
-                stage.process_serial_stereo(frame_count, contexts[index], inputs, outputs)
-            {
-                self.failed = true;
+            let result = {
+                let mut poison = PoisonGuard {
+                    failed,
+                    armed: true,
+                };
+                let result =
+                    stage.process_serial_stereo(frame_count, contexts[index], inputs, outputs);
+                if result.is_ok() {
+                    poison.armed = false;
+                }
+                result
+            };
+            if let Err(error) = result {
                 return Err(SerialChainError::Stage {
                     stage: index,
                     error,
@@ -488,10 +503,23 @@ where
             }
             input = output;
         }
-        let result = &self.scratch[input];
+        let result = &scratch[input];
         left.copy_from_slice(&result[..frames]);
         right.copy_from_slice(&result[capacity..capacity + frames]);
         Ok(())
+    }
+}
+
+struct PoisonGuard<'a> {
+    failed: &'a mut bool,
+    armed: bool,
+}
+
+impl Drop for PoisonGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            *self.failed = true;
+        }
     }
 }
 

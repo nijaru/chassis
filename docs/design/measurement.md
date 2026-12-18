@@ -21,6 +21,6 @@ These pre-alpha utilities in [`chassis-dsp`](../../crates/chassis-dsp) operate o
 `chassis_dsp::meter::rms` measures one block; `RmsMeter` accumulates across blocks with no allocation.
 
 - **Value:** square root of the mean squared sample value. Empty input returns `0.0`. RMS is computed over all observed samples, not separately per channel.
-- **Accumulation:** exactly widened samples are squared and accumulated in `f64` using compensated (Neumaier) summation; the sample count is held in `f64`. Observing arbitrary partial blocks in order matches `rms` over the concatenated samples.
+- **Accumulation:** exactly widened samples are normalized by the largest observed magnitude, and normalized squared contributions are accumulated in `f64` using compensated (Neumaier) summation; the sample count is held in `f64`. This avoids overflow and underflow from squaring finite samples across the `f64` range. Observing arbitrary partial blocks in order matches `rms` over the concatenated samples.
 - **Non-finite input:** NaN poisons the result until `reset`, even after an infinity; otherwise any infinity makes the result infinite. `reset` clears energy, count and non-finite state.
 - **Exclusions:** RMS is not loudness (for example LUFS), frequency weighting or an envelope follower. Window length and time constants belong to the caller.

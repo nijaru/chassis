@@ -69,15 +69,16 @@ fn rms_matches_expected_values_across_partitions() {
     let samples = [0.5f64, -0.5, 0.25, -0.75, 0.125, 0.375];
     let expected = ((0.25 + 0.25 + 0.0625 + 0.5625 + 0.015_625 + 0.140_625) / 6.0f64).sqrt();
 
-    assert_eq!(rms(&samples), expected);
+    let actual = rms(&samples);
+    assert!((actual - expected).abs() <= 4.0 * f64::EPSILON);
     for block_size in 1..=samples.len() {
         let mut meter = RmsMeter::new();
         for block in samples.chunks(block_size) {
             meter.observe(block);
         }
-        assert_eq!(meter.rms(), expected, "block size {block_size}");
+        assert_eq!(meter.rms(), actual, "block size {block_size}");
     }
-    assert_eq!(rms(&[3.0f64, 4.0]), 12.5f64.sqrt());
+    assert!((rms(&[3.0f64, 4.0]) - 12.5f64.sqrt()).abs() <= f64::EPSILON);
     assert_eq!(rms(&[0.5f32, -0.5]), 0.5);
 }
 
@@ -99,6 +100,21 @@ fn rms_empty_reset_and_non_finite_policy() {
     meter.reset();
     meter.observe(&[f64::NAN, 2.0]);
     assert!(meter.rms().is_nan());
+}
+
+#[test]
+fn rms_handles_finite_samples_across_the_f64_range() {
+    for value in [f64::from_bits(1), f64::MIN_POSITIVE, 1.0e200, f64::MAX] {
+        assert_eq!(rms(&[value]), value);
+        let mut meter = RmsMeter::new();
+        meter.observe_sample(value);
+        assert_eq!(meter.rms(), value);
+    }
+    assert_eq!(rms(&[f64::MAX, -f64::MAX]), f64::MAX);
+    assert_eq!(
+        rms(&[f64::MIN_POSITIVE, -f64::MIN_POSITIVE]),
+        f64::MIN_POSITIVE
+    );
 }
 
 #[test]

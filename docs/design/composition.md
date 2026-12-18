@@ -28,7 +28,7 @@ Block-shape rejection or wet failure leaves caller audio unchanged and does not 
 
 ## Verification
 
-On 2026-12-17, macOS arm64 with Rust 1.100.1, formatting, warning-denied all-feature/all-target Clippy and warning-denied all-feature rustdoc passed. Workspace tests passed 414 default and 426 all-feature. The serial example and these test suites passed:
+On 2026-12-17, macOS arm64 with Rust 1.100.1, formatting, warning-denied all-feature/all-target Clippy and warning-denied all-feature rustdoc passed. Workspace tests passed 416 default and 429 all-feature. The serial example and these test suites passed:
 
 - `cargo test --locked -p chassis-runtime --test serial_chain`
 - `cargo test --locked -p chassis-runtime --all-features --test parallel_merge`
