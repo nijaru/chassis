@@ -72,16 +72,9 @@ Required slices:
 
 **Usable outcome:** consumers can depend on an explicitly declared core surface rather than infer support from individual examples.
 
-Required slices:
+M4 covers [direct embedding and CLAP export](design/sdk-baseline.md#two-consumer-workflows). Use the existing processor fixtures and [offline edit and chain tests](design/validation.md#offline-edit-and-stateful-chain-at-7ec480b) to check authoring and execution. Add a case only for a gap in the proposed support boundary.
 
-- **Integrated authoring and costs:** consolidate evidence across the effect, instrument, event-only and resource-backed cases; remove superseded APIs and resolve measured ergonomic/execution-cost problems.
-- **Consumer review:** exercise a partitioned offline edit and a caller-assembled heterogeneous chain. Check whether the proposed public surface forces avoidable dependencies or prevents correct execution. Resolve core blockers before accepting the baseline; standalone analysis kernels and other Phase 2 services need not ship.
-- **Headless qualification:** check Rust correctness, dependencies, allocations, concurrency and unsafe boundaries. Qualify CLAP export separately with the packaged validator and bounded fuzz runs. Neither requires a DAW.
-- **Compatibility review:** settle the supported API/features/platforms, compiler policy, error/resource limits, state fixtures/migrations and known exclusions.
-
-**Exit:** all [core stability gates](#core-stability-gates) have matching evidence, with blockers and unsupported cases explicit. Review API and wire-format commitments separately; an explicit stability/version/publication decision is still required.
-
-**Not required:** expanding the core capability list, implementing a higher layer, or publishing a release. Qualification at this milestone consolidates earlier checks; it is not the first time earlier slices are tested.
+**Exit:** the [core stability gates](#core-stability-gates) have evidence for the supported configurations, with no unresolved defect blocking those uses. Record unsupported cases and the compatibility decision. A downstream application, Phase 2 services, a stability promise and a release are not prerequisites.
 
 ## Core stability gates
 
