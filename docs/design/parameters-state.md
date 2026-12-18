@@ -252,11 +252,11 @@ Success means accepted local state/history, **not host receipt**. Eventual closu
 
 The [actual-entry fixture](../../crates/chassis-clap/tests/host_product_controls.rs) covers admission/refusal prefixes, stale suppression, reentry, load races, lifecycle, normalized pairs and failure closure. [Publication](../../crates/chassis-clap/tests/publication_loom.rs) and [delivery](../../crates/chassis-clap/tests/control_delivery_loom.rs) models qualify separate bounded concurrency claims; native allocation and Miri evidence remain distinct. Modulation remains separate from persistent base state.
 
-## Remaining freeze gates
+## Integration boundaries
 
-The [roadmap](../roadmap.md#core-stability-gates) owns the full core-stability gate. Keep the bounded CLAP controller's [revision-matched qualification](validation.md#bounded-clap-product-controls-and-m2-exit--2026-11-13) current; refreshed real-host automated-render/active-save evidence remains a separate stability gate. Prepared adoption must preserve this state/control authority; its ownership belongs to [runtime services](runtime-services.md), not a generalized copy of the CLAP scalar bridge.
+Prepared adoption must preserve the same state and control authority. [Runtime services](runtime-services.md) owns resource transfer; do not generalize the CLAP scalar bridge into a second resource protocol.
 
-API and CHSS compatibility are separate explicit decisions, supported by versioned fixtures and a migration policy. A second format is not required to stabilize the declared core subset; if another adapter is later selected, its state/automation round trips become that adapter's qualification gate. Do not defer initial compatibility policy until there are already released products.
+Keep the bounded CLAP controller’s [headless checks](validation.md#bounded-clap-product-controls-and-m2-exit--2026-11-13) current when its contract changes. Test automation and state round trips separately for each adapter. Refresh named-host evidence only for the corresponding [host claim](sdk-baseline.md#compiler-targets-and-hosts).
 
 ## Authoring direction
 

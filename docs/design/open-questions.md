@@ -1,6 +1,6 @@
 # Open Design Decisions
 
-The [execution plan](../next-runtime-slice.md) orders work. The questions below do not all block [core stability](../roadmap.md#core-stability-gates).
+These are unresolved design questions, not a backlog. Follow the [roadmap](../roadmap.md) and [current task](../next-runtime-slice.md) to decide which ones need answers now.
 
 ## SDK boundaries beyond the reviewed consumers
 

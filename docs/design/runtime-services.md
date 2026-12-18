@@ -4,7 +4,7 @@ Status: activation-scoped latency/restart, completed tail metadata, explicit hos
 
 ## Goal
 
-Provide the shared realtime/control machinery needed to use DSP safely: metadata, controls/observations, and resource preparation/publication/reclamation. The [roadmap](../roadmap.md) defines the initial subset and stability gate; this contract does not commit Chassis to application services or a general-purpose executor.
+Provide metadata, controls, observations and safe resource preparation, publication and reclamation. These services do not require a general-purpose executor or application framework.
 
 Each service needs one owner and an explicit lifetime. Components that do not use a capability must incur no hidden task, queue, or observation work.
 

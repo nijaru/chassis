@@ -247,6 +247,6 @@ The original schema freeze criteria have now been exercised by:
 - direct non-plugin/embedded runtime use;
 - runtime-owned dynamic/hosted audio and event metadata.
 
-Those cases fit the same schema/runtime model without a new lifecycle, richer policy language, or mandatory new convenience constructors. Retain that ownership model while closing the initial core gates in [the roadmap](../roadmap.md#core-stability-gates); this schema proof does not establish stability of the entire runtime.
+Those cases fit the same schema/runtime model without a new lifecycle, richer policy language, or mandatory new convenience constructors.
 
 Change pre-alpha interfaces when a concrete correctness or authoring mismatch warrants it. Established source contracts and focused workloads are sufficient evidence; a later layer or product migration is not required. Editor/device/graph/hosting layers and additional formats remain separate extension decisions, not obligations implied by this schema.
