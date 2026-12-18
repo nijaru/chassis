@@ -98,7 +98,7 @@ Completeness is relative to this declared boundary, not every future audio capab
 
 ## Phase 2 — foundations and composition
 
-Pre-alpha applications can exercise the core before M4 closes. Keep those integrations caller-owned. Once the core gates close, use repeated work in real consumers to choose the first SDK extraction. Require matching semantics and a reference check; a working application alone does not justify a shared API.
+Pre-alpha applications can exercise the core before M4 closes. Keep those integrations caller-owned. After M4, maintain the qualified surface rather than starting Phase 2 automatically. Use adoption feedback and repeated work in real consumers to choose the first SDK extraction. Require matching semantics and a reference check; a working application alone does not justify a shared API.
 
 ### DSP and analysis
 

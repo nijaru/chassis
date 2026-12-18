@@ -1,12 +1,8 @@
 # Current execution plan
 
-**M4 is open. Pre-alpha application work can proceed.** The [runtime review at `96c9ee5`](design/validation.md#runtime-review-at-96c9ee5) found no blocker for sequential offline use. It did not qualify the current CLAP package or establish compatibility. Use an exact revision and lockfile for reproducible consumer builds.
+**Next: qualify a small, usable M4 baseline.** Focus on two [consumer workflows](design/sdk-baseline.md#two-consumer-workflows): embed a processor directly or export it as CLAP. The [runtime review at `96c9ee5`](design/validation.md#runtime-review-at-96c9ee5) found no blocker for sequential offline use. It did not qualify the current CLAP package or establish compatibility.
 
-## Next: exercise a real application path
-
-Run one offline edit in a downstream application using `chassis-runtime` alone. Keep file I/O, the timeline and stage selection in the caller. Render the same input with two block partitions, including a control change on a boundary. Compare latency-aligned output with an independent reference and check that reopening the saved state restores the intended controls. Supply source coordinates separately where the trajectory requires them.
-
-If the caller cannot do this correctly within its resource limits, reduce the failure to a public-API regression test before changing the core. Otherwise keep the implementation downstream. The [earlier probes](design/validation.md#offline-edit-and-stateful-chain-at-7ec480b) did not justify a shared renderer, time type or generic discovery of DSP intent. A downstream application is not a prerequisite for M4.
+Start by checking that a new user can follow the [README](../README.md#use-chassis-from-another-cargo-project) from outside the workspace. Reuse the external consumer checks. Fix gaps in the examples or instructions before adding APIs. No downstream application is required.
 
 ## Qualify and review the declared core
 
