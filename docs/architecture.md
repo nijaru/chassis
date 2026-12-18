@@ -4,7 +4,7 @@
 
 Chassis is a modular Rust audio SDK. Developers should be able to write DSP, run it in applications, or deploy it as plug-ins. A meter should work on a slice of samples. An effect should run in an offline tool or a host. A larger application should be able to use either without adopting a Chassis project model, event loop, or global engine.
 
-The [qualified baseline](design/sdk-baseline.md) covers the component runtime and CLAP export. Independent [measurements](design/measurement.md) are available outside that baseline. The layers below describe where capabilities belong, not what has shipped or what to build next. See the [roadmap](roadmap.md) for priorities.
+The [qualified baseline](design/sdk-baseline.md) covers the component runtime and CLAP export. Independent [measurements](design/measurement.md) are available outside that baseline. A pre-alpha [serial stereo composition path](design/composition.md) now runs borrowed runtime instances without owning them. The layers below describe where capabilities belong, not what has shipped or what to build next. See the [roadmap](roadmap.md) for priorities.
 
 ## Layers and packages
 
@@ -28,7 +28,7 @@ A shared facility needs a defined numerical and resource contract. For example, 
 
 Separate editable intent from prepared execution. The application owns track and clip identities, edits, undo and the source timeline. Composition resolves connections against accepted ports and activations, prepares routing, scratch and compensation off the callback, and executes ordinary processors. Two uses of the same component need distinct instance identities and histories. A saved component preset is neither a routing document nor a checkpoint of a running plan.
 
-For a parallel dry/wet merge, align the faster branch to the slower one. If reactivation changes latency, prepare the replacement and matching compensation together. A failed preparation leaves the old plan usable; a successful switch must not mix new latency with old compensation. Retire displaced resources off audio. State explicitly whether histories reset, transfer or overlap. The [live merge fixture](design/validation.md#live-parallel-merge-in-a-direct-embedding) demonstrates a reset, not a gapless graph edit.
+Serial composition runs active stereo instances in order over prepared disjoint scratch and leaves each instance owned by the caller. For a parallel dry/wet merge, align the faster branch to the slower one. If reactivation changes latency, prepare the replacement and matching compensation together. A failed preparation leaves the old plan usable; a successful switch must not mix new latency with old compensation. Retire displaced resources off audio. State explicitly whether histories reset, transfer or overlap. The [live merge fixture](design/validation.md#live-parallel-merge-in-a-direct-embedding) demonstrates a reset, not a gapless graph edit.
 
 Offline and realtime drivers should be able to use the same processing description with separate mutable instances. The driver translates source positions into block-local offsets and supplies transport where known. Keep source time, processing position and latency-adjusted presentation distinct. Compare output for equivalent inputs, history and quality settings; a deliberate offline algorithm change needs its own reference. A seek requires a history policy such as replay or preroll, not just a new timestamp.
 
@@ -66,7 +66,7 @@ Safe buffers preserve exact in-place, disjoint, input-only, and output-only rela
 
 Process modes distinguish realtime, buffered realtime, and offline work. Offline can choose a more expensive deterministic algorithm, but must not depend on wall-clock task races. Random-access or multi-pass workflows may need a separate contract rather than distorting block processing.
 
-Detailed owners: [runtime](design/runtime.md), [component schema](design/component-schema.md), [audio I/O](design/audio-ports.md), and [buffers](design/process-buffers.md).
+Detailed owners: [runtime](design/runtime.md), [component schema](design/component-schema.md), [audio I/O](design/audio-ports.md), [buffers](design/process-buffers.md), and [serial composition](design/composition.md).
 
 ## Parameters, events, and state
 

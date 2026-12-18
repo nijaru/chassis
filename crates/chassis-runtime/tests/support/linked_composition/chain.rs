@@ -2,6 +2,7 @@
 use super::*;
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
+    composition::{SerialChain, StereoStage},
     controls::{ControlError, ControlValue},
     parameters::ParameterValue,
     runtime::{ActivateError, BoundComponent, LatencySamples, TailLength},
@@ -177,7 +178,7 @@ fn render_chain(mode: ProcessMode, blocks: &[usize]) -> [[f64; 16]; 2] {
             Stage::Delay(instance)
         }
     });
-    let [Stage::Gain(first), Stage::Delay(delay), Stage::Gain(_)] = &stages else {
+    let [Stage::Gain(first), Stage::Delay(delay), Stage::Gain(third)] = &mut stages else {
         unreachable!()
     };
     let trim = first.schema().parameter_index("trim").unwrap();
@@ -185,6 +186,12 @@ fn render_chain(mode: ProcessMode, blocks: &[usize]) -> [[f64; 16]; 2] {
     let TailLength::FiniteSamples(tail) = delay.active_tail().unwrap() else {
         panic!("needs a cutoff")
     };
+    let mut chain = SerialChain::new([
+        first as &mut dyn StereoStage<f64>,
+        delay as &mut dyn StereoStage<f64>,
+        third as &mut dyn StereoStage<f64>,
+    ])
+    .unwrap();
     let mut dry = DelayLines::new(latency);
     // 13 source frames, then silence. The last impulse must emerge on frame 15.
     let mut audio = [[0.0; 16]; 2];
@@ -210,15 +217,14 @@ fn render_chain(mode: ProcessMode, blocks: &[usize]) -> [[f64; 16]; 2] {
                 ParameterEventValue::Float(0.75),
             )
         });
-        for (index, stage) in stages.iter_mut().enumerate() {
-            let events = if index == 0 { event.as_slice() } else { &[] };
-            let context = context(mode, frames, events);
-            match stage {
-                Stage::Gain(gain) => gain.process_stereo_in_place(context, &mut wet),
-                Stage::Delay(delay) => delay.process_stereo_in_place(context, &mut wet),
-            }
+        let contexts = [
+            context(mode, frames, event.as_slice()),
+            context(mode, frames, &[]),
+            context(mode, frames, &[]),
+        ];
+        chain
+            .process(u32::try_from(frames).unwrap(), &contexts, &mut wet)
             .unwrap();
-        }
         for (wet, dry) in wet.into_iter().zip(aligned) {
             for (sample, aligned) in wet.iter_mut().zip(dry) {
                 *sample += aligned;
@@ -228,6 +234,7 @@ fn render_chain(mode: ProcessMode, blocks: &[usize]) -> [[f64; 16]; 2] {
         start = end;
     }
     assert_eq!(start, 13 + usize::try_from(tail).unwrap());
+    drop(chain);
     for (stage, expected) in stages.iter_mut().zip([0.75, 1.0, 0.25]) {
         let value = match stage {
             Stage::Gain(gain) => {
