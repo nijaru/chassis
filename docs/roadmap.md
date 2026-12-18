@@ -93,21 +93,23 @@ Completeness is relative to this declared boundary, not every future audio capab
 
 ## Phase 2 — foundations and composition
 
-Keep downstream integrations caller-owned. Maintain the qualified M4 surface rather than starting Phase 2 automatically. Use adoption feedback and repeated work in real consumers to choose the first SDK extraction. Require matching semantics and a reference check; a working application alone does not justify a shared API.
+Phase 2 is the active priority: make Chassis useful as a foundation for diverse audio software, not only single processors. Keep the qualified M4 surface working while extracting reusable DSP, composition and rendering. Design from concrete product-neutral workloads and keep product documents, timelines, transport policy and edit histories in applications.
 
 ### DSP and analysis
 
-1. Use one measurement in a batch analyzer and a streaming meter. Compare channel handling, reset, partial blocks, numeric limits and accumulated results against a reference. Keep accumulation independent of display cadence, files and component state.
-2. Review repeated buffer, time, gain and envelope operations in real consumers. Share operations with the same semantics, not merely similar names. For example, an explicit automation ramp and smoothing an abrupt control change have different jobs.
-3. Evaluate existing FFT, resampling, filtering and convolution libraries when a workload needs them. Check numerical accuracy, setup and callback costs, dependencies and distribution terms before choosing an integration.
+1. Provide runtime-independent operations for sample/time/level conversion, gain, envelopes, delay and common filtering on caller-owned buffers. Keep measurements usable in batch and streaming form. Start from the existing [measurement contract](design/measurement.md) and expand tests against independent numerical references.
+2. Evaluate established FFT, resampling and convolution crates where a concrete kernel needs them. Check numerical accuracy, setup and callback costs, dependencies and distribution terms before selecting an integration. Do not reimplement mature numerical infrastructure without a demonstrated reason.
+3. Share operations only when they have the same semantics. An explicit automation ramp and smoothing an abrupt control change remain different operations.
 
-**Exit for each utility:** it lives without a runtime dependency (initially in `chassis-dsp`), its numerical and allocation behavior is tested, and an independent use justifies maintenance. The [sample-peak and RMS meters](design/measurement.md) are the initial utilities.
+**Exit:** a caller can build an analyzer, effect, instrument, mixer or renderer from these foundations without adopting the component runtime or copying numerical/sample-handling code. Numerical and allocation behavior is tested, and each maintained utility serves an identified audio-software capability.
 
 ### Composition and rendering
 
-Start with a serial chain chosen at setup, then a parallel merge with unequal latency. Compare a direct offline render with a streaming caller or an internal plug-in chain. Include an instrument or event source before generalizing audio-only routing. Exercise sidechains, repeated instances, event timing, replacement failure, final short blocks and draining. Compare the simplest caller-owned routing with a reusable prepared plan.
+Start with a serial chain chosen at setup, then a parallel merge with unequal latency. Include routing of audio, events and controls across heterogeneous instance types, state isolation and failure recovery. Add an offline render driver that controls sample positions, latency trimming, final short blocks and draining without a device or wall clock. Expose the same processing description to a streaming caller where it need not pay for live editing, feedback or a thread pool.
 
-**Exit:** two callers share routing or rendering code without sharing project or transport policy. Check aligned impulses, timed edits, state isolation, failed reconfiguration and off-thread retirement. Qualify callback bounds independently of offline throughput. A static chain should not pay for live editing, feedback or a thread pool.
+Use direct runtime instances and CLAP-backed stages in the checks. Cover sidechains, repeated instances, timed edits, aligned impulses, replacement failure and off-thread retirement. Keep project structure, undo, transport presentation and media decoding outside composition.
+
+**Exit:** a product can compose installed components and render them offline or stream blocks without implementing its own routing, alignment and lifecycle bookkeeping. Callback bounds are qualified separately from offline throughput and project policy.
 
 ## Phase 3 — deployment and application services
 
