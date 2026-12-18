@@ -1,4 +1,4 @@
-//! Caller-owned parallel merge with an off-thread, latency-changing edit.
+//! Parallel merge replacement with an off-thread, latency-changing edit.
 
 use std::{
     sync::{
@@ -9,16 +9,20 @@ use std::{
     time::Duration,
 };
 
-use chassis_runtime::{audio::DEFAULT_EFFECT_CONFIGURATION, runtime::BoundComponent};
+use chassis_runtime::{
+    audio::DEFAULT_EFFECT_CONFIGURATION,
+    composition::parallel::{
+        StereoMergeAudio, StereoMergeError, StereoMergePlan, StereoMergeReturn,
+    },
+    parameters::ParameterValue,
+    runtime::{BoundComponent, LatencySamples, TailLength},
+};
 
+use super::chain::{Delay, DelayedGain};
 use super::*;
 
 const BLOCK: usize = FRAMES as usize;
 const WAIT: Duration = Duration::from_secs(10);
-
-// This fixture accepts only nonzero delays and resets both branch histories at
-// the swap. It tests alignment, not a seamless transition between old and new.
-use super::chain::{Delay, DelayLines, DelayedGain};
 
 #[derive(Default)]
 struct Destruction {
@@ -26,78 +30,63 @@ struct Destruction {
     elsewhere: AtomicUsize,
 }
 
-struct MergePlan<'a> {
-    revision: usize,
-    wet: InstanceRuntime<DelayedGain>,
-    endpoints: [(InputEndpoint, OutputEndpoint); 2],
-    dry: DelayLines,
+struct TrackedDelay<'a> {
+    latency: usize,
     destruction: &'a Destruction,
     control: thread::ThreadId,
 }
 
-impl<'a> MergePlan<'a> {
-    fn prepare(
-        revision: usize,
-        latency: usize,
-        destruction: &'a Destruction,
-        control: thread::ThreadId,
-    ) -> Box<Self> {
-        let effect = BoundComponent::new(Delay(latency)).unwrap();
-        let mut wet = effect.instantiate();
-        wet.activate(
-            &effect,
-            ProcessConfig::new(48_000.0, None, NonZeroU32::new(FRAMES).unwrap(), 0).unwrap(),
-            DEFAULT_EFFECT_CONFIGURATION,
-        )
-        .unwrap();
-        let input = wet.schema().audio_port_index(&MAIN_INPUT).unwrap();
-        let output = wet.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
-        let endpoints = [0, 1].map(|index| {
-            (
-                InputEndpoint::new(input, index),
-                OutputEndpoint::new(output, index),
-            )
-        });
-        let dry = DelayLines::new(wet.active_latency().unwrap().get() as usize);
-        Box::new(Self {
-            revision,
-            wet,
-            endpoints,
-            dry,
-            destruction,
-            control,
-        })
+struct TrackedDelayedGain<'a> {
+    inner: DelayedGain,
+    destruction: &'a Destruction,
+    control: thread::ThreadId,
+}
+
+impl<'a> Component for TrackedDelay<'a> {
+    type Processor = TrackedDelayedGain<'a>;
+    type ActivationError = &'static str;
+
+    fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
+        Delay(self.latency).schema()
     }
 
-    fn mix(&mut self, mut dry: [[f64; BLOCK]; 2], mut wet: [[f64; BLOCK]; 2]) -> [[f64; BLOCK]; 2] {
-        let [left, right] = &mut wet;
-        let mut channels = [(0, left), (1, right)].map(|(index, samples)| {
-            let (input, output) = self.endpoints[index];
-            ChannelBuffer::in_place(input, output, samples, FRAMES).unwrap()
-        });
-        self.wet
-            .process(
-                FRAMES,
-                ProcessContext::new(
-                    ProcessMode::Realtime,
-                    &TransportSnapshot::UNKNOWN,
-                    ParameterEvents::new(&[], FRAMES, 0).unwrap(),
-                ),
-                &mut channels,
-            )
-            .unwrap();
-        for (index, (dry, wet)) in dry.iter_mut().zip(wet).enumerate() {
-            self.dry.delay(index, dry);
-            for (sample, wet) in dry.iter_mut().zip(wet) {
-                *sample += wet;
-            }
-        }
-        self.dry.advance(BLOCK);
-        dry
+    fn activate(
+        &self,
+        config: &ActivationConfig<'_>,
+        parameters: &ParameterStore,
+        state: &[StateEntry],
+    ) -> Result<Self::Processor, Self::ActivationError> {
+        Delay(self.latency)
+            .activate(config, parameters, state)
+            .map(|inner| TrackedDelayedGain {
+                inner,
+                destruction: self.destruction,
+                control: self.control,
+            })
     }
 }
 
-impl Drop for MergePlan<'_> {
+impl Processor for TrackedDelayedGain<'_> {
+    fn latency(&self) -> LatencySamples {
+        self.inner.latency()
+    }
+
+    fn tail(&self) -> TailLength {
+        self.inner.tail()
+    }
+
+    fn reset(&mut self) {
+        self.inner.reset();
+    }
+}
+
+impl Process<f64> for TrackedDelayedGain<'_> {
+    fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
+        self.inner.process(block)
+    }
+}
+
+impl Drop for TrackedDelayedGain<'_> {
     fn drop(&mut self) {
         let count = if thread::current().id() == self.control {
             &self.destruction.control
@@ -108,17 +97,60 @@ impl Drop for MergePlan<'_> {
     }
 }
 
+fn prepare(
+    revision: u64,
+    latency: usize,
+    initial_trim: f64,
+    destruction: &Destruction,
+    control: thread::ThreadId,
+) -> Box<StereoMergePlan<TrackedDelayedGain<'_>, f64>> {
+    let effect = BoundComponent::new(TrackedDelay {
+        latency,
+        destruction,
+        control,
+    })
+    .unwrap();
+    let mut wet = effect.instantiate();
+    wet.parameters_mut()
+        .set("trim", ParameterValue::Float(initial_trim))
+        .unwrap();
+    wet.activate(
+        &effect,
+        ProcessConfig::new(48_000.0, None, NonZeroU32::new(FRAMES).unwrap(), 1).unwrap(),
+        DEFAULT_EFFECT_CONFIGURATION,
+    )
+    .unwrap();
+    StereoMergePlan::new(revision, wet).unwrap()
+}
+
 #[test]
+fn merge_rejects_an_active_sidechain_runtime() {
+    let (linked, _) = active();
+    assert!(matches!(
+        StereoMergePlan::<LinkedProcessor, f64>::new(9, linked),
+        Err(StereoMergeError::NotStereo)
+    ));
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
 fn late_plan_keeps_old_alignment_then_both_branches_change_together() {
     let destruction = Destruction::default();
     let control = thread::current().id();
-    let initial = MergePlan::prepare(0, 1, &destruction, control);
-    let (mut publish, mut ready) = rtrb::RingBuffer::<Box<MergePlan<'_>>>::new(1);
-    let (mut retire, mut retired) = rtrb::RingBuffer::new(1);
+    let initial = prepare(0, 1, 0.5, &destruction, control);
+    let (mut merge, mut publisher) = StereoMergeAudio::connect(initial).unwrap();
+    let trim = BoundComponent::new(TrackedDelay {
+        latency: 1,
+        destruction: &destruction,
+        control,
+    })
+    .unwrap()
+    .schema()
+    .parameter_index("trim")
+    .unwrap();
     let (step, next_block) = sync_channel(1);
     let (result, output) = sync_channel(1);
     let (unblock, finish_late) = sync_channel(1);
-    let (mut gain, ports) = active();
 
     // Binary fractions and two distinct channels give a bit-exact oracle.
     let left: [f64; 4 * BLOCK] =
@@ -127,50 +159,37 @@ fn late_plan_keeps_old_alignment_then_both_branches_change_together() {
     let timed = [(3, 0.25), (5, 0.75), (2, 0.125), (4, 0.625)];
     thread::scope(|scope| {
         let witness = &destruction;
+        let late_ticket = publisher.begin_preparation().unwrap();
         let late = scope.spawn(move || {
             finish_late.recv_timeout(WAIT).unwrap();
-            MergePlan::prepare(1, 3, witness, control)
+            prepare(late_ticket.revision(), 3, 0.75, witness, control)
         });
         let audio = scope.spawn(move || {
-            let mut plan = initial;
-            let trim = gain.parameters().float_parameter("trim").unwrap().index();
             for (block, (offset, value)) in timed.into_iter().enumerate() {
                 next_block.recv_timeout(WAIT).unwrap();
                 let range = block * BLOCK..(block + 1) * BLOCK;
-                let dry: [[f64; BLOCK]; 2] = [
+                let mut mixed: [[f64; BLOCK]; 2] = [
                     left[range.clone()].try_into().unwrap(),
                     right[range].try_into().unwrap(),
                 ];
-                let mut wet = [[0.0; BLOCK]; 2];
-                let silence = [0.0; BLOCK];
-                let heap = HeapProbe::start();
-                // Only control submits a current plan, and it needs the single
-                // returned credit before submitting again. Both branches are
-                // part of the same plan, so the callback can't see mixed latency.
-                if let Ok(replacement) = ready.pop() {
-                    assert!(
-                        retire
-                            .push(std::mem::replace(&mut plan, replacement))
-                            .is_ok()
-                    );
-                }
-                let [left_out, right_out] = &mut wet;
-                render(
-                    &mut gain,
-                    ports,
-                    [&dry[0], &dry[1], &silence, &silence],
-                    [left_out, right_out],
-                    &[ParameterEvent::set(
-                        offset,
-                        trim,
-                        ParameterEventValue::Float(value),
-                    )],
+                let event = [ParameterEvent::set(
+                    offset,
+                    trim,
+                    ParameterEventValue::Float(value),
+                )];
+                let context = ProcessContext::new(
+                    ProcessMode::Realtime,
+                    &TransportSnapshot::UNKNOWN,
+                    ParameterEvents::new(&event, FRAMES, 1).unwrap(),
                 );
-                let mixed = plan.mix(dry, wet);
+                let heap = HeapProbe::start();
+                // Both branches and compensation belong to one plan, so the
+                // callback cannot observe new latency with old compensation.
+                merge.process(FRAMES, context, &mut mixed).unwrap();
                 heap.assert_empty();
-                result.send((plan.revision, mixed)).unwrap();
+                result.send((merge.revision(), mixed)).unwrap();
             }
-            (gain, plan, ready, retire) // The audio thread must not reclaim their storage.
+            merge // The audio thread must not reclaim plan storage.
         });
         let check_block = |block: usize, revision, latency, first_frame: usize| {
             step.send(()).unwrap();
@@ -197,20 +216,26 @@ fn late_plan_keeps_old_alignment_then_both_branches_change_together() {
         };
         check_block(0, 0, 1, 0);
         check_block(1, 0, 1, 0); // Editing while the first preparation is blocked.
-        assert!(retired.pop().is_err());
-        let latest = MergePlan::prepare(2, 2, &destruction, control);
-        let latest_revision = latest.revision;
-        assert!(publish.push(latest).is_ok());
-        check_block(2, 2, 2, 2 * BLOCK);
+        assert!(publisher.take_return().is_none());
+        let latest_ticket = publisher.begin_preparation().unwrap();
+        let latest = prepare(latest_ticket.revision(), 2, 0.75, &destruction, control);
+        let latest_revision = latest.revision();
+        publisher.try_publish(latest_ticket, latest).unwrap();
+        check_block(2, latest_revision, 2, 2 * BLOCK);
         unblock.send(()).unwrap();
         let stale = late.join().unwrap();
-        assert!(stale.revision < latest_revision);
-        drop(stale); // Caller rejects a result superseded while its worker ran.
+        let rejected = publisher.try_publish(late_ticket, stale).unwrap_err();
+        assert_eq!(rejected.reason, StereoMergeError::Stale);
+        assert!(rejected.plan.revision() < latest_revision);
+        drop(rejected.plan); // Caller rejects a result superseded while its worker ran.
         assert_eq!(destruction.control.load(Ordering::Relaxed), 1);
-        let previous = retired.pop().unwrap();
-        assert_eq!(previous.revision, 0);
+        let Some(StereoMergeReturn::Retired(previous)) = publisher.take_return() else {
+            panic!("replacement must return the displaced plan");
+        };
+        assert_eq!(previous.revision(), 0);
         drop(previous);
-        check_block(3, 2, 2, 2 * BLOCK);
+        assert_eq!(destruction.control.load(Ordering::Relaxed), 2);
+        check_block(3, latest_revision, 2, 2 * BLOCK);
         drop(audio.join().unwrap());
     });
     assert_eq!(destruction.control.load(Ordering::Relaxed), 3);

@@ -1,0 +1,330 @@
+//! Public stereo merge publication, rejection and dry-compensation checks.
+
+#![cfg(feature = "shared-preparation")]
+
+use std::{convert::Infallible, num::NonZeroU32};
+
+use chassis_runtime::{
+    audio::DEFAULT_EFFECT_CONFIGURATION,
+    automation::{ParameterEvent, ParameterEventValue, ParameterEvents},
+    buffer::ChannelBuffer,
+    composition::parallel::{
+        StereoMergeAudio, StereoMergeError, StereoMergePlan, StereoMergeReturn,
+    },
+    parameters::{
+        FloatParameter, ParameterDescriptor, ParameterIndex, ParameterStore, ParameterValue,
+    },
+    process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
+    runtime::{BoundComponent, Component, LatencySamples, Process, ProcessError, Processor},
+    schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
+    state::StateEntry,
+    transport::TransportSnapshot,
+};
+
+struct Gain {
+    latency: u32,
+}
+
+struct GainProcessor {
+    gain: FloatParameter,
+    latency: LatencySamples,
+}
+
+impl Component for Gain {
+    type Processor = GainProcessor;
+    type ActivationError = Infallible;
+
+    fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
+        ComponentSchema::stereo_effect_with_state(
+            ComponentId::new("test.parallel-gain").unwrap(),
+            StateSchemaVersion::new(1),
+            vec![ParameterDescriptor::float("gain", "Gain", 0.0, 1.0, 1.0).unwrap()],
+        )
+    }
+
+    fn activate(
+        &self,
+        _: &ActivationConfig<'_>,
+        parameters: &ParameterStore,
+        _: &[StateEntry],
+    ) -> Result<GainProcessor, Infallible> {
+        Ok(GainProcessor {
+            gain: parameters.float_parameter("gain").unwrap(),
+            latency: LatencySamples::new(self.latency),
+        })
+    }
+}
+
+impl Processor for GainProcessor {
+    fn latency(&self) -> LatencySamples {
+        self.latency
+    }
+}
+
+impl Process<f64> for GainProcessor {
+    fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
+        let gain = self.gain.cursor(block)?;
+        block.try_for_each_channel(|mut channel| {
+            let mut gain = gain.clone();
+            channel.try_map_samples(|frame, sample| Ok(sample * gain.value_at(frame)?))
+        })
+    }
+}
+
+fn config(maximum: u32) -> ProcessConfig {
+    ProcessConfig::new(48_000.0, None, NonZeroU32::new(maximum).unwrap(), 1).unwrap()
+}
+
+fn prepare(
+    revision: u64,
+    latency: u32,
+    gain: f64,
+    maximum: u32,
+) -> Box<StereoMergePlan<GainProcessor, f64>> {
+    let component = BoundComponent::new(Gain { latency }).unwrap();
+    let mut wet = component.instantiate();
+    wet.parameters_mut()
+        .set("gain", ParameterValue::Float(gain))
+        .unwrap();
+    wet.activate(&component, config(maximum), DEFAULT_EFFECT_CONFIGURATION)
+        .unwrap();
+    StereoMergePlan::new(revision, wet).unwrap()
+}
+
+fn context(frames: u32, events: &[ParameterEvent]) -> ProcessContext<'_> {
+    ProcessContext::new(
+        ProcessMode::Offline,
+        &TransportSnapshot::UNKNOWN,
+        ParameterEvents::new(events, frames, 1).unwrap(),
+    )
+}
+
+fn assert_bits<const N: usize>(actual: [[f64; N]; 2], expected: [[f64; N]; 2]) {
+    assert_eq!(
+        actual.map(|channel| channel.map(f64::to_bits)),
+        expected.map(|channel| channel.map(f64::to_bits))
+    );
+}
+
+#[test]
+fn incompatible_and_stale_publications_preserve_the_live_plan() {
+    let (mut merge, mut publisher) = StereoMergeAudio::connect(prepare(0, 0, 0.5, 8)).unwrap();
+    let mut audio = [[1.0; 4]; 2];
+    merge.process(4, context(4, &[]), &mut audio).unwrap();
+    assert_bits(audio, [[1.5; 4]; 2]);
+
+    let first = publisher.begin_preparation().unwrap();
+    let incompatible = prepare(first.revision(), 0, 0.25, 4);
+    let rejected = publisher.try_publish(first, incompatible).unwrap_err();
+    assert_eq!(rejected.reason, StereoMergeError::Incompatible);
+    assert_eq!(rejected.plan.revision(), first.revision());
+    drop(rejected.plan);
+    assert_eq!(merge.revision(), 0);
+
+    let compatible = prepare(first.revision(), 0, 0.25, 8);
+    publisher.try_publish(first, compatible).unwrap();
+    let second = prepare(first.revision(), 0, 0.9, 8);
+    let busy = publisher.try_publish(first, second).unwrap_err();
+    assert_eq!(busy.reason, StereoMergeError::Busy);
+    drop(busy.plan);
+
+    let mut audio = [[1.0; 4]; 2];
+    merge.process(4, context(4, &[]), &mut audio).unwrap();
+    assert_eq!(merge.revision(), first.revision());
+    assert_bits(audio, [[1.25; 4]; 2]);
+    let Some(StereoMergeReturn::Retired(previous)) = publisher.take_return() else {
+        panic!("adoption must return the displaced plan");
+    };
+    assert_eq!(previous.revision(), 0);
+    drop(previous);
+
+    let stale_ticket = publisher.begin_preparation().unwrap();
+    let current_ticket = publisher.begin_preparation().unwrap();
+    let stale = prepare(stale_ticket.revision(), 0, 0.4, 8);
+    let rejected = publisher.try_publish(stale_ticket, stale).unwrap_err();
+    assert_eq!(rejected.reason, StereoMergeError::Stale);
+    drop(rejected.plan);
+    assert_eq!(merge.revision(), first.revision());
+
+    let current = prepare(current_ticket.revision(), 0, 0.75, 8);
+    publisher.try_publish(current_ticket, current).unwrap();
+    let mut audio = [[1.0; 4]; 2];
+    merge.process(4, context(4, &[]), &mut audio).unwrap();
+    assert_eq!(merge.revision(), current_ticket.revision());
+    assert_bits(audio, [[1.75; 4]; 2]);
+    assert!(publisher.take_return().is_some());
+}
+
+#[test]
+fn superseded_audio_handoff_returns_the_unadopted_plan() {
+    let (mut merge, mut publisher) = StereoMergeAudio::connect(prepare(0, 0, 0.5, 8)).unwrap();
+    let first = publisher.begin_preparation().unwrap();
+    publisher
+        .try_publish(first, prepare(first.revision(), 0, 0.25, 8))
+        .unwrap();
+    let current = publisher.begin_preparation().unwrap();
+
+    let mut audio = [[1.0; 4]; 2];
+    merge.process(4, context(4, &[]), &mut audio).unwrap();
+    assert_eq!(merge.revision(), 0);
+    assert_bits(audio, [[1.5; 4]; 2]);
+    let Some(StereoMergeReturn::Unadopted(plan)) = publisher.take_return() else {
+        panic!("stale queued plan must return unadopted");
+    };
+    assert_eq!(plan.revision(), first.revision());
+    drop(plan);
+
+    publisher
+        .try_publish(current, prepare(current.revision(), 0, 0.75, 8))
+        .unwrap();
+    let mut audio = [[1.0; 4]; 2];
+    merge.process(4, context(4, &[]), &mut audio).unwrap();
+    assert_eq!(merge.revision(), current.revision());
+    assert_bits(audio, [[1.75; 4]; 2]);
+}
+
+#[test]
+fn wet_rejection_preserves_audio_and_dry_compensation_position() {
+    let (mut merge, _publisher) = StereoMergeAudio::connect(prepare(0, 2, 0.5, 4)).unwrap();
+    let bad = [ParameterEvent::set(
+        0,
+        ParameterIndex::new(0),
+        ParameterEventValue::Float(2.0),
+    )];
+    let mut rejected_audio = [[7.0; 4]; 2];
+    let error = merge.process(4, context(4, &bad), &mut rejected_audio);
+    assert!(matches!(error, Err(StereoMergeError::Wet(_))));
+    assert_bits(rejected_audio, [[7.0; 4]; 2]);
+
+    let mut audio = [[1.0; 4]; 2];
+    merge.process(4, context(4, &[]), &mut audio).unwrap();
+    assert_bits(audio, [[0.5, 0.5, 1.5, 1.5]; 2]);
+
+    let mut next = [[1.0; 4]; 2];
+    merge.process(4, context(4, &[]), &mut next).unwrap();
+    assert_bits(next, [[1.5; 4]; 2]);
+
+    let mut wrong_length = [[1.0; 3]; 2];
+    assert!(matches!(
+        merge.process(4, context(4, &[]), &mut wrong_length),
+        Err(StereoMergeError::AudioLengthMismatch { channel: 0, .. })
+    ));
+}
+
+struct Delay(usize);
+struct DelayProcessor {
+    lines: [Vec<f64>; 2],
+    position: usize,
+}
+
+impl Component for Delay {
+    type Processor = DelayProcessor;
+    type ActivationError = Infallible;
+
+    fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
+        ComponentSchema::stereo_effect_with_state(
+            ComponentId::new("test.parallel-delay").unwrap(),
+            StateSchemaVersion::new(1),
+            Vec::new(),
+        )
+    }
+
+    fn activate(
+        &self,
+        _: &ActivationConfig<'_>,
+        _: &ParameterStore,
+        _: &[StateEntry],
+    ) -> Result<DelayProcessor, Infallible> {
+        Ok(DelayProcessor {
+            lines: [vec![0.0; self.0], vec![0.0; self.0]],
+            position: 0,
+        })
+    }
+}
+
+impl Processor for DelayProcessor {
+    fn latency(&self) -> LatencySamples {
+        LatencySamples::new(u32::try_from(self.lines[0].len()).unwrap())
+    }
+
+    fn reset(&mut self) {
+        for line in &mut self.lines {
+            line.fill(0.0);
+        }
+        self.position = 0;
+    }
+}
+
+impl Process<f64> for DelayProcessor {
+    fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
+        block.for_each_channel(|channel| {
+            let (index, samples) = match channel {
+                ChannelBuffer::Separate {
+                    input_samples,
+                    output,
+                    output_samples,
+                    ..
+                } => {
+                    output_samples.copy_from_slice(input_samples);
+                    (output.channel() as usize, output_samples)
+                }
+                ChannelBuffer::InPlace {
+                    output, samples, ..
+                } => (output.channel() as usize, samples),
+                _ => return,
+            };
+            let line = &mut self.lines[index];
+            for (frame, sample) in samples.iter_mut().enumerate() {
+                let position = (self.position + frame) % line.len();
+                std::mem::swap(sample, &mut line[position]);
+            }
+        });
+        self.position = (self.position + block.frame_count() as usize) % self.lines[0].len();
+        Ok(())
+    }
+}
+
+fn render_merge(mode: ProcessMode, blocks: &[usize]) -> [[f64; 16]; 2] {
+    let component = BoundComponent::new(Delay(3)).unwrap();
+    let mut wet = component.instantiate();
+    wet.activate(&component, config(8), DEFAULT_EFFECT_CONFIGURATION)
+        .unwrap();
+    let mut plan = StereoMergePlan::new(0, wet).unwrap();
+    let mut source = [[0.0; 16]; 2];
+    source[0][0] = 1.0;
+    source[0][3] = 0.5;
+    source[0][12] = 1.0;
+    source[1][4] = -1.0;
+    let mut start = 0;
+    for &frames in blocks {
+        let end = start + frames;
+        let mut block = [
+            source[0][start..end].to_vec(),
+            source[1][start..end].to_vec(),
+        ];
+        let ctx = ProcessContext::new(
+            mode,
+            &TransportSnapshot::UNKNOWN,
+            ParameterEvents::new(&[], u32::try_from(frames).unwrap(), 1).unwrap(),
+        );
+        plan.process(u32::try_from(frames).unwrap(), ctx, &mut block)
+            .unwrap();
+        source[0][start..end].copy_from_slice(&block[0]);
+        source[1][start..end].copy_from_slice(&block[1]);
+        start = end;
+    }
+    source
+}
+
+#[test]
+fn offline_and_callback_merges_match_with_impulses_and_short_blocks() {
+    let offline = render_merge(ProcessMode::Offline, &[8, 8]);
+    let callback = render_merge(ProcessMode::Realtime, &[4, 6, 5, 1]);
+    assert_bits(offline, callback);
+    let mut expected = [[0.0; 16]; 2];
+    expected[0][3] = 2.0;
+    expected[0][6] = 1.0;
+    expected[0][15] = 2.0;
+    expected[1][7] = -2.0;
+    assert_bits(offline, expected);
+}

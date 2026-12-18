@@ -1,22 +1,23 @@
-# Current task — parallel merge and latency compensation
+# Current task — event and control routing
 
-Implement [step 2 of composition and rendering](roadmap.md#active-milestone--composition-and-rendering). The [serial path](design/composition.md) now handles ordered stages. Callers still implement parallel dry/wet routing, latency alignment and prepared replacement in the [live latency fixture](../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs).
+Implement [step 3 of composition and rendering](roadmap.md#active-milestone--composition-and-rendering). The [serial path](design/composition.md) requires callers to build one process context per stage, and it accepts only main stereo ports. The caller still decides which repeated instance receives a control and how a sidechain or other input reaches a processor.
 
-## Start from the working caller
+## Start from the working callers
 
-Read the [composition contract](design/composition.md), [architecture composition](architecture.md#composition-and-execution), and [runtime services](design/runtime-services.md). The fixture prepares a `MergePlan` off the callback, publishes a complete plan, compensates the dry path for the wet latency, and retires displaced plans off audio. Its delayed branch is reset on replacement; this is alignment and publication, not a seamless graph edit.
+Read [architecture: parameters, events and state](architecture.md#parameters-events-and-state), the [event contract](design/events-transport.md), the [serial composition contract](design/composition.md), and the per-stage contexts in the [stereo chain fixture](../crates/chassis-runtime/tests/support/linked_composition/chain.rs). Identify repeated component instances with independent parameter state, note/midi sources and sidechain inputs already supported by the runtime.
 
 ## Implement and verify
 
-- Add an optional public path for one stereo dry branch and one stereo processed branch of ordinary runtime instances. The prepared merge owns the wet branch's instance, dry latency compensation and any scratch. Validate unequal branch latency and stereo main I/O before publication. Keep serial-only and single-instance callers unaffected.
-- Prepare a complete replacement with fresh branch histories, matching compensation and an explicit revision off the callback. Publish it over a bounded single-producer/single-consumer handoff. The callback adopts at most one whole plan. A failed or stale preparation cannot replace the live plan or mix latency and compensation from different revisions. The callback hands displaced storage to the caller for off-audio destruction; it must not drop the last owner.
-- Keep the independent timed dry/wet oracle. Drive the same public merge offline and in callback mode with unequal latency and short final blocks. Exercise a failed replacement, an edit while preparation is blocked, a superseded worker result, sample-aligned impulses and two consecutive blocks after a switch. Document that histories reset and that this does not prove concurrent live reconciliation or continuous history.
-- Measure callback allocation/deallocation, stack/work bounds and off-audio destruction. Record the public contract and exact checks in [composition](design/composition.md).
+- Add an optional setup-prepared route description that maps source parameter streams to explicit instance targets and maps event sources to explicit destination capabilities. The caller keeps instance ownership and can use the route without adopting a project model, clock or scheduler. Route limits are explicit and prepared before processing.
+- Route timed controls to two instances of the same component independently. Preserve source offsets and ordering; do not broadcast by matching parameter indices or merge independent streams into a fabricated total order. Exercise an event source to an instrument input and preserve note identity, offsets and bounded output ordering through the caller's sink.
+- Support an explicit caller sidechain route into an active stage that requires it before generalizing arbitrary port connections. Reject a missing, duplicate, inactive, unsupported or over-capacity route at setup or before any stage advances. Keep main serial routing and existing single-instance use unchanged.
+- Exercise successful and rejected routes offline and in callback mode. Measure allocation/deallocation and bounded work for routing, event collection and sink delivery. Reuse the independent audio oracle and test repetition counts and event-capacity limits.
 
-Reproduce the reference before changing it:
+Reproduce the current references before changing them:
 
 ```sh
 cargo test --locked -p chassis-runtime --all-features --test realtime_alloc linked_composition
+cargo test --locked -p chassis-runtime --test serial_chain
 ```
 
-**Done when** the fixture uses the public merge for its wet branch, dry compensation and plan handoff; its old/new latency oracle and destruction checks pass through that path; and callback work is bounded without allocation or last-owner reclamation. Record the checks and advance this file to event and control routing. Keep general graphs, scheduling, editing timelines, render drivers and plug-in hosting out of this slice.
+**Done when** a working caller uses the public routes instead of manually indexing every stage context or wiring the sidechain port, destination isolation and event ordering are covered by regression tests, rejected routes do not partially advance processing, and callback bounds are verified. Record the public contract and exact checks in [composition](design/composition.md), then advance this file to sequential rendering. Keep arbitrary graph topology, device transport, editable timeline routing and plug-in hosting out of this slice.

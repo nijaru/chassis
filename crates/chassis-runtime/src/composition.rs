@@ -3,6 +3,9 @@
 //! Composition borrows caller-owned instances. It does not own component state,
 //! create instances, or impose a graph or render timeline.
 
+#[cfg(feature = "shared-preparation")]
+pub mod parallel;
+
 use core::{fmt, num::NonZeroU32};
 
 use crate::{

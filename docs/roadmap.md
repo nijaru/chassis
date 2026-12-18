@@ -6,17 +6,17 @@ Build a modular Rust SDK for audio software. A developer should be able to use a
 
 The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct embedding and CLAP export at `90dd4b6`. Keep those workflows working as the pre-alpha APIs evolve. [Sample measurements](design/measurement.md) also work independently. Neither a stability declaration nor a broader DSP catalog is needed to continue development.
 
-The [serial stereo path](design/composition.md) now provides reusable stage routing and setup-prepared scratch while callers retain instance ownership and independent state. It is pre-alpha and outside the M4 baseline. **The caller still implements parallel routing, latency alignment and block scheduling.** Moving that repeated work into optional SDK code is the active milestone.
+The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch and a parallel dry/wet merge whose replacement includes matched latency compensation. They are outside the M4 baseline. **The caller still maps event and control streams to instances and routes sidechains and other ports.** Moving that repeated work into optional SDK code is the active milestone.
 
 ## Active milestone — composition and rendering
 
-Step 1 is implemented. Step 2 is the [current task](next-runtime-slice.md). Each step should leave a usable public path and a reference check for the next step.
+Steps 1 and 2 are implemented. Step 3 is the [current task](next-runtime-slice.md). Each step should leave a usable public path and a reference check for the next step.
 
 | Step | What the SDK should do | How to tell it works |
 | --- | --- | --- |
 | 1. Serial processing — done | Prepare a chain at setup and run it on caller-owned blocks. Keep each instance’s state and history separate. | [`SerialChain`](design/composition.md) is used by the chain fixture and example. Offline and callback callers share routing code; timed edits, short blocks and no callback allocation are checked. |
-| 2. Parallel paths — next | Split and merge audio, compensate unequal latency and prepare replacements off the callback. | Impulses align. Failed preparation preserves the old path; successful replacement switches compensation with the plan and retires resources off audio. |
-| 3. Event and control routing | Route timed controls to repeated instances and events from a source to an instrument. Exercise a sidechain before generalizing port routing. | Preserve sample offsets, ordering and identity. Test unsupported routes and explicit capacity failures. |
+| 2. Parallel paths — done | Split and merge audio, compensate unequal latency and prepare replacements off the callback. | [`StereoMergePlan`](design/composition.md#parallel-stereo-merge) swaps matched branches and compensation atomically. Impulses, stale and failed publications, two post-switch blocks, callback allocation and off-audio retirement are checked. |
+| 3. Event and control routing — next | Route timed controls to repeated instances and events from a source to an instrument. Exercise a sidechain before generalizing port routing. | Preserve sample offsets, ordering and identity. Test unsupported routes and explicit capacity failures. |
 | 4. Sequential rendering | Drive one instance or a prepared chain from buffers. Translate positions, handle the last block and drain according to caller limits. | Equivalent block partitions produce the expected audio, length and final state. Cover latency trimming, cancellation and bounded handling of infinite tails without a device or wall clock. |
 
 **Milestone exit:** an application can render and stream the same processing description with independent instances, without duplicating routing or compensation. Demonstrate this through public APIs. Verify callback work and reclamation separately from offline correctness. Keep timeline, edit history, transport policy and render choices with the caller.
