@@ -92,3 +92,128 @@ where
     meter.observe(samples);
     meter.peak()
 }
+
+/// Streaming root-mean-square (RMS) meter.
+///
+/// RMS is computed across every observed sample without distinguishing channels
+/// or frames. Keep one meter per channel for channel-specific measurements.
+/// Empty input has RMS `0.0`. Squared samples and the sample count are accumulated as `f64`, with
+/// compensated summation for the squares, after exact `f32` widening. Observing
+/// arbitrary partial blocks in order produces the same result as [`rms`] over
+/// the concatenated samples.
+///
+/// Any NaN sample makes [`rms`](Self::rms) return NaN until [`reset`](Self::reset)
+/// is called. Otherwise any infinite sample makes the result infinite. The meter
+/// performs no allocation and is not loudness or true-peak measurement.
+///
+/// ```
+/// use chassis_dsp::meter::{RmsMeter, rms};
+///
+/// let block = [0.5f32, -0.5];
+/// assert!((rms(&block) - 0.5).abs() < 1e-12);
+///
+/// let mut meter = RmsMeter::new();
+/// meter.observe(&block[..1]);
+/// meter.observe(&block[1..]);
+/// assert_eq!(meter.rms(), rms(&block));
+/// meter.reset();
+/// assert_eq!(meter.rms(), 0.0);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RmsMeter {
+    sum_squares: f64,
+    compensation: f64,
+    count: f64,
+    nan_seen: bool,
+    infinite_seen: bool,
+}
+
+impl RmsMeter {
+    /// Construct a meter with no samples observed.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            sum_squares: 0.0,
+            compensation: 0.0,
+            count: 0.0,
+            nan_seen: false,
+            infinite_seen: false,
+        }
+    }
+
+    /// Discard accumulated energy, count and non-finite state.
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    /// Observe one f64 sample.
+    pub fn observe_sample(&mut self, sample: f64) {
+        if sample.is_nan() {
+            self.nan_seen = true;
+            return;
+        }
+        if self.nan_seen {
+            return;
+        }
+        if sample.is_infinite() {
+            self.infinite_seen = true;
+            return;
+        }
+        if self.infinite_seen {
+            return;
+        }
+
+        let square = sample * sample;
+        let total = self.sum_squares + square;
+        if self.sum_squares >= square {
+            self.compensation += (self.sum_squares - total) + square;
+        } else {
+            self.compensation += (square - total) + self.sum_squares;
+        }
+        self.sum_squares = total;
+        self.count += 1.0;
+    }
+
+    /// Observe every sample in a block.
+    ///
+    /// `f32` and `f64` inputs are supported. Partial blocks may be observed in
+    /// sequence and are equivalent to [`rms`] over the concatenated samples.
+    pub fn observe<S>(&mut self, samples: &[S])
+    where
+        S: Copy + Into<f64>,
+    {
+        for sample in samples {
+            self.observe_sample((*sample).into());
+        }
+    }
+
+    /// Return the RMS value, `0.0` when empty, or NaN after a NaN input.
+    #[must_use]
+    pub fn rms(&self) -> f64 {
+        if self.nan_seen {
+            return f64::NAN;
+        }
+        if self.infinite_seen {
+            return f64::INFINITY;
+        }
+        if self.count > 0.0 {
+            ((self.sum_squares + self.compensation) / self.count).sqrt()
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Measure the root-mean-square value of one block.
+///
+/// Returns `0.0` for an empty slice. Precision, non-finite and accumulation
+/// semantics match [`RmsMeter`].
+#[must_use]
+pub fn rms<S>(samples: &[S]) -> f64
+where
+    S: Copy + Into<f64>,
+{
+    let mut meter = RmsMeter::new();
+    meter.observe(samples);
+    meter.rms()
+}

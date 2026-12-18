@@ -48,7 +48,7 @@ The [authoring guide](docs/design/authoring-api.md) explains which work belongs 
 
 | Crate | Purpose |
 | --- | --- |
-| [chassis-dsp](crates/chassis-dsp) | Component-independent measurement and DSP foundations, starting with streaming sample peak |
+| [chassis-dsp](crates/chassis-dsp) | Component-independent measurement and DSP foundations, including streaming sample peak and RMS |
 | [chassis-runtime](crates/chassis-runtime) | Format-independent lifecycle, audio/event ports, process buffers, parameters, automation, state, and realtime communication contracts |
 | [chassis-clap](crates/chassis-clap) | CLAP deployment through Clack; mapped audio and coherent parameter/custom-state projection |
 | [clap-conformance](examples/clap-conformance) | One DSP library used in direct embedding and a CLAP export for parameter, automation, and state checks |

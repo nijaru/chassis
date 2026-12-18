@@ -15,3 +15,12 @@ Measurements operate on caller-owned samples in [`chassis-dsp`](../../crates/cha
 - **Exclusions:** sample peak is not inter-sample true peak, loudness, RMS or a channel-layout operation. Decibel conversion and display cadence belong to the caller.
 
 `cargo test -p chassis-dsp --locked` runs the independent value, padding/partition, reset, precision and non-finite checks.
+
+## RMS
+
+`chassis_dsp::meter::rms` measures one block; `RmsMeter` accumulates across blocks with no allocation.
+
+- **Value:** square root of the mean squared sample value. Empty input returns `0.0`. RMS is computed over all observed samples, not separately per channel.
+- **Accumulation:** exactly widened samples are squared and accumulated in `f64` using compensated (Neumaier) summation; the sample count is held in `f64`. Observing arbitrary partial blocks in order matches `rms` over the concatenated samples.
+- **Non-finite input:** NaN poisons the result until `reset`, even after an infinity; otherwise any infinity makes the result infinite. `reset` clears energy, count and non-finite state.
+- **Exclusions:** RMS is not loudness (for example LUFS), frequency weighting or an envelope follower. Window length and time constants belong to the caller.

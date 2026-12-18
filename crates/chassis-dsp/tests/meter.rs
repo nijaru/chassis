@@ -5,7 +5,7 @@
     reason = "inputs use exact binary values or widened f32"
 )]
 
-use chassis_dsp::meter::{PeakMeter, sample_peak};
+use chassis_dsp::meter::{PeakMeter, RmsMeter, rms, sample_peak};
 
 #[test]
 fn batch_and_streaming_match_expected_values_across_partitions() {
@@ -62,4 +62,51 @@ fn non_finite_inputs_are_observable() {
 
     meter.reset();
     assert_eq!(meter.peak(), 0.0);
+}
+
+#[test]
+fn rms_matches_expected_values_across_partitions() {
+    let samples = [0.5f64, -0.5, 0.25, -0.75, 0.125, 0.375];
+    let expected = ((0.25 + 0.25 + 0.0625 + 0.5625 + 0.015_625 + 0.140_625) / 6.0f64).sqrt();
+
+    assert_eq!(rms(&samples), expected);
+    for block_size in 1..=samples.len() {
+        let mut meter = RmsMeter::new();
+        for block in samples.chunks(block_size) {
+            meter.observe(block);
+        }
+        assert_eq!(meter.rms(), expected, "block size {block_size}");
+    }
+    assert_eq!(rms(&[3.0f64, 4.0]), 12.5f64.sqrt());
+    assert_eq!(rms(&[0.5f32, -0.5]), 0.5);
+}
+
+#[test]
+fn rms_empty_reset_and_non_finite_policy() {
+    let empty: [f64; 0] = [];
+    assert_eq!(rms(&empty), 0.0);
+
+    let mut meter = RmsMeter::new();
+    meter.observe(&[1.0f64]);
+    assert_eq!(meter.rms(), 1.0);
+    meter.reset();
+    assert_eq!(meter.rms(), 0.0);
+
+    meter.observe(&[f64::NEG_INFINITY, 1.0]);
+    assert_eq!(meter.rms(), f64::INFINITY);
+    meter.observe(&[f64::NAN]);
+    assert!(meter.rms().is_nan());
+    meter.reset();
+    meter.observe(&[f64::NAN, 2.0]);
+    assert!(meter.rms().is_nan());
+}
+
+#[test]
+fn rms_preserves_small_contributions_after_large_samples() {
+    let mut meter = RmsMeter::new();
+    meter.observe_sample(1.0e8);
+    meter.observe_sample(1.0);
+    meter.observe_sample(1.0);
+    let naive = ((1.0e16f64 + 2.0) / 3.0).sqrt();
+    assert_eq!(meter.rms(), naive);
 }
