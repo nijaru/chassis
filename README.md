@@ -55,7 +55,7 @@ The [authoring guide](docs/design/authoring-api.md) explains which work belongs 
 | [clap-note-probe](examples/clap-note-probe) | Output-only native-note instrument for ordering, expression, and voice-feedback qualification |
 | [clap-midi-probe](examples/clap-midi-probe) | Zero-audio MIDI 1/SysEx and MIDI 2/UMP processor for routing, ownership, and backpressure qualification |
 
-For supported events, state, controls and host limitations, see the [candidate SDK baseline](docs/design/sdk-baseline.md) and [qualification evidence](docs/design/validation.md#pre-release-qualification-scope). The [roadmap](docs/roadmap.md) distinguishes the initial component core from future SDK capabilities.
+For supported events, state, controls and host limitations, see the [qualified SDK baseline](docs/design/sdk-baseline.md) and [qualification evidence](docs/design/validation.md#pre-release-qualification-scope). The [roadmap](docs/roadmap.md) distinguishes the initial component core from future SDK capabilities.
 
 ## Design
 

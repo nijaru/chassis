@@ -22,7 +22,7 @@ No product migration is required. Per-note parameter modulation, timestamped tra
 
 ## Usable milestones within Phase 1
 
-Deliver these cumulatively: M1 → M2 → M3 → M4. They are functional checkpoints, not version numbers or automatic releases. All remain pre-alpha until an explicit compatibility/stability decision. None is declared complete by this plan; current evidence and gaps remain owned by the design contracts and validation guide.
+Deliver these cumulatively: M1 → M2 → M3 → M4. They are functional checkpoints, not version numbers or automatic releases. M4 is reached at `90dd4b6`; the crates and CHSS bytes remain pre-alpha, and evidence remains owned by the design contracts and validation guide.
 
 At every milestone, provide a documented runnable public-API example or existing fixture, focused regression coverage, relevant realtime/resource-bound checks, and explicit supported behavior and exclusions. Reuse valid evidence and existing fixtures; do not create a demo catalog. Keep CLAP actual-entry and packaged qualification current when its boundary changes. Authoring usability, failure behavior, and representative cost checks accompany each slice rather than waiting for M4.
 
@@ -76,6 +76,8 @@ M4 covers [direct embedding and CLAP export](design/sdk-baseline.md#two-consumer
 
 **Exit:** the [core stability gates](#core-stability-gates) have evidence for the supported configurations, with no unresolved defect blocking those uses. Record unsupported cases and the compatibility decision. A downstream application, Phase 2 services, a stability promise and a release are not prerequisites.
 
+Reached at `90dd4b6` for direct embedding and CLAP export on the [declared targets](design/sdk-baseline.md#compiler-targets-and-hosts). This does not establish a named host session, version or release.
+
 ## Core stability gates
 
 Complete these before committing to production higher layers or declaring the initial core stable. Bounded integration probes may expose core changes before that decision:
@@ -91,7 +93,7 @@ Completeness is relative to this declared boundary, not every future audio capab
 
 ## Phase 2 — foundations and composition
 
-Pre-alpha applications can exercise the core before M4 closes. Keep those integrations caller-owned. After M4, maintain the qualified surface rather than starting Phase 2 automatically. Use adoption feedback and repeated work in real consumers to choose the first SDK extraction. Require matching semantics and a reference check; a working application alone does not justify a shared API.
+Keep downstream integrations caller-owned. Maintain the qualified M4 surface rather than starting Phase 2 automatically. Use adoption feedback and repeated work in real consumers to choose the first SDK extraction. Require matching semantics and a reference check; a working application alone does not justify a shared API.
 
 ### DSP and analysis
 

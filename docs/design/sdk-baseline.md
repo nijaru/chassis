@@ -1,8 +1,8 @@
-# Candidate SDK baseline
+# SDK baseline
 
-**Pre-alpha.** This is the proposed support boundary for the first qualified core (M4). Today, pin an exact Git commit and keep the consumer lockfile. No revision has been approved as a compatibility baseline. See [qualification evidence](validation.md#pre-release-qualification-scope) for what has actually run and [the execution plan](../next-runtime-slice.md) for remaining work.
+**Pre-alpha; M4-qualified at `90dd4b6`.** This is the supported core boundary for that revision, covering direct embedding and CLAP export. Pin an exact Git commit and keep the consumer lockfile. The M4 scope does not authorize a release or a host-session compatibility claim. See [qualification evidence](validation.md#pre-release-qualification-scope) and [the execution plan](../next-runtime-slice.md).
 
-M4 covers component authoring, direct execution and CLAP export. The [wider SDK design](../architecture.md#layers-and-packages) does not extend that promise to a numerical library, composition API, rendering service or backend. The [consumer probes](validation.md#offline-edit-and-stateful-chain-at-7ec480b) exercised caller-owned rendering and composition.
+M4 covers component authoring, direct execution and CLAP export. The [wider SDK design](../architecture.md#layers-and-packages) does not extend that boundary to a numerical library, composition API, rendering service or backend. The [consumer probes](validation.md#offline-edit-and-stateful-chain-at-7ec480b) exercised caller-owned rendering and composition.
 
 ## Two consumer workflows
 
@@ -49,9 +49,9 @@ Use Rust **1.98.0**, Edition 2024, as the reproducible qualification compiler. D
 
 The runtime and CLAP gates run without a DAW. A named-host result applies only to the tested version, platform and scenarios. Run that integration check when making or refreshing the corresponding support claim, not for routine core changes.
 
-| Native target | Headless candidate checks | Separate host integration coverage |
+| Native target | Headless baseline checks | Separate host integration coverage |
 | --- | --- | --- |
-| `aarch64-apple-darwin` | Rust consumer and CLAP package | REAPER 7.86: scan, automation, active save/reopen, latency compensation and both restart paths in the [documented scenarios](validation.md#reaper-786-smoke--2026-11-30). |
+| `aarch64-apple-darwin` | Rust consumer and CLAP package | REAPER 7.86 at `bda43eb`: scan, automation, active save/reopen, latency compensation and both restart paths in the [documented scenarios](validation.md#reaper-786-smoke--2026-11-30). Not refreshed for this baseline. |
 | `x86_64-unknown-linux-gnu` | Rust consumer and CLAP package | None proposed. |
 | `x86_64-pc-windows-msvc` | Rust consumer and CLAP package | None proposed. No native worker-unload claim. |
 
@@ -59,8 +59,8 @@ A target identifies a native build and test environment, not a minimum OS versio
 
 ## Three independent compatibility decisions
 
-1. **Rust source.** Once a baseline is approved, retain its unchanged consumer sources and dependency resolution evidence. For each proposed compatible update, review public API differences and rebuild the consumers against the candidate. Adding a variant to an exhaustive error enum or a required trait item can break callers even when the [upgrade rehearsal](validation.md#sdk-upgrade-rehearsal) passes.
-2. **Saved state.** Review [CHSS v1 readers, writers and limits](state-format.md#candidate-reader-and-writer-policy) independently. CLAP uses the default 1 MiB complete envelope budget. Direct callers choosing larger limits cannot assume CLAP interchange. Retain canonical bytes and expected renders; test older bytes through both paths, including rejection without live mutation. The component owns semantic IDs, supported schema versions and migrations. No commitment covers arbitrary pre-alpha bytes.
-3. **Host sessions.** Preserve the export identity, backend port and parameter IDs and host-visible parameter meanings for compatible product updates. Test reopening a session and replaying automation in the named host. A passing CHSS restore cannot detect a reassigned CLAP parameter ID.
+1. **Rust source.** `90dd4b6` defines the first reviewed source boundary, with the unchanged `ddda1d7` consumer and external examples building against it. For each proposed compatible update, retain those sources, review public API differences and rebuild the consumers. Adding a variant to an exhaustive error enum or a required trait item can break callers even when the [upgrade rehearsal](validation.md#sdk-upgrade-rehearsal) passes. No semver or MSRV commitment follows.
+2. **Saved state.** `90dd4b6` passes the reviewed current-format and historical-fixture tests, including restoring the `ddda1d7` preset across the Git pin. Review [CHSS v1 readers, writers and limits](state-format.md#candidate-reader-and-writer-policy) independently for each update. CLAP uses the default 1 MiB complete envelope budget. Direct callers choosing larger limits cannot assume CLAP interchange. Retain canonical bytes and expected renders; test older bytes through both paths, including rejection without live mutation. The component owns semantic IDs, supported schema versions and migrations. No commitment covers arbitrary pre-alpha bytes.
+3. **Host sessions.** No host-session baseline is approved at `90dd4b6`. Prior REAPER 7.86 evidence belongs to `bda43eb`. For a later named-host claim, preserve export identity, backend port and parameter IDs and host-visible meanings, then reopen a saved session and replay automation in that host. A passing CHSS restore cannot detect a reassigned CLAP parameter ID.
 
 Approve each scope explicitly or narrow it to the evidence. Meeting the [core gates](../roadmap.md#core-stability-gates) does not itself authorize a version, publication or release.
