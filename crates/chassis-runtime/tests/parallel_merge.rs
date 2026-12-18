@@ -8,12 +8,11 @@ use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
     automation::{ParameterEvent, ParameterEventValue, ParameterEvents},
     buffer::ChannelBuffer,
-    composition::parallel::{
-        StereoMergeAudio, StereoMergeError, StereoMergePlan, StereoMergeReturn,
-    },
+    composition::parallel::{StereoMergeAudio, StereoMergeError, StereoMergePlan},
     parameters::{
         FloatParameter, ParameterDescriptor, ParameterIndex, ParameterStore, ParameterValue,
     },
+    prepared::PreparedReturn,
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
     runtime::{BoundComponent, Component, LatencySamples, Process, ProcessError, Processor},
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
@@ -132,7 +131,7 @@ fn incompatible_and_stale_publications_preserve_the_live_plan() {
     merge.process(4, context(4, &[]), &mut audio).unwrap();
     assert_eq!(merge.revision(), first.revision());
     assert_bits(audio, [[1.25; 4]; 2]);
-    let Some(StereoMergeReturn::Retired(previous)) = publisher.take_return() else {
+    let Some(PreparedReturn::Retired(previous)) = publisher.take_return() else {
         panic!("adoption must return the displaced plan");
     };
     assert_eq!(previous.revision(), 0);
@@ -168,7 +167,7 @@ fn superseded_audio_handoff_returns_the_unadopted_plan() {
     merge.process(4, context(4, &[]), &mut audio).unwrap();
     assert_eq!(merge.revision(), 0);
     assert_bits(audio, [[1.5; 4]; 2]);
-    let Some(StereoMergeReturn::Unadopted(plan)) = publisher.take_return() else {
+    let Some(PreparedReturn::Unadopted(plan)) = publisher.take_return() else {
         panic!("stale queued plan must return unadopted");
     };
     assert_eq!(plan.revision(), first.revision());

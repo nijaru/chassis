@@ -24,7 +24,7 @@ static LAST_REQUEST: AtomicU64 = AtomicU64::new(0);
 ///
 /// Carry this token with owned preparation input/result. It neither borrows the
 /// runtime nor keeps the instance or its containing module alive.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub struct PreparationTicket(NonZeroU64);
 
@@ -38,7 +38,7 @@ impl PreparationTicket {
             .map_err(|_| PreparationError::GenerationExhausted)
     }
 
-    pub(crate) const fn id(&self) -> NonZeroU64 {
+    pub(crate) const fn id(self) -> NonZeroU64 {
         self.0
     }
 }

@@ -11,10 +11,9 @@ use std::{
 
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
-    composition::parallel::{
-        StereoMergeAudio, StereoMergeError, StereoMergePlan, StereoMergeReturn,
-    },
+    composition::parallel::{StereoMergeAudio, StereoMergeError, StereoMergePlan},
     parameters::ParameterValue,
+    prepared::PreparedReturn,
     runtime::{BoundComponent, LatencySamples, TailLength},
 };
 
@@ -229,7 +228,7 @@ fn late_plan_keeps_old_alignment_then_both_branches_change_together() {
         assert!(rejected.plan.revision() < latest_revision);
         drop(rejected.plan); // Caller rejects a result superseded while its worker ran.
         assert_eq!(destruction.control.load(Ordering::Relaxed), 1);
-        let Some(StereoMergeReturn::Retired(previous)) = publisher.take_return() else {
+        let Some(PreparedReturn::Retired(previous)) = publisher.take_return() else {
             panic!("replacement must return the displaced plan");
         };
         assert_eq!(previous.revision(), 0);

@@ -22,7 +22,7 @@ impl PreparationGate {
         self.0.fetch_or(CLOSED, Ordering::AcqRel);
     }
 
-    fn check(&self, ticket: &PreparationTicket) -> Result<(), PreparationError> {
+    fn check(&self, ticket: PreparationTicket) -> Result<(), PreparationError> {
         let state = self.0.load(Ordering::Acquire);
         if state & CLOSED != 0 {
             Err(PreparationError::Closed)
@@ -33,7 +33,7 @@ impl PreparationGate {
         }
     }
 
-    fn claim(&self, ticket: &PreparationTicket) -> bool {
+    fn claim(&self, ticket: PreparationTicket) -> bool {
         // Cancellation, supersession, reset and closure compete with this one
         // claim. Once it wins, none can revoke the resource used for this block.
         self.0
@@ -118,7 +118,7 @@ impl<R> PreparedPublisher<R> {
         ticket: PreparationTicket,
         resource: Box<R>,
     ) -> Result<(), RejectedPreparation<R>> {
-        let admission = self.gate.check(&ticket).and_then(|()| {
+        let admission = self.gate.check(ticket).and_then(|()| {
             if self.outstanding {
                 return Err(PreparationError::Busy);
             }
@@ -126,7 +126,7 @@ impl<R> PreparedPublisher<R> {
                 return Err(PreparationError::Incompatible);
             }
             // Validation can outlast the activation or the current request.
-            self.gate.check(&ticket)
+            self.gate.check(ticket)
         });
         if let Err(reason) = admission {
             return Err(RejectedPreparation {
@@ -160,6 +160,7 @@ impl<R> Drop for PreparedPublisher<R> {
 pub(crate) struct AudioPreparation<R> {
     submission: Consumer<Completion<R>>,
     returns: Producer<PreparedReturn<R>>,
+    unreturned: Option<PreparedReturn<R>>,
     gate: Arc<PreparationGate>,
 }
 
@@ -173,6 +174,7 @@ impl<R> AudioPreparation<R> {
         let audio = Self {
             submission: receive,
             returns: send_back,
+            unreturned: None,
             gate: Arc::clone(&gate),
         };
         let publisher = PreparedPublisher {
@@ -189,16 +191,19 @@ impl<R> AudioPreparation<R> {
         let Ok(Completion { ticket, resource }) = self.submission.pop() else {
             return;
         };
-        let receipt = if self.gate.claim(&ticket) {
+        let receipt = if self.gate.claim(ticket) {
             PreparedReturn::Retired(mem::replace(active, resource))
         } else {
             PreparedReturn::Unadopted(resource)
         };
         // Publication spends the only credit across both queues. Seeing the next
         // submission also happens after the consumer freed the last return slot.
-        self.returns
-            .push(receipt)
-            .expect("return capacity reserved");
+        if let Err(rtrb::PushError::Full(receipt)) = self.returns.push(receipt) {
+            // The control endpoint closed with one submission still in flight.
+            // Retain ownership until the audio owner is torn down off callback.
+            debug_assert!(self.unreturned.is_none());
+            self.unreturned = Some(receipt);
+        }
     }
 }
 

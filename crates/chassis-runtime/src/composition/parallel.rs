@@ -1,21 +1,13 @@
-//! Optional live replacement of a stereo dry/wet merge and its compensation.
-//!
-//! A plan owns the processed branch, dry-branch delay and scratch. Control
-//! prepares a whole replacement off callback and publishes it through a
-//! bounded handoff. Audio adopts at most one current plan at a block boundary
-//! and returns displaced storage to the control side.
+//! Replaceable stereo dry/wet merges over a bounded publication slot.
 
-use core::{
-    fmt, mem,
-    num::{NonZeroU32, NonZeroU64},
-    sync::atomic::{AtomicU64, Ordering},
-};
-use std::sync::Arc;
-
-use rtrb::{Consumer, Producer, RingBuffer};
+use core::{fmt, mem, num::NonZeroU32};
 
 use super::{StereoStage, stereo_endpoints};
 use crate::{
+    prepared::{
+        PreparationError, PreparationTicket, PreparedPublisher, PreparedReturn,
+        RejectedPreparation, shared::AudioPreparation,
+    },
     process::{ProcessConfig, ProcessContext},
     runtime::{
         InstanceLifecycleError, InstanceProcessError, InstanceRuntime, LatencySamples, Process,
@@ -23,13 +15,10 @@ use crate::{
     },
 };
 
-const CLOSED_BIT: u64 = 1 << 63;
-static LAST_MERGE_TICKET: AtomicU64 = AtomicU64::new(0);
-
 /// Identity and revision for one replacement preparation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StereoMergeTicket {
-    id: NonZeroU64,
+    ticket: PreparationTicket,
     revision: u64,
 }
 
@@ -39,58 +28,6 @@ impl StereoMergeTicket {
     pub const fn revision(self) -> u64 {
         self.revision
     }
-}
-
-#[derive(Default)]
-struct MergeGate(AtomicU64);
-
-impl MergeGate {
-    fn check(&self, id: NonZeroU64) -> Result<(), StereoMergeError> {
-        let state = self.0.load(Ordering::Acquire);
-        if state & CLOSED_BIT != 0 {
-            Err(StereoMergeError::Closed)
-        } else if state != id.get() {
-            Err(StereoMergeError::Stale)
-        } else {
-            Ok(())
-        }
-    }
-
-    fn set(&self, id: NonZeroU64) -> Result<(), StereoMergeError> {
-        self.0
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                (state & CLOSED_BIT == 0).then_some(id.get())
-            })
-            .map(|_| ())
-            .map_err(|_| StereoMergeError::Closed)
-    }
-
-    fn cancel(&self) {
-        let _ = self
-            .0
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                (state & CLOSED_BIT == 0).then_some(0)
-            });
-    }
-
-    fn claim(&self, id: NonZeroU64) -> bool {
-        self.0
-            .compare_exchange(id.get(), 0, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-    }
-
-    fn close(&self) {
-        self.0.fetch_or(CLOSED_BIT, Ordering::AcqRel);
-    }
-}
-
-fn issue_id() -> Result<NonZeroU64, StereoMergeError> {
-    LAST_MERGE_TICKET
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
-            (last + 1 < CLOSED_BIT).then_some(last + 1)
-        })
-        .map(|last| NonZeroU64::new(last + 1).expect("checked nonzero merge ticket"))
-        .map_err(|_| StereoMergeError::GenerationExhausted)
 }
 
 /// Failure constructing, preparing, publishing or processing a stereo merge.
@@ -137,38 +74,37 @@ pub enum StereoMergeError {
 }
 
 impl fmt::Display for StereoMergeError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Inactive => formatter.write_str("wet branch is inactive"),
-            Self::ActivationFailed => {
-                formatter.write_str("wet branch activation failed; replace or deactivate it")
+            Self::Inactive => f.write_str("wet branch is inactive"),
+            Self::ActivationFailed => f.write_str("wet branch activation failed"),
+            Self::NotStereo => f.write_str("wet branch is not a main stereo effect"),
+            Self::ScratchAllocation => f.write_str("merge storage allocation failed"),
+            Self::Closed => f.write_str("stereo merge publication is closed"),
+            Self::Stale => f.write_str("stereo merge ticket is stale"),
+            Self::Busy => f.write_str("collect the previous stereo merge return first"),
+            Self::Incompatible => f.write_str("replacement changes the wet process profile"),
+            Self::GenerationExhausted => f.write_str("stereo merge ticket or revision exhausted"),
+            Self::FrameCountExceedsCapacity { actual, maximum } => {
+                write!(
+                    f,
+                    "merge block has {actual} frames but the plan holds {maximum}"
+                )
             }
-            Self::NotStereo => formatter.write_str("wet branch is not a main stereo effect"),
-            Self::ScratchAllocation => formatter.write_str("merge storage allocation failed"),
-            Self::Closed => formatter.write_str("stereo merge publication is closed"),
-            Self::Stale => formatter.write_str("stereo merge ticket is stale"),
-            Self::Busy => formatter.write_str("collect the previous stereo merge return first"),
-            Self::Incompatible => formatter
-                .write_str("stereo merge replacement does not preserve the active process profile"),
-            Self::GenerationExhausted => {
-                formatter.write_str("stereo merge ticket or revision exhausted")
-            }
-            Self::FrameCountExceedsCapacity { actual, maximum } => write!(
-                formatter,
-                "merge block has {actual} frames but the active plan holds {maximum}"
-            ),
             Self::ContextFrameCountMismatch => {
-                formatter.write_str("wet context describes another block size")
+                f.write_str("wet context describes another block size")
             }
             Self::AudioLengthMismatch {
                 channel,
                 expected,
                 actual,
-            } => write!(
-                formatter,
-                "merge channel {channel} has {actual} samples but the block expects {expected}"
-            ),
-            Self::Wet(error) => write!(formatter, "wet branch failed: {error}"),
+            } => {
+                write!(
+                    f,
+                    "merge channel {channel} has {actual} samples instead of {expected}"
+                )
+            }
+            Self::Wet(error) => write!(f, "wet branch failed: {error}"),
         }
     }
 }
@@ -182,12 +118,22 @@ impl std::error::Error for StereoMergeError {
     }
 }
 
-/// A complete stereo dry/wet merge revision prepared off the audio callback.
-///
-/// The plan owns one active stereo wet instance and delays the dry branch to
-/// match that activation's latency. Both branches use the same fresh block
-/// input. Replacement creates another plan with fresh histories; no history is
-/// transferred. The caller supplies only process and destruction off callback.
+fn map_preparation(error: PreparationError) -> StereoMergeError {
+    match error {
+        PreparationError::Inactive => StereoMergeError::Inactive,
+        PreparationError::ActivationFailed => StereoMergeError::ActivationFailed,
+        PreparationError::ReactivationPending
+        | PreparationError::Incompatible
+        | PreparationError::SharedAttached => StereoMergeError::Incompatible,
+        PreparationError::Stale => StereoMergeError::Stale,
+        PreparationError::Busy => StereoMergeError::Busy,
+        PreparationError::GenerationExhausted => StereoMergeError::GenerationExhausted,
+        PreparationError::Closed => StereoMergeError::Closed,
+    }
+}
+
+/// One complete stereo dry/wet merge revision prepared off the audio callback.
+/// The plan owns the active wet instance, matched dry delay and scratch.
 pub struct StereoMergePlan<P: Processor, S> {
     revision: u64,
     wet: InstanceRuntime<P>,
@@ -205,7 +151,7 @@ impl<P: Processor, S> StereoMergePlan<P, S> {
         self.revision
     }
 
-    /// Return the wet activation latency, which is also the dry compensation.
+    /// Return the wet latency, which is also the dry compensation.
     #[must_use]
     pub const fn latency(&self) -> LatencySamples {
         self.latency
@@ -224,10 +170,6 @@ where
     S: Copy + Default + core::ops::Add<Output = S>,
 {
     /// Validate an active stereo wet instance and allocate fixed plan storage.
-    ///
-    /// The wet instance's dry compensation is set to its activation latency.
-    /// Zero latency is accepted and leaves the dry branch undelayed. Allocation
-    /// and activation checks happen here, off callback.
     ///
     /// # Errors
     /// Rejects an inactive, failed or non-main-stereo wet instance, or storage
@@ -268,21 +210,10 @@ where
         }))
     }
 
-    /// Adopt at most one current replacement, then process and mix one block.
-    ///
-    /// Caller sample buffers hold the shared input on entry and the mixed
-    /// output on success. Wet processing reads the caller input and writes
-    /// plan scratch; only after it succeeds does the dry branch advance and the
-    /// result copy back. Caller samples are unchanged when shape validation or
-    /// wet processing fails. A failed or stale publication is never adopted.
-    /// Adoption happens before wet DSP and is not rolled back if DSP fails;
-    /// the displaced plan is returned to the control side.
+    /// Process and mix one block through the plan without replacement handling.
     ///
     /// # Errors
-    /// Returns [`StereoMergeError`] for invalid block shape, a wet runtime
-    /// failure, or a closed/failed plan. Shape rejection before adoption does
-    /// not change branches. A wet rejection leaves caller audio unchanged and
-    /// does not advance dry compensation.
+    /// Returns [`StereoMergeError`] for invalid block shape or a wet runtime failure.
     pub fn process(
         &mut self,
         frame_count: u32,
@@ -321,14 +252,16 @@ where
         }
         let capacity = usize::try_from(self.config.max_frames().get())
             .map_err(|_| StereoMergeError::ScratchAllocation)?;
-
         let (wet_buffers, dry_buffers) = self.scratch.split_at_mut(1);
         let (wet_left, wet_right) = wet_buffers[0].split_at_mut(capacity);
-        let wet_output = [&mut wet_left[..frames], &mut wet_right[..frames]];
         self.wet
-            .process_serial_stereo(frame_count, context, [left, right], wet_output)
+            .process_serial_stereo(
+                frame_count,
+                context,
+                [left, right],
+                [&mut wet_left[..frames], &mut wet_right[..frames]],
+            )
             .map_err(StereoMergeError::Wet)?;
-
         let (dry_left, dry_right) = dry_buffers[0].split_at_mut(capacity);
         let dry_left = &mut dry_left[..frames];
         let dry_right = &mut dry_right[..frames];
@@ -339,10 +272,10 @@ where
             &mut self.dry_position,
             [dry_left, dry_right],
         );
-        for (dry, wet) in dry_left.iter_mut().zip(wet_left[..frames].iter()) {
+        for (dry, wet) in dry_left.iter_mut().zip(&wet_left[..frames]) {
             *dry = *dry + *wet;
         }
-        for (dry, wet) in dry_right.iter_mut().zip(wet_right[..frames].iter()) {
+        for (dry, wet) in dry_right.iter_mut().zip(&wet_right[..frames]) {
             *dry = *dry + *wet;
         }
         left.copy_from_slice(dry_left);
@@ -376,34 +309,6 @@ fn allocate<S: Copy + Default>(length: usize) -> Result<Vec<S>, StereoMergeError
     Ok(values)
 }
 
-struct Submission<P: Processor, S> {
-    id: NonZeroU64,
-    plan: Box<StereoMergePlan<P, S>>,
-}
-
-/// Ownership returned from audio to control after a publication is handled.
-pub enum StereoMergeReturn<P: Processor, S> {
-    /// This plan was adopted; the contained displaced plan must be reclaimed off audio.
-    Retired(Box<StereoMergePlan<P, S>>),
-    /// This publication was no longer current; the contained plan was not adopted.
-    Unadopted(Box<StereoMergePlan<P, S>>),
-}
-
-impl<P: Processor, S> fmt::Debug for StereoMergeReturn<P, S> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Retired(plan) => formatter
-                .debug_tuple("Retired")
-                .field(&plan.revision())
-                .finish(),
-            Self::Unadopted(plan) => formatter
-                .debug_tuple("Unadopted")
-                .field(&plan.revision())
-                .finish(),
-        }
-    }
-}
-
 /// A rejected publication with its complete replacement still owned by control.
 pub struct RejectedStereoMerge<P: Processor, S> {
     /// Why the plan was not queued.
@@ -415,9 +320,8 @@ pub struct RejectedStereoMerge<P: Processor, S> {
 }
 
 impl<P: Processor, S> fmt::Debug for RejectedStereoMerge<P, S> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("RejectedStereoMerge")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RejectedStereoMerge")
             .field("reason", &self.reason)
             .field("ticket", &self.ticket)
             .field("revision", &self.plan.revision())
@@ -427,23 +331,14 @@ impl<P: Processor, S> fmt::Debug for RejectedStereoMerge<P, S> {
 
 /// Audio-side stereo merge that adopts at most one complete plan per block.
 ///
-/// Construct with `Self::connect`. Move it back off audio before dropping:
-/// its current and any unreturned plan storage is destroyed by the owner of
-/// this object. The callback itself only moves plans between bounded slots.
+/// Move it back off audio before dropping so plan storage is reclaimed there.
 pub struct StereoMergeAudio<P: Processor, S> {
     live: Box<StereoMergePlan<P, S>>,
-    incoming: Consumer<Submission<P, S>>,
-    returns: Producer<StereoMergeReturn<P, S>>,
-    unreturned: Option<StereoMergeReturn<P, S>>,
-    gate: Arc<MergeGate>,
+    delivery: AudioPreparation<StereoMergePlan<P, S>>,
 }
 
 impl<P: Processor, S> StereoMergeAudio<P, S> {
     /// Connect one prepared live plan to a control-side publisher.
-    ///
-    /// Allocates the two bounded handoff slots off audio. Publication can
-    /// propose one replacement at a time; audio adopts at most one whole plan
-    /// before processing a block and hands the displaced or stale plan back.
     ///
     /// # Errors
     /// Rejects a revision that cannot have a successor.
@@ -455,22 +350,16 @@ impl<P: Processor, S> StereoMergeAudio<P, S> {
             .revision
             .checked_add(1)
             .ok_or(StereoMergeError::GenerationExhausted)?;
-        let gate = Arc::new(MergeGate::default());
-        let (submission, incoming) = RingBuffer::new(1);
-        let (returns, return_receiver) = RingBuffer::new(1);
+        let (delivery, inner, _gate) =
+            AudioPreparation::connect(move |plan: &StereoMergePlan<P, S>| {
+                plan.config == expected_config
+            });
         let audio = Self {
             live: initial,
-            incoming,
-            returns,
-            unreturned: None,
-            gate: Arc::clone(&gate),
+            delivery,
         };
         let publisher = StereoMergePublisher {
-            submission,
-            returns: return_receiver,
-            gate,
-            expected_config,
-            outstanding: false,
+            inner,
             next_revision: Some(next_revision),
         };
         Ok((audio, publisher))
@@ -490,13 +379,11 @@ impl<P: Processor, S> StereoMergeAudio<P, S> {
 
     /// Adopt at most one whole pending plan, then process and mix one block.
     ///
-    /// Adoption occurs before block validation and is not rolled back if the
-    /// wet branch rejects or fails the block. A stale publication is returned
-    /// unadopted; a failed or incompatible publication never enters the audio
-    /// handoff. Caller audio is unchanged when wet processing fails.
+    /// Adoption occurs before block validation and is not rolled back if wet
+    /// processing fails. A stale queued plan is returned unadopted.
     ///
     /// # Errors
-    /// Returns the same shape and wet-branch errors as `StereoMergePlan::process`.
+    /// Returns the same errors as [`StereoMergePlan::process`].
     pub fn process(
         &mut self,
         frame_count: u32,
@@ -507,44 +394,15 @@ impl<P: Processor, S> StereoMergeAudio<P, S> {
         P: Process<S>,
         S: Copy + Default + core::ops::Add<Output = S>,
     {
-        self.adopt();
+        self.delivery.adopt(&mut self.live);
         self.live.process(frame_count, context, audio)
-    }
-
-    fn adopt(&mut self) {
-        let Ok(submission) = self.incoming.pop() else {
-            return;
-        };
-        let receipt = if self.gate.claim(submission.id) {
-            StereoMergeReturn::Retired(mem::replace(&mut self.live, submission.plan))
-        } else {
-            StereoMergeReturn::Unadopted(submission.plan)
-        };
-        if let Err(rtrb::PushError::Full(receipt)) = self.returns.push(receipt) {
-            debug_assert!(self.unreturned.is_none());
-            self.unreturned = Some(receipt);
-        }
-    }
-}
-
-impl<P: Processor, S> Drop for StereoMergeAudio<P, S> {
-    fn drop(&mut self) {
-        self.gate.close();
     }
 }
 
 /// Control-side publisher for complete stereo merge replacements.
-///
-/// All methods and plan destruction belong off the audio callback. Begin a
-/// preparation, build a complete fresh plan off audio, then publish it. Keep at
-/// most one plan submitted until its return is collected. Dropping this endpoint
-/// closes publication; any in-flight submission becomes stale.
+/// All methods and plan destruction belong off the audio callback.
 pub struct StereoMergePublisher<P: Processor, S> {
-    submission: Producer<Submission<P, S>>,
-    returns: Consumer<StereoMergeReturn<P, S>>,
-    gate: Arc<MergeGate>,
-    expected_config: ProcessConfig,
-    outstanding: bool,
+    inner: PreparedPublisher<StereoMergePlan<P, S>>,
     next_revision: Option<u64>,
 }
 
@@ -557,83 +415,42 @@ impl<P: Processor, S> StereoMergePublisher<P, S> {
         let revision = self
             .next_revision
             .ok_or(StereoMergeError::GenerationExhausted)?;
-        let id = issue_id()?;
-        self.gate.set(id)?;
+        let ticket = self.inner.begin_preparation().map_err(map_preparation)?;
         self.next_revision = revision.checked_add(1);
-        Ok(StereoMergeTicket { id, revision })
-    }
-
-    /// Cancel the current unclaimed request without waiting on a worker or
-    /// reclaiming its result. A late result still belongs to its owner.
-    pub fn cancel_preparation(&mut self) {
-        self.gate.cancel();
+        Ok(StereoMergeTicket { ticket, revision })
     }
 
     /// Validate and enqueue one complete compatible plan.
     ///
-    /// Success means only that the plan was queued; audio claims it at a later
-    /// block boundary. A replacement must preserve the wet activation's complete
-    /// process profile, including sample rate and frame/event capacities.
-    /// Latency, tail and histories may differ because compensation is part of
-    /// the same plan.
-    ///
     /// # Errors
-    /// Returns the untouched plan when publication is closed, the request is
-    /// stale, the previous return has not been collected, or the process profile
-    /// differs. The same current ticket can be retried after Busy or
-    /// Incompatible.
+    /// Returns the untouched plan when publication is closed, stale, busy or
+    /// incompatible with the active wet process profile.
     pub fn try_publish(
         &mut self,
         ticket: StereoMergeTicket,
         plan: Box<StereoMergePlan<P, S>>,
     ) -> Result<(), RejectedStereoMerge<P, S>> {
-        let reason = self.gate.check(ticket.id).and_then(|()| {
-            if self.outstanding {
-                return Err(StereoMergeError::Busy);
-            }
-            if plan.revision != ticket.revision {
-                return Err(StereoMergeError::Stale);
-            }
-            if plan.config != self.expected_config {
-                return Err(StereoMergeError::Incompatible);
-            }
-            self.gate.check(ticket.id)
-        });
-        if let Err(reason) = reason {
+        if plan.revision != ticket.revision {
             return Err(RejectedStereoMerge {
-                reason,
+                reason: StereoMergeError::Stale,
                 ticket,
                 plan,
             });
         }
-        let submission = Submission {
-            id: ticket.id,
-            plan,
-        };
-        if let Err(rtrb::PushError::Full(submission)) = self.submission.push(submission) {
-            return Err(RejectedStereoMerge {
-                reason: StereoMergeError::Busy,
+        match self.inner.try_stage(ticket.ticket, plan) {
+            Ok(()) => Ok(()),
+            Err(RejectedPreparation {
+                reason, resource, ..
+            }) => Err(RejectedStereoMerge {
+                reason: map_preparation(reason),
                 ticket,
-                plan: submission.plan,
-            });
+                plan: resource,
+            }),
         }
-        self.outstanding = true;
-        Ok(())
     }
 
     /// Collect at most one returned plan and restore publication credit.
-    ///
-    /// Reclaim, recycle or destroy the returned plan off audio. Only consuming
-    /// a return allows another submission.
-    pub fn take_return(&mut self) -> Option<StereoMergeReturn<P, S>> {
-        let receipt = self.returns.pop().ok()?;
-        self.outstanding = false;
-        Some(receipt)
-    }
-}
-
-impl<P: Processor, S> Drop for StereoMergePublisher<P, S> {
-    fn drop(&mut self) {
-        self.gate.close();
+    pub fn take_return(&mut self) -> Option<PreparedReturn<StereoMergePlan<P, S>>> {
+        self.inner.take_return()
     }
 }
