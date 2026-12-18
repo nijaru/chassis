@@ -4,7 +4,7 @@ Status: pre-alpha. Optional stereo composition over ordinary runtime instances. 
 
 ## Serial chain
 
-`SerialChain` borrows active stereo instances and runs them in order. Every stage must expose one active main stereo input and output with no sidechain or other active ports, and all stages must share a sample rate. Setup allocates two scratch buffers at the minimum stage maximum frame count.
+`SerialChain` borrows active stereo instances and runs them in order. By default every stage exposes one active main stereo input and output with no sidechain or other active ports; an explicit sidechain constructor permits one designated stereo sidechain stage. All stages must share a sample rate. Setup allocates two sample scratch buffers at the minimum stage maximum frame count.
 
 `process` takes one context per stage, so callers route timed edits explicitly. It validates block shape and scheduling mode before running the first stage. Stages receive disjoint input and output slices in scratch; caller audio changes only after every stage succeeds. A successful callback performs no allocation or deallocation.
 
@@ -32,11 +32,11 @@ Block-shape rejection or wet failure leaves caller audio unchanged and does not 
 
 `RoutedInstance` borrows one active runtime and maps explicit source note ports (including a `None` wildcard route) to a validated `Notes` input port. It preserves offsets, source order and note identity in fixed scratch. `process` and `process_with_output` reject unrouted or over-capacity notes before runtime processing. MIDI streams remain on the runtime's native process context.
 
-`SerialChain::with_sidechain` and `SerialChain::with_routes(..., Some(stage))` route one caller stereo sidechain input to one stage with an active stereo sidechain port. Other stages stay main-only. Missing, unexpected, out-of-range or wrong-length sidechain input is rejected before processing.
+`SerialChain::with_sidechain` and `SerialChain::with_routes(..., Some(stage))` route one caller stereo sidechain input to one stage with an active stereo sidechain port. Other stages stay main-only. Missing, unexpected, out-of-range or wrong-length sidechain input is rejected before processing. Only native note ports are routed by `RoutedInstance`; MIDI remains on the runtime native process context.
 
 ## Verification
 
-On 2026-12-17, macOS arm64 with Rust 1.100.1, formatting, warning-denied all-feature/all-target Clippy and warning-denied all-feature rustdoc passed. Workspace tests passed 421 default and 434 all-feature. The serial example and these test suites passed:
+On 2026-12-17, macOS arm64 with Rust 1.100.1, formatting, warning-denied all-feature/all-target Clippy and warning-denied all-feature rustdoc passed. Workspace tests passed 424 default and 437 all-feature. The serial example and these test suites passed:
 
 - `cargo test --locked -p chassis-runtime --test serial_chain`
 - `cargo test --locked -p chassis-runtime --test routing`

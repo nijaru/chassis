@@ -535,21 +535,13 @@ where
         I: IntoIterator<Item = &'a mut dyn StereoStage<S>>,
     {
         let mut stages = Vec::new();
+        let mut has_sidechain = Vec::new();
         let mut expected_rate = None;
         let mut capacity: Option<NonZeroU32> = None;
         for (index, stage) in input.into_iter().enumerate() {
-            let (rate, maximum, has_sidechain) = stage
+            let (rate, maximum, sidechain) = stage
                 .serial_stereo_layout()
                 .map_err(|error| stage_error(index, error))?;
-            if index == sidechain_stage.unwrap_or(usize::MAX) {
-                if !has_sidechain {
-                    return Err(SerialChainError::Route(RouteError::MissingSidechain {
-                        stage: index,
-                    }));
-                }
-            } else if has_sidechain {
-                return Err(SerialChainError::StageNotStereo { stage: index });
-            }
             match expected_rate {
                 None => expected_rate = Some(rate.to_bits()),
                 Some(expected) if expected != rate.to_bits() => {
@@ -557,16 +549,29 @@ where
                 }
                 Some(_) => {}
             }
+            has_sidechain.push(sidechain);
             capacity = Some(capacity.map_or(maximum, |current| current.min(maximum)));
             stages.push(stage);
         }
         let capacity = capacity.ok_or(SerialChainError::EmptyStages)?;
-        if let Some(stage) = sidechain_stage
-            && stage >= stages.len()
+        if let Some(stage) = sidechain_stage {
+            if stage >= stages.len() {
+                return Err(SerialChainError::Route(
+                    RouteError::SidechainStageOutOfRange { stage },
+                ));
+            }
+            if !has_sidechain[stage] {
+                return Err(SerialChainError::Route(RouteError::MissingSidechain {
+                    stage,
+                }));
+            }
+        }
+        if let Some(index) = has_sidechain
+            .iter()
+            .enumerate()
+            .position(|(index, has)| *has && Some(index) != sidechain_stage)
         {
-            return Err(SerialChainError::Route(
-                RouteError::SidechainStageOutOfRange { stage },
-            ));
+            return Err(SerialChainError::StageNotStereo { stage: index });
         }
         if let Some(routes) = &mut routes {
             for (route_index, route) in routes.entries.iter().enumerate() {
@@ -638,6 +643,9 @@ where
         contexts: &[ProcessContext<'_>],
         audio: &mut [impl AsMut<[S]>; 2],
     ) -> Result<(), SerialChainError> {
+        if self.failed {
+            return Err(SerialChainError::Poisoned);
+        }
         if self.sidechain_stage.is_some() {
             return Err(SerialChainError::Route(RouteError::SidechainRequired));
         }
@@ -659,6 +667,9 @@ where
         audio: &mut [impl AsMut<[S]>; 2],
         sidechain: &mut [impl AsMut<[S]>; 2],
     ) -> Result<(), SerialChainError> {
+        if self.failed {
+            return Err(SerialChainError::Poisoned);
+        }
         if self.sidechain_stage.is_none() {
             return Err(SerialChainError::Route(RouteError::UnexpectedSidechain));
         }
@@ -691,6 +702,9 @@ where
         parameters: ParameterEvents<'_>,
         audio: &mut [impl AsMut<[S]>; 2],
     ) -> Result<(), SerialChainError> {
+        if self.failed {
+            return Err(SerialChainError::Poisoned);
+        }
         if self.sidechain_stage.is_some() {
             return Err(SerialChainError::Route(RouteError::SidechainRequired));
         }
@@ -714,6 +728,9 @@ where
         audio: &mut [impl AsMut<[S]>; 2],
         sidechain: &mut [impl AsMut<[S]>; 2],
     ) -> Result<(), SerialChainError> {
+        if self.failed {
+            return Err(SerialChainError::Poisoned);
+        }
         if self.sidechain_stage.is_none() {
             return Err(SerialChainError::Route(RouteError::UnexpectedSidechain));
         }
@@ -768,33 +785,9 @@ where
                 maximum: self.capacity.get(),
             }
         })?;
-        let [left, right] = audio;
-        let left = left.as_mut();
-        let right = right.as_mut();
-        for (channel, samples) in [&*left, &*right].into_iter().enumerate() {
-            if samples.len() != frames {
-                return Err(SerialChainError::AudioLengthMismatch {
-                    channel,
-                    expected: frames,
-                    actual: samples.len(),
-                });
-            }
-        }
+        let [left, right] = main_buffers(audio, frames)?;
         let sidechain_slices = match sidechain {
-            Some([side_left, side_right]) => {
-                for (channel, samples) in [&*side_left, &*side_right].into_iter().enumerate() {
-                    if samples.len() != frames {
-                        return Err(SerialChainError::Route(
-                            RouteError::SidechainLengthMismatch {
-                                channel,
-                                expected: frames,
-                                actual: samples.len(),
-                            },
-                        ));
-                    }
-                }
-                Some([&*side_left, &*side_right])
-            }
+            Some(sidechain) => Some(sidechain_buffers(sidechain, frames)?),
             None => None,
         };
         let capacity = usize::try_from(self.capacity.get())
@@ -899,33 +892,9 @@ where
                 }
             }
         }
-        let [left, right] = audio;
-        let left = left.as_mut();
-        let right = right.as_mut();
-        for (channel, samples) in [&*left, &*right].into_iter().enumerate() {
-            if samples.len() != frames {
-                return Err(SerialChainError::AudioLengthMismatch {
-                    channel,
-                    expected: frames,
-                    actual: samples.len(),
-                });
-            }
-        }
+        let [left, right] = main_buffers(audio, frames)?;
         let sidechain_slices = match sidechain {
-            Some([side_left, side_right]) => {
-                for (channel, samples) in [&*side_left, &*side_right].into_iter().enumerate() {
-                    if samples.len() != frames {
-                        return Err(SerialChainError::Route(
-                            RouteError::SidechainLengthMismatch {
-                                channel,
-                                expected: frames,
-                                actual: samples.len(),
-                            },
-                        ));
-                    }
-                }
-                Some([&*side_left, &*side_right])
-            }
+            Some(sidechain) => Some(sidechain_buffers(sidechain, frames)?),
             None => None,
         };
         let capacity = usize::try_from(self.capacity.get())
@@ -969,6 +938,44 @@ where
         right.copy_from_slice(&result[capacity..capacity + frames]);
         Ok(())
     }
+}
+
+fn main_buffers<S, A: AsMut<[S]>>(
+    audio: &mut [A; 2],
+    frames: usize,
+) -> Result<[&mut [S]; 2], SerialChainError> {
+    let [left, right] = audio;
+    let left = left.as_mut();
+    let right = right.as_mut();
+    for (channel, samples) in [&*left, &*right].into_iter().enumerate() {
+        if samples.len() != frames {
+            return Err(SerialChainError::AudioLengthMismatch {
+                channel,
+                expected: frames,
+                actual: samples.len(),
+            });
+        }
+    }
+    Ok([left, right])
+}
+
+fn sidechain_buffers<S>(
+    sidechain: [&mut [S]; 2],
+    frames: usize,
+) -> Result<[&[S]; 2], SerialChainError> {
+    let [left, right] = sidechain;
+    for (channel, samples) in [&*left, &*right].into_iter().enumerate() {
+        if samples.len() != frames {
+            return Err(SerialChainError::Route(
+                RouteError::SidechainLengthMismatch {
+                    channel,
+                    expected: frames,
+                    actual: samples.len(),
+                },
+            ));
+        }
+    }
+    Ok([left, right])
 }
 
 #[allow(clippy::too_many_arguments)]
