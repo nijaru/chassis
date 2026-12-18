@@ -2,7 +2,7 @@
 
 Chassis is a modular Rust audio SDK in development. Write an effect, instrument or event processor once, run it on caller-owned buffers, and export it as a CLAP plug-in. The same component handles timed controls, state and resources in realtime and sequential offline processing.
 
-The [first stability target](docs/roadmap.md) is direct embedding and CLAP export. Independent [sample measurements](docs/design/measurement.md) are available separately. The [architecture](docs/architecture.md) also describes future capabilities; Chassis does not yet supply a graph engine, rendering service, media or device backend, or third-party plug-in host.
+You can also use [sample measurements](docs/design/measurement.md) without the component runtime. The [roadmap](docs/roadmap.md) prioritizes reusable processing chains and rendering, which callers currently implement themselves. The [architecture](docs/architecture.md) also describes future capabilities; Chassis does not yet supply a graph engine, rendering service, media or device backend, or third-party plug-in host.
 
 **Pre-alpha / work in progress.** The crates are unpublished, and the public APIs and CHSS state format are not stable. Pre-alpha APIs may be replaced aggressively when doing so produces a simpler, safer, more general design.
 
@@ -65,7 +65,7 @@ For supported events, state, controls and host limitations, see the [qualified S
 DSP implements `Process<S>` with a borrowed `ProcessBlock<'_, S>`. Safe channel enum views support in-place, separate input/output, and cross-channel algorithms without callback-owned collections. Setup-resolved typed parameter handles provide base/effective trajectories from the block's consumed controls. Complete persistence belongs to the instance runtime. A `ClapExport` supplies a component factory and one `ClapDescriptor` without adding CLAP to the DSP library.
 
 - [Architecture](docs/architecture.md)
-- [Roadmap / core stability gates](docs/roadmap.md)
+- [Implementation roadmap](docs/roadmap.md)
 - [Current execution plan](docs/next-runtime-slice.md)
 - [Parameters, automation, and state](docs/design/parameters-state.md)
 - [Events, notes, MIDI, and transport](docs/design/events-transport.md)
