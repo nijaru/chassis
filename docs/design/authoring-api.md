@@ -1,6 +1,6 @@
 # Authoring API and Convention Model
 
-Status: explicit manual runtime/state/process APIs are implemented and pre-alpha. `ComponentSchema`, `BoundComponent<C>` and `InstanceRuntime<P>` are the semantic ownership model; M1–M3 fixed-resource, control and prepared-resource slices have demonstrated exits, and M4 consumer/compatibility review is active. [The roadmap](../roadmap.md) owns the milestone boundary and later SDK layers.
+The [pre-alpha SDK baseline](sdk-baseline.md) covers direct embedding and CLAP export. `ComponentSchema`, `BoundComponent<C>` and `InstanceRuntime<P>` own the schema, bound definition and live instance respectively.
 
 ## Goal
 

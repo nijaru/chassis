@@ -1,6 +1,6 @@
 # Measurement foundations
 
-Measurements operate on caller-owned samples in [`chassis-dsp`](../../crates/chassis-dsp) and require no component, runtime, deployment format or backend.
+These pre-alpha utilities in [`chassis-dsp`](../../crates/chassis-dsp) operate on caller-owned samples without a component or backend. They are outside the [qualified core](sdk-baseline.md).
 
 ## Sample peak
 

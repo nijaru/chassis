@@ -1,8 +1,8 @@
 # Chassis
 
-Chassis is a modular Rust audio SDK in development. Today you can measure samples independently, build an effect, instrument or event processor, run it directly on caller-owned buffers, and export it as a CLAP plug-in. The same component handles timed controls, state and resources in realtime and sequential offline processing.
+Chassis is a modular Rust audio SDK in development. Write an effect, instrument or event processor once, run it on caller-owned buffers, and export it as a CLAP plug-in. The same component handles timed controls, state and resources in realtime and sequential offline processing.
 
-The [design](docs/architecture.md) also covers independent DSP and analysis utilities, processing chains, rendering and playback. Chassis does not yet supply a general DSP library, graph engine, media or device backend, or third-party plug-in host.
+The [first stability target](docs/roadmap.md) is direct embedding and CLAP export. Independent [sample measurements](docs/design/measurement.md) are available separately. The [architecture](docs/architecture.md) also describes future capabilities; Chassis does not yet supply a graph engine, rendering service, media or device backend, or third-party plug-in host.
 
 **Pre-alpha / work in progress.** The crates are unpublished, and the public APIs and CHSS state format are not stable. Pre-alpha APIs may be replaced aggressively when doing so produces a simpler, safer, more general design.
 

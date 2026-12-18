@@ -4,7 +4,7 @@
 
 Chassis is a modular Rust audio SDK. Developers should be able to write DSP, run it in applications, or deploy it as plug-ins. A meter should work on a slice of samples. An effect should run in an offline tool or a host. A larger application should be able to use either without adopting a Chassis project model, event loop, or global engine.
 
-**Today** the production libraries provide a component runtime, CLAP export and initial independent sample-peak and RMS meters. The [SDK baseline](design/sdk-baseline.md) covers the component runtime and CLAP export; newer DSP utilities remain pre-alpha and outside that commitment. The following design also defines where new capabilities belong; the [roadmap](roadmap.md) separates that direction from supported features.
+The [qualified baseline](design/sdk-baseline.md) covers the component runtime and CLAP export. Independent [measurements](design/measurement.md) are available outside that baseline. The layers below describe where capabilities belong, not what has shipped or what to build next. See the [roadmap](roadmap.md) for priorities.
 
 ## Layers and packages
 
@@ -36,7 +36,7 @@ The application chooses the render range, latency trimming, tail cutoff and canc
 
 ### Integration boundaries
 
-The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. CLAP is the first integration baseline, not the end of desktop plug-in deployment. [VST3 is the next plug-in format to qualify](roadmap.md#plug-in-deployment). Compare a reviewed wrapper with a native adapter against the shared semantics and lifecycle. A wrapper target is not supported merely because it builds; a focused probe can test core assumptions before either route is adopted.
+The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. CLAP is the first integration baseline, not the end of desktop plug-in deployment. [VST3 is the next plug-in format to evaluate](roadmap.md#plug-in-deployment). Compare a reviewed wrapper with a native adapter against the shared semantics and lifecycle. A wrapper target is not supported merely because it builds; a focused probe can test core assumptions before either route is adopted.
 
 Keep format, toolkit, device, codec, and OS concepts at their integration boundaries. Do not wrap a dependency merely to hide its name; wrap where Chassis must own stronger semantic or lifecycle guarantees.
 
