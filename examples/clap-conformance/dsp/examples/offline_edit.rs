@@ -8,9 +8,10 @@ use std::{error::Error, num::NonZeroU32};
 use chassis_conformance_dsp::ConformanceEffect;
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
-    automation::{ParameterEvent, ParameterEvents},
+    automation::ParameterEvents,
     parameters::{ParameterKind, ParameterValue},
     process::{ProcessConfig, ProcessContext, ProcessMode},
+    render::{Ramp, RenderPlan, RenderStatus},
     runtime::BoundComponent,
     state::StateLimits,
     transport::TransportSnapshot,
@@ -58,39 +59,40 @@ fn render(
     instance.activate(effect, config, DEFAULT_EFFECT_CONFIGURATION)?;
 
     let mut audio = dry_stereo();
-    let mut start = 0;
-    for &frames in partitions {
-        let end = start + frames;
-        // The source starts at INITIAL_COORDINATE on sample -1. The runtime
-        // starts interpolation at local sample 0, so clip *both* ends.
-        let last = (end - 1).min(RAMP_END);
-        let points = [
-            ParameterEvent::normalized_set(0, trim, coordinate(start)),
-            ParameterEvent::normalized_linear(
-                u32::try_from(last.saturating_sub(start))?,
-                trim,
-                coordinate(last),
-            ),
-        ];
-        let events = if start > RAMP_END {
-            &[][..] // Hold the completed endpoint.
-        } else if start == last {
-            &points[..1]
-        } else if omit_anchor_at == Some(start) {
-            &points[1..] // Negative control for the tests below.
-        } else {
-            &points[..]
-        };
-        let context = ProcessContext::new(
-            ProcessMode::Offline,
-            &TransportSnapshot::UNKNOWN,
-            ParameterEvents::new(events, u32::try_from(frames)?, 2)?,
-        );
-        let mut block = audio.each_mut().map(|channel| &mut channel[start..end]);
-        instance.process_stereo_in_place(context, &mut block)?;
-        start = end;
-    }
-    assert_eq!(start, audio[0].len());
+    let plan = RenderPlan {
+        source: 0..audio[0].len(),
+        max_frames: config.max_frames(),
+        latency: instance.active_latency().unwrap(),
+        trim_latency: true,
+        tail_limit: 0,
+    };
+    let sizes = partitions
+        .iter()
+        .map(|&n| u32::try_from(n))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut points = Vec::with_capacity(2);
+    let report = plan.run(
+        &sizes,
+        || false,
+        |block| -> Result<_> {
+            points.clear();
+            points.extend(block.ramp(0..=RAMP_END, Ramp::Normalized(trim), coordinate));
+            // Negative control: remove the source anchor but retain the endpoint.
+            let omit = usize::from(points.len() == 2 && omit_anchor_at == Some(block.input.start));
+            let context = ProcessContext::new(
+                ProcessMode::Offline,
+                &TransportSnapshot::UNKNOWN,
+                ParameterEvents::new(&points[omit..], block.frames, 2)?,
+            );
+            let mut stereo = audio
+                .each_mut()
+                .map(|channel| &mut channel[block.input.clone()]);
+            instance.process_stereo_in_place(context, &mut stereo)?;
+            Ok(instance.active_tail().unwrap())
+        },
+    )?;
+    assert_eq!(report.status, RenderStatus::Complete);
+    assert_eq!(report.written, audio[0].len());
     assert_eq!(
         instance.parameters().normalized_coordinate(trim)?,
         Some(coordinate(RAMP_END))

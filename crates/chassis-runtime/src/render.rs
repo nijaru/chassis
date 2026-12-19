@@ -1,0 +1,223 @@
+//! Sequential buffer rendering without a device, transport clock or project model.
+//!
+//! The driver owns frame bookkeeping, not samples. For each block, process the
+//! indicated input (silence during drain), copy the retained frames to the
+//! indicated output range, then return the completed processor tail snapshot.
+//! Supply the same history and source mapping when comparing a preview to a crop.
+
+use core::{
+    num::NonZeroU32,
+    ops::{Range, RangeInclusive},
+};
+
+use crate::{
+    automation::{ParameterEvent, ParameterEventValue},
+    parameters::ParameterIndex,
+    runtime::{LatencySamples, TailLength},
+};
+
+/// One forward pass. Positions count frames per channel, never interleaved samples.
+#[derive(Debug, Clone)]
+pub struct RenderPlan {
+    /// Absolute source range. An empty range performs no processing or drain.
+    pub source: Range<usize>,
+    /// Accepted processing ceiling, independent of the preferred partition.
+    pub max_frames: NonZeroU32,
+    /// Activation latency, already included in a correct processor tail.
+    pub latency: LatencySamples,
+    /// Discard initial latency from presentation, not from the input schedule.
+    pub trim_latency: bool,
+    /// Maximum silent frames to process after input. Infinite tails are refused.
+    pub tail_limit: usize,
+}
+
+/// Block-local view of a render. Output positions are relative to this pass.
+#[derive(Debug)]
+pub struct RenderBlock {
+    /// Absolute input frames. Empty at a drain or an explicit zero-frame call.
+    pub input: Range<usize>,
+    /// Number of frames to process, including silence during drain.
+    pub frames: u32,
+    /// Skip this many processed frames before writing to `output`.
+    pub skip: usize,
+    /// Valid destination frames, excluding discarded latency and padding.
+    pub output: Range<usize>,
+}
+
+/// Interpolation domain of a source segment.
+#[derive(Debug, Clone, Copy)]
+pub enum Ramp {
+    /// Evaluate and interpolate in plain parameter units.
+    Plain(ParameterIndex),
+    /// Interpolate coordinates before mapping to plain units.
+    Normalized(ParameterIndex),
+}
+
+impl RenderBlock {
+    /// Translate a point (including a note) exactly once across adjacent blocks.
+    #[must_use]
+    pub fn offset(&self, position: usize) -> Option<u32> {
+        if !self.input.contains(&position) {
+            return None;
+        }
+        u32::try_from(position - self.input.start).ok()
+    }
+
+    /// Clip an inclusive linear segment to this input block. Evaluate the original
+    /// source at the clipped endpoints, never the previous block's rounded result.
+    /// A single covered frame needs only a set. Both points count against capacity.
+    pub fn ramp(
+        &self,
+        segment: RangeInclusive<usize>,
+        ramp: Ramp,
+        mut value: impl FnMut(usize) -> f64,
+    ) -> impl Iterator<Item = ParameterEvent> {
+        let first = self.input.start.max(*segment.start());
+        let last = self.input.end.saturating_sub(1).min(*segment.end());
+        let anchor = self
+            .offset(first)
+            .filter(|_| first <= last)
+            .map(|offset| match ramp {
+                Ramp::Plain(index) => {
+                    ParameterEvent::set(offset, index, ParameterEventValue::Float(value(first)))
+                }
+                Ramp::Normalized(index) => {
+                    ParameterEvent::normalized_set(offset, index, value(first))
+                }
+            });
+        let end = self
+            .offset(last)
+            .filter(|_| first < last)
+            .map(|offset| match ramp {
+                Ramp::Plain(index) => ParameterEvent::linear(offset, index, value(last)),
+                Ramp::Normalized(index) => {
+                    ParameterEvent::normalized_linear(offset, index, value(last))
+                }
+            });
+        anchor.into_iter().chain(end)
+    }
+}
+
+/// Reason processing stopped. Only `Complete` promises the full finite drain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderStatus {
+    /// All input and the declared finite tail were processed.
+    Complete,
+    /// Caller cancelled at a block boundary.
+    Cancelled,
+    /// The caller's drain limit or representable output range was exhausted.
+    Cutoff,
+    /// No finite drain bound was available.
+    InfiniteTail,
+    /// A larger bound appeared during drain; the original budget is no longer reliable.
+    TailChanged,
+}
+
+/// Committed progress at a block boundary. Counts exclude any unprocessed input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use = "check the render status before treating the output as complete"]
+pub struct RenderReport {
+    /// Completion or explicit early stop.
+    pub status: RenderStatus,
+    /// Number of consumed source frames, excluding silence.
+    pub consumed: usize,
+    /// Silent frames processed after input.
+    pub drained: usize,
+    /// Valid output frames after any latency trim.
+    pub written: usize,
+}
+
+impl RenderPlan {
+    /// Drive ordinary processing calls. `partitions` requests successive block
+    /// sizes while work remains, including explicit zero calls. Extra entries
+    /// after completion are ignored. Sizes are capped to the active limit
+    /// and remaining input or drain. After the list ends, use the active limit.
+    /// Cancellation is checked before each call. Keep controls and resources
+    /// fixed during drain; a constant tail snapshot does not renew its budget.
+    /// Check [`RenderReport::status`] even on `Ok`: cancellation and incomplete
+    /// drains retain the valid output prefix rather than returning a DSP error.
+    ///
+    /// # Errors
+    /// Propagates the first processing or output error without retry or rollback.
+    pub fn run<E>(
+        &self,
+        partitions: &[u32],
+        mut cancelled: impl FnMut() -> bool,
+        mut process: impl FnMut(&RenderBlock) -> Result<TailLength, E>,
+    ) -> Result<RenderReport, E> {
+        let mut report = RenderReport {
+            status: RenderStatus::Complete,
+            consumed: 0,
+            drained: 0,
+            written: 0,
+        };
+        let mut requests = partitions.iter().copied();
+        let mut trim = if self.trim_latency {
+            self.latency.get() as usize
+        } else {
+            0
+        };
+        let mut tail = TailLength::ZERO;
+        for draining in [false, true] {
+            let bound = if draining {
+                let TailLength::FiniteSamples(samples) = tail else {
+                    report.status = RenderStatus::InfiniteTail;
+                    break;
+                };
+                samples
+            } else {
+                0
+            };
+            let mut remaining = if draining {
+                usize::try_from(bound)
+                    .unwrap_or(usize::MAX)
+                    .min(self.tail_limit)
+                    .min(usize::MAX - report.written)
+            } else {
+                self.source.len()
+            };
+            while remaining != 0 {
+                if cancelled() {
+                    report.status = RenderStatus::Cancelled;
+                    return Ok(report);
+                }
+                let max = self.max_frames.get();
+                let frames = requests
+                    .next()
+                    .unwrap_or(max)
+                    .min(max)
+                    .min(u32::try_from(remaining).unwrap_or(u32::MAX));
+                let count = frames as usize;
+                let skip = trim.min(count);
+                let start = self.source.start + report.consumed;
+                let input_count = if draining { 0 } else { count };
+                let block = RenderBlock {
+                    input: start..start + input_count,
+                    frames,
+                    skip,
+                    output: report.written..report.written + (count - skip),
+                };
+                tail = process(&block)?;
+                trim -= skip;
+                remaining -= count;
+                report.written = block.output.end;
+                report.consumed += input_count;
+                if draining {
+                    report.drained += count;
+                    match tail {
+                        TailLength::Infinite => report.status = RenderStatus::InfiniteTail,
+                        TailLength::FiniteSamples(n) if n > bound => {
+                            report.status = RenderStatus::TailChanged;
+                        }
+                        TailLength::FiniteSamples(_) => continue,
+                    }
+                    return Ok(report);
+                }
+            }
+            if draining && u64::try_from(report.drained) != Ok(bound) {
+                report.status = RenderStatus::Cutoff;
+            }
+        }
+        Ok(report)
+    }
+}

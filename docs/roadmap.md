@@ -6,11 +6,11 @@ Build a modular Rust SDK for audio software. A developer should be able to use a
 
 The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct embedding and CLAP export at `90dd4b6`. Keep those workflows working as the pre-alpha APIs evolve. [Sample measurements](design/measurement.md) also work independently. Neither a stability declaration nor a broader DSP catalog is needed to continue development.
 
-The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. **The caller still drives sequential rendering, block positions, last-block handling and bounded tail draining.** Moving that repeated work into optional SDK code is the active milestone.
+The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
 ## Active milestone — composition and rendering
 
-Steps 1–3 and prepared timing are implemented. [Sequential buffer rendering](next-runtime-slice.md) is next. Each step should leave a usable public path and a reference check for the next step.
+Steps 1–4 are implemented. The [current task](next-runtime-slice.md) is to check the milestone exit through an independent application workload. Each step should leave a usable public path and a reference check for the next step.
 
 | Step | What the SDK should do | How to tell it works |
 | --- | --- | --- |
@@ -18,9 +18,9 @@ Steps 1–3 and prepared timing are implemented. [Sequential buffer rendering](n
 | 2. Parallel paths — done | Split and merge audio, compensate unequal latency and prepare replacements off the callback. | [`StereoMergePlan`](design/composition.md#parallel-stereo-merge) swaps matched branches and compensation atomically. Impulses, stale and failed publications, two post-switch blocks, callback allocation and off-audio retirement are checked. |
 | 3. Native note and control routing — done | Route timed controls to repeated instances and native note events from a source to an instrument. Exercise a sidechain before generalizing port routing. | [`ParameterRoutes`](design/composition.md#control-note-and-sidechain-routes) isolate repeated instances; [`RoutedInstance`](design/composition.md#control-note-and-sidechain-routes) preserves note identity, offsets, ordering and sink bounds; explicit sidechain routing is validated. MIDI remains native runtime input. |
 | 4a. Prepared timing — done | Let a scheduler inspect an active instance or borrowed chain without owning its stages. | Verify rate, frame ceiling, summed latency and changing tail bounds without processing or releasing the chain. |
-| 4b. Sequential rendering — next | Drive one instance or a prepared chain from buffers. Translate positions, handle the last block and drain according to caller limits. | Equivalent block partitions produce the expected audio, length and final state. Cover latency trimming, cancellation and bounded handling of infinite tails without a device or wall clock. |
+| 4b. Sequential rendering — done | Drive one instance or a prepared chain from buffers. Translate positions, handle the last block and drain according to caller limits. | Equivalent block partitions produce the expected audio, length and final state. Cover latency trimming, cancellation and bounded handling of infinite tails without a device or wall clock. |
 
-**Milestone exit:** an application can render and stream the same processing description with independent instances, without duplicating routing or compensation. Demonstrate this through public APIs. Verify callback work and reclamation separately from offline correctness. Keep timeline, edit history, transport policy and render choices with the caller. Check both a DAW-style caller that owns scheduling and a plug-in that embeds processing without the renderer. Use small public-API fixtures, not a DAW implementation or another format adapter.
+**Milestone exit — next:** an application can render and stream the same processing description with independent instances, without duplicating routing or compensation. Demonstrate this through public APIs. Verify callback work and reclamation separately from offline correctness. Keep timeline, edit history, transport policy and render choices with the caller. Check both a DAW-style caller that owns scheduling and a plug-in that embeds processing without the renderer. Use small public-API fixtures, not a DAW implementation or another format adapter.
 
 ## Supporting work and later milestones
 

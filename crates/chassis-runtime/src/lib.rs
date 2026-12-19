@@ -17,6 +17,7 @@ pub mod modulation;
 pub mod parameters;
 pub mod prepared;
 pub mod process;
+pub mod render;
 pub mod runtime;
 pub mod schema;
 pub mod state;

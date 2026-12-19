@@ -36,7 +36,7 @@ Block-shape rejection or wet failure leaves caller audio unchanged and does not 
 
 ## Execution boundary
 
-Prepared timing is available today. Sequential block delivery below is the next design target. Keep the existing stereo paths as specific conveniences. A compensated copy of one input is not a mixer for independent sources. Neither a serial chain nor a note remapper defines the port model for all processors.
+Keep the existing stereo paths as specific conveniences. A compensated copy of one input is not a mixer for independent sources. Neither a serial chain nor a note remapper defines the port model for all processors.
 
 ### Prepared timing
 
@@ -46,13 +46,21 @@ For a serial path, sum conservative stage tail bounds under unchanged controls a
 
 ### Block delivery
 
+[`RenderPlan::run`](../../crates/chassis-runtime/src/render.rs) schedules a half-open source range. Set the ceiling and latency from the active instance or chain. A finite list of requested block sizes can include zero; requests are capped at the ceiling and remaining phase length. Once exhausted, the driver uses the ceiling. Empty input does no work. The driver neither allocates sample buffers nor chooses a channel layout.
+
+For each block, supply `input` (absolute source frames) or silence for an empty input with positive `frames`. Process once, discard `skip` leading frames, write the remainder to `output` (relative to the pass) and return the completed tail. Use `RoutedInstance::runtime()` to inspect timing while a note route holds the borrow. Keep the activation and latency fixed throughout a pass.
+
+Check `RenderReport::status` before accepting an export. Cancellation between calls, cutoff, an infinite tail or a bound exceeding the original drain budget leave a valid prefix with consumed, drained and written counts. Processing and sink errors propagate immediately without rollback. See the [offline edit](../../examples/clap-conformance/dsp/examples/offline_edit.rs) for an in-place zero-latency caller and the [delayed preview](../../crates/chassis-runtime/tests/support/linked_composition/chain.rs) for separate input and output positions.
+
 Keep manual contexts for callers with their own scheduler. Prepared routing translates addresses and checks capacity; it does not choose edits. Share block validation, stage execution and failure handling between manual and routed delivery. Do not add a method for each combination of streams. In particular, the current note adapter supplies empty parameter events; a caller needing simultaneous notes and automation must be able to preserve both in one runtime call, never advance the same block twice.
 
-The driver partitions a half-open frame range. A point on the next block boundary belongs to that next block. For a crossing ramp, evaluate the original segment at the first and last covered samples in its interpolation domain, not just at events inside the block. Follow the [parameter contract](parameters-state.md) for anchors, one-sample blocks and event capacity. Preserve coincident event order. The caller supplies source history and transport; slicing a block does not imply a seek or a new musical clock.
+Use `RenderBlock::offset` for points and `RenderBlock::ramp` for inclusive plain or normalized segments. A point on the next block boundary belongs to that next block. For a crossing ramp, evaluate the original segment at the first and last covered samples in its interpolation domain, not just at events inside the block. Follow the [parameter contract](parameters-state.md) for anchors, one-sample blocks and event capacity. Preserve coincident event order. The caller supplies source history and transport; slicing a block does not imply a seek or a new musical clock.
 
 Reuse ordinary processing for input and silent drain. Report consumed input, presentation position and valid output frames separately, including on cancellation or cutoff. Buffer capacity and padding are not rendered duration. With the same history, source mapping, processing settings and events, a preview must match the corresponding crop of a latency-compensated full render. Trimming discards initial delayed frames from presentation; it does not shift input automation or add latency to the tail. No driver may infer rollback from unchanged output after a stage failure.
 
 ## Verification
+
+Sequential rendering: `cargo run --locked -p chassis-conformance-dsp --example offline_edit` matched samples and preset bytes across four partitions. The corresponding example tests retained the missing-anchor negative control. The runtime `render` and `routing` suites checked termination, valid counts, boundaries and note order. The linked composition tests below checked raw versus trimmed delay, a replayed preview against a full crop, routed final state and heap activity. Workspace tests passed 433 default and 446 all-feature. Formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete passed.
 
 Prepared timing: `cargo test --locked -p chassis-runtime --test serial_chain --test routing` covered changing bounds, overflow, preflight and poisoning. The linked composition command below checked a nested two-delay impulse against the reported five samples and monitored heap operations during timing queries and processing. Workspace tests passed 427 default and 440 all-feature; formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete passed.
 

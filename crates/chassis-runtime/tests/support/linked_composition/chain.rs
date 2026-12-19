@@ -194,6 +194,80 @@ fn nested_delays_report_the_observed_impulse_position() {
     assert_eq!(audio[0], [0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
 }
 
+#[test]
+fn trimmed_preview_matches_a_full_crop_with_replayed_history() {
+    use chassis_runtime::render::{RenderPlan, RenderStatus};
+    let render = |end: usize, partitions: &[u32], trim_latency| {
+        let definition = BoundComponent::new(Delay(3)).unwrap();
+        let mut instance = definition.instantiate();
+        instance
+            .activate(&definition, config(), DEFAULT_EFFECT_CONFIGURATION)
+            .unwrap();
+        let trim = instance.schema().parameter_index("trim").unwrap();
+        let source = ParameterIndex::new(9);
+        let routes = ParameterRoutes::new([ParameterRoute::new(source, 0, trim)], 1).unwrap();
+        let mut chain =
+            SerialChain::with_routes([&mut instance as &mut dyn StereoStage<f64>], routes, None)
+                .unwrap();
+        let plan = RenderPlan {
+            source: 0..end,
+            max_frames: chain.max_frames(),
+            latency: chain.latency().unwrap(),
+            trim_latency,
+            tail_limit: 3,
+        };
+        let mut output = [f64::NAN; 16];
+        let heap = HeapProbe::start();
+        let report = plan
+            .run(
+                partitions,
+                || false,
+                |block| {
+                    let mut scratch = [[0.0; FRAMES as usize]; 2];
+                    let mut stereo = scratch.each_mut().map(|c| &mut c[..block.frames as usize]);
+                    for (sample, frame) in stereo[0].iter_mut().zip(block.input.clone()) {
+                        *sample = f64::from(u32::try_from(frame + 1).unwrap());
+                    }
+                    let event = block.offset(4).map(|offset| {
+                        ParameterEvent::set(offset, source, ParameterEventValue::Float(0.5))
+                    });
+                    let parameters =
+                        ParameterEvents::new(event.as_slice(), block.frames, 1).unwrap();
+                    chain.process_routed(
+                        block.frames,
+                        ProcessMode::Offline,
+                        &TransportSnapshot::UNKNOWN,
+                        parameters,
+                        &mut stereo,
+                    )?;
+                    output[block.output.clone()].copy_from_slice(&stereo[0][block.skip..]);
+                    chain.tail()
+                },
+            )
+            .unwrap();
+        heap.assert_empty();
+        assert_eq!(report.status, RenderStatus::Complete);
+        assert_eq!((report.consumed, report.drained), (end, 3));
+        assert_eq!(report.written, if trim_latency { end } else { end + 3 });
+        assert!(output[report.written..].iter().all(|v| v.is_nan()));
+        drop(chain);
+        assert_eq!(
+            instance.parameters().get("trim"),
+            Some(&ParameterValue::Float(0.5))
+        );
+        output
+    };
+    let full = render(13, &[8, 5], true);
+    let raw = render(13, &[1; 16], false);
+    let preview = render(9, &[0, 4, 3, 2, 1], true);
+    assert_eq!(&raw[3..], &full[..13]);
+    assert_eq!(&preview[3..9], &full[3..9]);
+    assert_eq!(
+        &preview[..9],
+        &[1.0, 2.0, 3.0, 4.0, 2.5, 3.0, 3.5, 4.0, 4.5]
+    );
+}
+
 enum Stage {
     Gain(InstanceRuntime<Trim>),
     Delay(InstanceRuntime<DelayedGain>),

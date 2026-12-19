@@ -383,6 +383,12 @@ impl<'a, P: Processor> RoutedInstance<'a, P> {
         })
     }
 
+    /// Inspect activation timing and completed state without releasing the route.
+    #[must_use]
+    pub fn runtime(&self) -> &InstanceRuntime<P> {
+        self.runtime
+    }
+
     /// Route source notes and process one block without an output sink.
     ///
     /// # Errors

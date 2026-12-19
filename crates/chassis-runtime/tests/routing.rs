@@ -835,6 +835,79 @@ fn note_route_preserves_identity_offsets_and_output_order() {
 }
 
 #[test]
+fn render_routes_boundary_notes_once_in_source_order() {
+    use chassis_runtime::render::{RenderPlan, RenderStatus};
+    let (mut runtime, input, _) = make_instrument();
+    let audio = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
+    let plan = RenderPlan {
+        source: 10..18,
+        max_frames: runtime.active_config().unwrap().process().max_frames(),
+        latency: runtime.active_latency().unwrap(),
+        trim_latency: false,
+        tail_limit: 0,
+    };
+    let routes = NoteRoutes::new([NoteRoute::new(Some(input), input)]).unwrap();
+    let mut route = RoutedInstance::new(&mut runtime, routes, 3).unwrap();
+    let mut capture = Capture::default();
+    let report = plan
+        .run(
+            &[3, 5],
+            || false,
+            |block| {
+                let events: Vec<_> = [(12, 1), (13, 2), (13, 3), (18, 4)]
+                    .into_iter()
+                    .filter_map(|(position, id)| {
+                        Some(source_note(
+                            block.offset(position)?,
+                            NoteEventKind::On {
+                                address: note_address(input, id, 60),
+                                velocity: NormalizedValue::new(0.75).unwrap(),
+                            },
+                        ))
+                    })
+                    .collect();
+                let mut left = [0.0; 5];
+                let mut right = [0.0; 5];
+                let mut buffers = [
+                    ChannelBuffer::output_only(
+                        OutputEndpoint::new(audio, 0),
+                        &mut left[..block.input.len()],
+                        block.frames,
+                    )
+                    .unwrap(),
+                    ChannelBuffer::output_only(
+                        OutputEndpoint::new(audio, 1),
+                        &mut right[..block.input.len()],
+                        block.frames,
+                    )
+                    .unwrap(),
+                ];
+                route.process_with_output(
+                    block.frames,
+                    ProcessMode::Offline,
+                    &TransportSnapshot::UNKNOWN,
+                    NoteEvents::new(&events, block.frames, 3).unwrap(),
+                    &mut buffers,
+                    &mut capture,
+                )?;
+                Ok::<_, RouteError>(route.runtime().active_tail().unwrap())
+            },
+        )
+        .unwrap();
+    assert_eq!(report.status, RenderStatus::Complete);
+    assert_eq!(capture.len, 3);
+    for (event, (offset, id)) in capture
+        .events
+        .iter()
+        .flatten()
+        .zip([(2, 1), (0, 2), (0, 3)])
+    {
+        assert_eq!(event.offset(), offset);
+        assert_eq!(event.kind().address().note_id(), Some(NoteId::new(id)));
+    }
+}
+
+#[test]
 fn note_routes_reject_duplicates_targets_and_unrouted_events_before_processing() {
     let (mut runtime, input_port, _) = make_instrument();
     let source = EventPortIndex::new(7);

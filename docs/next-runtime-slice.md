@@ -1,20 +1,13 @@
-# Current task — sequential buffer rendering
+# Current task — validate independent rendering and streaming callers
 
-Implement [step 4b](roadmap.md#active-milestone--composition-and-rendering). Read [prepared timing and block delivery](design/composition.md#prepared-timing), [runtime processing](design/runtime.md) and the [offline edit example](../examples/clap-conformance/dsp/examples/offline_edit.rs). Start by reproducing the references:
+Check the [composition and rendering milestone exit](roadmap.md#active-milestone--composition-and-rendering). The [sequential driver](design/composition.md#block-delivery) now schedules ordinary processing calls. The existing dry/wet merge shares one input. Test whether callers with independently prepared inputs can use these primitives without adopting a Chassis scheduler for realtime work.
 
-```sh
-cargo run --locked -p chassis-conformance-dsp --example offline_edit
-cargo test --locked -p chassis-conformance-dsp --example offline_edit
-cargo test --locked -p chassis-runtime --test serial_chain --test routing
-cargo test --locked -p chassis-runtime --all-features --test realtime_alloc linked_composition
-```
+## Start from public callers
 
-## Deliver one optional driver
+Read the [offline edit](../examples/clap-conformance/dsp/examples/offline_edit.rs) and [linked chain](../crates/chassis-runtime/tests/support/linked_composition/chain.rs). The latter checks a delayed preview and an outer processor's timing, but its timing wrapper does not process an actual outer block.
 
-- Replace a working caller's block loop. Drive one active instance and a prepared serial chain using caller-owned buffers, range, history, transport and policies. Use the accepted frame ceiling, latency and completed tail rather than reconstructing stages. Keep direct callback processing independent.
-- Translate point events and crossing ramps into block-local input, preserving source order, interpolation anchors and final state. Retain the missing-anchor negative control. Exercise routed controls and boundary notes without processing a block twice.
-- Report consumed input, output positions and valid frames. Separate latency trimming from bounded drain. Stop explicitly on cancellation, cutoff or refusal of an unbounded tail. No invented seek history.
+- Build a small headless example with two independent PCM inputs on one sample clock, different start positions, different processing latencies and a timed gain change. Keep placement and summing in the caller. Use an impulse and a hand-computed reference independent of the render driver.
+- Run the same processing description with fresh instances through `RenderPlan` and a caller-scheduled streaming loop. Share routing and alignment logic. Compare the compensated overlap, a preview with matching history, valid length and final controls across different partitions. Verify callback allocation and retirement separately.
+- Exercise an outer processor forwarding a real block through prepared processing without depending on the offline driver. Check its reported timing against the samples. If ownership prevents this, document the exact blocked lifecycle rather than introducing self-references or a general graph.
 
-**Done when** equivalent legal partitions, including zero and short blocks, produce reference audio, lengths and final state. With matching history, compare a preview against a crop of compensated full output. Check the existing chain and merge references and verify callback and reclamation bounds separately. No files, devices, editable timeline, graph scheduler or plug-in host are required.
-
-Record behavior and checks in [composition](design/composition.md). Review the roadmap milestone exit against public callers before choosing the next task.
+**Stop** when the caller paths are demonstrated or the smallest concrete missing capability is identified. Record checks in [composition](design/composition.md), review the milestone exit and advance the roadmap and this file. Do not add a timeline, file format, device, resampler, plug-in host or mixer API merely for this test.
