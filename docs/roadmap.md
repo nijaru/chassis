@@ -4,11 +4,11 @@ Build a modular Rust SDK for audio software. A developer should be able to use a
 
 ## Active milestone — consumer-driven fixes
 
-The [current task](next-runtime-slice.md) is a standalone dB gain envelope for sequential PCM processing. Avoid repeated point searches and gain conversions during holds while preserving exact frame coordinates for previews. Keep fade and timeline policy in the application.
+[Gain envelope processing](design/gain.md) is complete. Use the [current task](next-runtime-slice.md) to identify the next consumer limitation before extending the SDK.
 
 ## Available today
 
-- **Standalone DSP:** [meters](design/measurement.md), [peaking EQ](design/equalization.md), [compression](design/dynamics.md), [short-gap interpolation](design/repair.md) and optional [spectral processing](design/spectral.md). These work without a component.
+- **Standalone DSP:** [meters](design/measurement.md), [gain envelopes](design/gain.md), [peaking EQ](design/equalization.md), [compression](design/dynamics.md), [short-gap interpolation](design/repair.md) and optional [spectral processing](design/spectral.md). These work without a component.
 - **Execution:** [direct embedding](design/authoring-api.md#embedded-compressor), [serial and parallel composition](design/composition.md), [routing](design/composition.md#control-note-and-sidechain-routes) and [sequential rendering](design/composition.md#block-delivery). Applications own scheduling, independent source placement and summing. See [composition checks](design/composition.md#verification) for coverage.
 - **Deployment:** the [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct embedding and CLAP export at `90dd4b6`. It does not qualify later revisions, composition or named hosts.
 

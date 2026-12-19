@@ -1,0 +1,24 @@
+# Sample-positioned gain
+
+[`GainEnvelope`](../../crates/chassis-dsp/src/gain.rs) converts a borrowed series of frame positions and dB offsets into linear amplitude. It needs no sample rate, component or runtime. Use `GainPoint` directly or implement `From<LocalPoint> for GainPoint` for a copyable point type. Conversion must be deterministic and allocation-free. The cursor retains the slice, not a second point array.
+
+## Signal and coordinates
+
+`new(trim_db, points)` rejects non-increasing positions and requires the trim alone and the trim plus each offset to convert to finite, strictly positive amplitudes. There is no implicit mute, clipping, smoothing or saturation of output samples. An empty series applies trim alone. A single point applies everywhere. Otherwise hold the nearest endpoint outside the series.
+
+For frame `t` between points `a` and `b`, interpolate **in dB** and then convert once:
+
+```text
+db = a.db + (b.db - a.db) * (t - a.frame) / (b.frame - a.frame)
+amplitude = 10 ^ ((trim_db + db) / 20)
+```
+
+`at(t)` uses the exact authored value at each anchor. Subtract `u64` positions before conversion so a short ramp retains its spacing even near the last representable frame. Distances beyond 2^53 can round in `f64`. Bound interpolation to the endpoint range to contain rounding near extreme levels. Use the same multiplier for all channels that should follow the same control.
+
+Applications choose the coordinate origin, placement, fade endpoints and curve, channel policy and summing order. A preview supplies positions in the original envelope, not positions relative to the preview start. Seeking this curve does not restore EQ, compressor or other signal history. Component [parameter events](parameters-state.md) still have their own delivery and state contracts.
+
+## Cost and checks
+
+Construction validates in one pass. Sequential calls update a segment index in constant time and reuse the multiplier on holds. Crossing multiple points or returning to an earlier segment takes at most a binary search. Evaluation does not accumulate a slope or recursively multiply a step, so access order does not change the result.
+
+[Tests](../../crates/chassis-dsp/tests/gain.rs) exercise rejected levels, duplicate and reversed frames, adjacent points, irregular partitions, late coordinates and out-of-order crops. A heap probe covers construction and evaluation. This is not callback deadline qualification. A release consumer comparison checked byte-identical stereo output for 0, 1, 4, 300, 3,000 and 30,000 points. Dense curves benefited most from removing per-frame searches; sparse timings varied.
