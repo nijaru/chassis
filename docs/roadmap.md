@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — fixed compressor
+## Active milestone — spectral reconstruction
 
-The [current task](next-runtime-slice.md) is a standalone compressor for mono and linked stereo streams. Verify gain behavior and history across preview boundaries without adding a mastering workflow.
+The [current task](next-runtime-slice.md) is to evaluate shared short-time analysis and reconstruction for measurement and spectral processing. Verify identity at the edges before implementing any edits. Applications own masks, selections and reports.
+
+## Completed milestone — fixed compressor
+
+The [standalone compressor](design/dynamics.md) processes mono and linked stereo streams. Replaying a transient before a selection reproduces the gain history of the full render.
 
 ## Completed evaluation — integrated loudness
 

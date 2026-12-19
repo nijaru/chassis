@@ -1,0 +1,157 @@
+//! Fixed dynamics processing on caller-owned PCM.
+
+use core::fmt;
+
+/// Unsupported compressor setting. Values are rejected, never clamped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompressorError {
+    /// Sample rate outside 8–384 kHz.
+    SampleRate,
+    /// Threshold outside −120 to +24 dBFS.
+    Threshold,
+    /// Ratio outside 1:1 to 100:1.
+    Ratio,
+    /// Attack outside 0–60,000 ms.
+    Attack,
+    /// Release outside 0–60,000 ms.
+    Release,
+}
+
+impl fmt::Display for CompressorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::SampleRate => "sample rate must be 8000..=384000 Hz",
+            Self::Threshold => "threshold must be -120..=24 dBFS",
+            Self::Ratio => "ratio must be 1..=100",
+            Self::Attack => "attack must be 0..=60000 ms",
+            Self::Release => "release must be 0..=60000 ms",
+        })
+    }
+}
+
+impl core::error::Error for CompressorError {}
+
+/// Feed-forward, hard-knee peak compressor with no lookahead or makeup gain.
+///
+/// Use one instance per mono stream or linked stereo pair. Cloning copies the
+/// current gain history. Feed finite PCM; this is not a peak limiter.
+///
+/// ```
+/// use chassis_dsp::dynamics::Compressor;
+/// let mut compressor = Compressor::new(48_000., -12., 2., 0., 100.)?;
+/// let [left, right] = compressor.process_stereo([1., -0.25]);
+/// assert!((20. * left.log10() + 6.).abs() < 1e-10);
+/// assert_eq!(right, -0.25 * left);
+/// # Ok::<(), chassis_dsp::dynamics::CompressorError>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct Compressor {
+    threshold_db: f64,
+    slope: f64,
+    attack: f64,
+    release: f64,
+    reduction_db: f64,
+}
+
+impl Compressor {
+    /// Prepare fixed settings. Threshold is relative to unit amplitude. A ratio
+    /// of 1 bypasses processing. Attack and release are time constants for gain
+    /// reduction in dB: one time constant closes 1 − 1/e of the remaining gap.
+    /// Zero means immediate.
+    ///
+    /// # Errors
+    /// Returns [`CompressorError`] for non-finite or out-of-range settings.
+    pub fn new(
+        sample_rate: f64,
+        threshold_db: f64,
+        ratio: f64,
+        attack_ms: f64,
+        release_ms: f64,
+    ) -> Result<Self, CompressorError> {
+        if !(8000.0..=384_000.0).contains(&sample_rate) {
+            return Err(CompressorError::SampleRate);
+        }
+        if !(-120.0..=24.0).contains(&threshold_db) {
+            return Err(CompressorError::Threshold);
+        }
+        if !(1.0..=100.0).contains(&ratio) {
+            return Err(CompressorError::Ratio);
+        }
+        let step = |ms: f64| {
+            if !(0.0..=60_000.0).contains(&ms) {
+                return None;
+            }
+            Some(if ms == 0.0 {
+                1.0
+            } else {
+                -(-1000.0 / (ms * sample_rate)).exp_m1()
+            })
+        };
+        Ok(Self {
+            threshold_db,
+            slope: 1.0 - ratio.recip(),
+            attack: step(attack_ms).ok_or(CompressorError::Attack)?,
+            release: step(release_ms).ok_or(CompressorError::Release)?,
+            reduction_db: 0.0,
+        })
+    }
+
+    /// Restore unity gain without changing settings.
+    pub fn reset(&mut self) {
+        self.reduction_db = 0.0;
+    }
+
+    fn gain(&mut self, peak: f64) -> f64 {
+        if self.slope == 0.0 {
+            return 1.0;
+        }
+        let target = if peak == 0.0 {
+            0.0
+        } else {
+            (20.0 * peak.log10() - self.threshold_db).max(0.0) * self.slope
+        };
+        let delta = target - self.reduction_db;
+        let step = if delta > 0.0 {
+            self.attack
+        } else {
+            self.release
+        };
+        self.reduction_db = if step < 1.0 {
+            self.reduction_db + step * delta
+        } else {
+            target
+        };
+        // Below this point the multiplier rounds to unity. Avoid subnormal decay.
+        if target == 0.0 && self.reduction_db < f64::EPSILON {
+            self.reduction_db = 0.0;
+        }
+        10.0_f64.powf(-self.reduction_db / 20.0)
+    }
+
+    /// Advance one mono sample, applying the updated gain immediately.
+    #[inline]
+    pub fn process_sample(&mut self, sample: f64) -> f64 {
+        sample * self.gain(sample.abs())
+    }
+
+    /// Advance one stereo frame, linking both gains to the larger magnitude.
+    #[inline]
+    pub fn process_stereo(&mut self, [left, right]: [f64; 2]) -> [f64; 2] {
+        let gain = self.gain(left.abs().max(right.abs()));
+        [left * gain, right * gain]
+    }
+
+    /// Process a mono block in place. Empty input leaves history unchanged.
+    pub fn process(&mut self, samples: &mut [f64]) {
+        for sample in samples {
+            *sample = self.process_sample(*sample);
+        }
+    }
+
+    /// Process complete linked stereo frames in place.
+    pub fn process_stereo_block(&mut self, frames: &mut [[f64; 2]]) {
+        for frame in frames {
+            *frame = self.process_stereo(*frame);
+        }
+    }
+}
