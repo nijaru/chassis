@@ -9,6 +9,8 @@ Permissive dependencies normally satisfy both. They retain their own licenses/no
 
 ## Current workspace
 
+`chassis-time` has no dependencies. Its use by the DSP audiovisual example is development-only.
+
 `chassis-runtime` is std-only by default. The optional `shared-preparation` feature privately pins registry `rtrb =0.4.1` with default features disabled. It adds no runtime transitives or OS dependency and does not introduce unsafe code into Chassis. CLAP does not enable it. The crate is MIT OR Apache-2.0; distributions using the feature retain the applicable upstream notices.
 
 The audit covers only capacity-one construction, single-element `push`/`pop`, and endpoint destruction. In 0.4.1, successful operations move one initialized value and publish head/tail with Release; when a cached cursor is insufficient the peer cursor is refreshed once with Acquire. Cursors and slot payload then order return-slot reuse across the two queues. There are no retries, allocations, wakeups or peer checks in these operations. The final endpoint uses the abandonment flag (Release update and Acquire before final teardown) to drop unread values and free storage. Chassis never drops that endpoint on a callback. The unused chunk APIs are not part of this contract. This registry release includes the forgotten-chunk-iterator lifetime correction; review the same operations and rerun ownership/heap checks before changing versions. Safe std channel and try-lock APIs do not give this queue's no-lock/no-wake contract.

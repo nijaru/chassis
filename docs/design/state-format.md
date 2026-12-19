@@ -8,6 +8,8 @@ Use one deterministic, bounded, format-independent semantic representation for p
 
 Optimize for long-lived compatibility and migration safety rather than serializing Rust implementation layout.
 
+[Standalone semantic state](component-schema.md#semantic-controls-versus-audio-topology) and audio components share document conversion, identity checks before migration, complete parameter validation and custom policy admission. Binding authority and execution resources are never serialized.
+
 ## Semantic document
 
 The durable contract is `StateDocument`:

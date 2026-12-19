@@ -4,6 +4,7 @@
 
 | Package | Responsibility | Boundary reason |
 | --- | --- | --- |
+| `chassis-time` | Signed rational media time conversion | Independently usable by audio, visual and scheduling code without a DSP, backend, runtime or external dependency |
 | `chassis-dsp` | Component-independent DSP kernels and measurements | Usable on caller-owned samples without the runtime, a plugin ABI, or platform dependencies |
 | `chassis-runtime` | Format-independent component schema, instance lifecycle, processing, parameters, state, audio/events, and bounded telemetry | Usable without a plugin ABI or platform dependency; safe Rust, std-only by default |
 | `chassis-clap` | CLAP metadata, host lifecycle, buffer/event translation, and cross-thread state projection | Clack/CLAP dependency and deployment-specific lifetimes, failure handling, and qualification |
@@ -13,7 +14,7 @@
 | `chassis-clap-note-probe` | Exported native-note, expression, and voice-feedback instrument | Test artifact, not an authoring library |
 | `chassis-clap-midi-probe` | Exported MIDI 1/SysEx and MIDI 2/UMP event processor | Test artifact, not an authoring library |
 
-The runtime owns both immutable semantic definitions and the durable instance that executes them. Keeping these together avoids splitting tightly coupled schema, state, and lifecycle guarantees across packages. Domain modules remain explicit; root exports should be curated only when an actual authoring workflow benefits.
+Within `chassis-runtime`, `schema::SemanticSchema` and `semantics` serve standalone callers without a processor. The audio binding adds ports, policy and generation checks. A separate state package would not remove any mandatory external dependency today. Revisit when independent distribution or dependencies warrant it. Keeping these together avoids splitting tightly coupled schema, state, and lifecycle guarantees across packages. Domain modules remain explicit; root exports should be curated only when an actual authoring workflow benefits.
 
 ## Rules for new boundaries
 
@@ -29,11 +30,14 @@ A domain noun, long source file, roadmap item, or possible future feature is not
 Current production edges:
 
 ```text
+media scheduler    -> chassis-time
 export/application -> chassis-runtime -> rtrb (opt-in shared preparation)
 analysis/application -> chassis-dsp
 CLAP export        -> chassis-clap -> chassis-runtime
                                   -> Clack
 ```
+
+The DSP audiovisual example uses `chassis-time` as a development dependency only. No production audio package requires a scheduler or graphics backend.
 
 ## Extension boundaries
 

@@ -1,6 +1,6 @@
 # Runtime Ownership Model
 
-Status: `InstanceRuntime<P>` is the durable format-independent authority for one component instance. It owns one validated `ComponentSchema`, canonical mutable semantic state derived from that schema, and the active processor lifecycle. The proof-era constructor, endpoint-identity, audio-policy, metadata-ownership, and duplicate state-identity migrations are complete; exact public API spelling remains pre-alpha while the remaining cross-cutting audio contracts are finished.
+Status: `InstanceRuntime<P>` is the durable format-independent authority for one audio or event component instance. [Standalone controls](component-schema.md#semantic-controls-versus-audio-topology) share its validation rules without its processor lifecycle. It owns one validated `ComponentSchema`, canonical mutable semantic state derived from that schema, and the active processor lifecycle. The proof-era constructor, endpoint-identity, audio-policy, metadata-ownership, and duplicate state-identity migrations are complete; exact public API spelling remains pre-alpha while the remaining cross-cutting audio contracts are finished.
 
 ## Runtime roles
 

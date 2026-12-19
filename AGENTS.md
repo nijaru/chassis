@@ -5,7 +5,7 @@
 - `docs/architecture.md` owns scope and architectural constraints; `docs/design/` owns individual contracts. Before changing a contract, read the relevant architecture sections and design document. Update both where affected and migrate callers in the same change.
 - When asked to continue development, read `docs/roadmap.md` for the active milestone and `docs/next-runtime-slice.md` for the current task. On completion, record the checks and advance the task file to the next unfinished step. `docs/design/validation.md` owns qualification evidence, not priorities.
 - `docs/dependencies.md` and `docs/licensing.md` govern dependency and distribution changes.
-- Workspace packages: `chassis-dsp` (component-independent DSP and measurements), `chassis-runtime` (format-independent semantics and lifecycle), `chassis-clap` (CLAP deployment), and exported qualification fixtures under `examples/`.
+- Workspace packages: `chassis-time` (rational media time), `chassis-dsp` (component-independent DSP and measurements), `chassis-runtime` (format-independent semantics and lifecycle), `chassis-clap` (CLAP deployment), and exported qualification fixtures under `examples/`.
 - Development tracks `stable` in `rust-toolchain.toml`, Edition 2024. CI's explicit compiler is a validation baseline, not a declared MSRV.
 
 ```sh
@@ -26,7 +26,7 @@ CLAP packaging, pinned validator, and bounded fuzz commands live in `.github/wor
 - These packages are unpublished pre-alpha. Replace weak interfaces and migrate all callers; there is no compatibility-shim requirement. Existing tests and prior plans do not make an abstraction mandatory.
 - Before removing or narrowing a public API, trace how an SDK consumer would perform the same task. A lack of in-tree callers is not enough; check for lost capabilities, extra allocation, or duplicated validation.
 - Add package boundaries for actual dependency, safety, platform, optionality, or release needs. Do not preallocate a catalog of future crates or introduce a facade solely to hide crate names.
-- Keep plugin-format, toolkit, device-backend, and OS types out of `chassis-runtime` public APIs. Domain identifiers must remain independent of labels, Rust names, declaration order, dense indices, and backend IDs.
+- Keep plugin-format, toolkit, GPU, device-backend, and OS types out of `chassis-runtime` public APIs. Domain identifiers must remain independent of labels, Rust names, declaration order, dense indices, and backend IDs.
 
 ## Realtime and failure boundaries
 

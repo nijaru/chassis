@@ -27,5 +27,13 @@ name = "spectral_preview"
 test = true
 required-features = ["spectral"]
 
+[dev-dependencies]
+chassis-time.workspace = true
+
+[[example]]
+name = "audio_visual"
+test = true
+required-features = ["spectral"]
+
 [lints]
 workspace = true

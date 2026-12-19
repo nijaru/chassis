@@ -2,6 +2,8 @@
 
 Status: typed parameter schema/store, prepared float mapping, normalized scalar edits/provenance, non-realtime text policy, dense realtime identity, borrowed sample-accurate plain/normalized float automation and global float modulation, durable `InstanceRuntime` ownership, complete semantic state replacement, CLAP float/integer/boolean/choice projection, and generation-checked complete CLAP state publication are implemented. Public API and the CHSS wire format remain pre-alpha.
 
+Standalone callers use [semantic controls](component-schema.md#semantic-controls-versus-audio-topology) without an execution model. Audio automation applies the timing rules below; other domains do not inherit an audio block clock.
+
 ## Identity
 
 Persistent parameter identity is a stable `ParameterKey`. Rust names, declaration order, display labels, backend IDs, and runtime indices are not persistence identity.

@@ -1,7 +1,7 @@
 //! Preview a frame-local spectral edit on the original source grid.
 //! Run with `cargo run -p chassis-dsp --features spectral --example spectral_preview`.
 
-use chassis_dsp::spectral::{Complex64, Transform};
+use chassis_dsp::spectral::{Complex64, Transform, WindowTiming};
 use std::ops::Range;
 
 const SIZE: usize = 64;
@@ -24,14 +24,13 @@ fn context(selection: &Range<usize>, length: usize) -> Range<usize> {
 fn render(plan: &mut Transform, input: &[f64], first_frame: usize, chunk: usize) -> Vec<f64> {
     let mut output = Vec::with_capacity(input.len());
     let mut collect = |samples: &[f64]| output.extend_from_slice(samples);
-    let mut frame = first_frame;
-    let mut attenuate = |bins: &mut [Complex64]| {
+    let mut attenuate = |timing: WindowTiming, bins: &mut [Complex64]| {
+        let frame = first_frame + usize::try_from(timing.center()).unwrap() / HOP;
         // The gain depends only on absolute frame identity, not earlier edits.
         let gain = [0.1, 0.35, 0.7, 0.2, 0.55][frame % 5];
         for bin in &mut bins[2..=8] {
             *bin *= gain;
         }
-        frame += 1;
     };
     for block in input.chunks(chunk) {
         plan.push(block, &mut attenuate, &mut collect);

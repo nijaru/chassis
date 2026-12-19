@@ -1,6 +1,12 @@
 # Component Schema and Runtime Identity
 
-Status: active pre-alpha architecture. Direct component-schema authority, runtime ownership, frozen activation schema, dense process identities, owned audio/event metadata, schema-owned whole-audio-I/O policy, and schema-owned runtime state identity are implemented and exercised across materially different component classes. The ownership shape is now a candidate-stable architecture; broader Chassis APIs remain pre-alpha.
+Status: active pre-alpha architecture. Direct component-schema authority, runtime ownership, frozen activation schema, dense process identities, owned audio/event metadata, schema-owned whole-audio-I/O policy, and schema-owned runtime state identity are implemented and exercised across materially different component classes. Audio execution and standalone semantic admission share validated controls. Both APIs remain pre-alpha.
+
+## Semantic controls versus audio topology
+
+[`SemanticSchema`](../../crates/chassis-runtime/src/schema.rs) validates parameters and optional persistence identity once. A [visual-only caller](../../crates/chassis-runtime/tests/visual_state.rs) can construct defaults, decode and migrate a preset, edit typed values and export it without declaring empty audio ports or implementing a processor. `ComponentSchema::from_semantics` adds validated audio and event topology to those same controls. Existing audio constructors build this representation directly.
+
+[`SemanticState`](../../crates/chassis-runtime/src/semantics.rs) borrows the schema and retains validated values, not permission to activate a component. It exposes checked edits, not a replaceable store. The caller supplies custom validation and migrations on the control thread. The audio binding chooses its own policy, then privately binds the result to that exact generation. Matching identity or schema contents never substitute for binding provenance.
 
 ## Goal
 

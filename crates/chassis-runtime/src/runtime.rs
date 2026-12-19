@@ -318,7 +318,7 @@ impl<C: Component> BoundComponent<C> {
     pub fn new(definition: C) -> Result<Self, ComponentBindError> {
         let schema = Arc::new(definition.schema().map_err(ComponentBindError::Schema)?);
         let defaults =
-            ValidatedState::defaults(&definition, schema).map_err(ComponentBindError::Defaults)?;
+            ValidatedState::defaults(&definition, &schema).map_err(ComponentBindError::Defaults)?;
         Ok(Self {
             definition,
             defaults,

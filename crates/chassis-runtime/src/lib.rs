@@ -20,6 +20,7 @@ pub mod process;
 pub mod render;
 pub mod runtime;
 pub mod schema;
+pub mod semantics;
 pub mod state;
 pub mod telemetry;
 pub mod transport;

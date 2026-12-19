@@ -18,8 +18,8 @@
 //! let mut transform = Transform::new(64).unwrap();
 //! let mut output = Vec::new();
 //! let mut collect = |hop: &[f64]| output.extend_from_slice(hop);
-//! transform.push(&input, |_| {}, &mut collect);
-//! transform.finish(|_| {}, collect);
+//! transform.push(&input, |_, _| {}, &mut collect);
+//! transform.finish(|_, _| {}, collect);
 //! assert_eq!(output.len(), input.len());
 //! ```
 
@@ -28,14 +28,60 @@ use std::{f64::consts::PI, sync::Arc};
 pub use rustfft::num_complex::Complex64;
 use rustfft::{Fft, FftPlanner};
 
+/// Stream-relative signal positions, not callback or wall-clock time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowTiming {
+    center: u64,
+    hop: usize,
+    before: usize,
+    after: usize,
+}
+
+impl WindowTiming {
+    /// Nominal center on the hop grid, possibly beyond the last sample.
+    #[must_use]
+    pub const fn center(self) -> u64 {
+        self.center
+    }
+
+    /// Half-open logical window including zero padding.
+    #[must_use]
+    pub fn window(self) -> std::ops::Range<i128> {
+        let center = i128::from(self.center);
+        let hop = self.hop as i128;
+        center - hop..center + hop
+    }
+
+    /// Real input used by this window. Its exclusive end is the required
+    /// input frontier, not necessarily the time the callback runs.
+    #[must_use]
+    pub fn input(self) -> std::ops::Range<u64> {
+        let start = self.center.saturating_sub(self.hop as u64);
+        start..start + (self.before + self.after) as u64
+    }
+
+    /// Whether end-of-input is also required to establish right padding.
+    #[must_use]
+    pub const fn requires_finish(self) -> bool {
+        self.after < self.hop
+    }
+}
+
 /// One unscaled real-input Fourier transform, ordered from DC to Nyquist.
 /// Bin `k` represents `k * sample_rate / fft_size` Hz.
 pub struct Spectrum<'a> {
+    timing: WindowTiming,
     bins: &'a [Complex64],
     scale: f64,
 }
 
 impl Spectrum<'_> {
+    /// Exact window location and input support, independent of block size.
+    #[must_use]
+    pub const fn timing(&self) -> WindowTiming {
+        self.timing
+    }
+
     /// Complex coefficients with phase relative to the window start.
     #[must_use]
     pub fn bins(&self) -> &[Complex64] {
@@ -197,8 +243,9 @@ impl Workspace {
         }
     }
 
-    fn spectrum(&self) -> Spectrum<'_> {
+    fn spectrum(&self, timing: WindowTiming) -> Spectrum<'_> {
         Spectrum {
+            timing,
             bins: &self.bins[..=self.bins.len() / 2],
             scale: self.plan.scale,
         }
@@ -206,6 +253,7 @@ impl Workspace {
 }
 
 struct History {
+    center: u64,
     input: Vec<f64>,
     pending: usize,
     previous: usize,
@@ -214,6 +262,7 @@ struct History {
 impl History {
     fn new(size: usize) -> Self {
         Self {
+            center: 0,
             input: vec![0.; size],
             pending: 0,
             previous: 0,
@@ -221,14 +270,15 @@ impl History {
     }
 
     fn push(&mut self, work: &mut Workspace, input: &[f64], mut visit: impl FnMut(Spectrum<'_>)) {
-        self.feed(work, input, |w, _| visit(w.spectrum()));
+        self.feed(work, input, |w, timing| visit(w.spectrum(timing)));
     }
 
     fn finish(&mut self, work: &mut Workspace, mut visit: impl FnMut(Spectrum<'_>)) {
-        self.drain(work, |w, _| visit(w.spectrum()));
+        self.drain(work, |w, timing| visit(w.spectrum(timing)));
     }
 
     fn reset(&mut self) {
+        self.center = 0;
         self.input.fill(0.);
         self.pending = 0;
         self.previous = 0;
@@ -238,7 +288,7 @@ impl History {
         &mut self,
         work: &mut Workspace,
         mut input: &[f64],
-        mut visit: impl FnMut(&mut Workspace, usize),
+        mut visit: impl FnMut(&mut Workspace, WindowTiming),
     ) {
         let hop = self.input.len() / 2;
         while !input.is_empty() {
@@ -253,7 +303,7 @@ impl History {
         }
     }
 
-    fn drain(&mut self, work: &mut Workspace, mut visit: impl FnMut(&mut Workspace, usize)) {
+    fn drain(&mut self, work: &mut Workspace, mut visit: impl FnMut(&mut Workspace, WindowTiming)) {
         if self.pending != 0 {
             self.frame(work, &mut visit);
         }
@@ -263,7 +313,11 @@ impl History {
         self.reset();
     }
 
-    fn frame(&mut self, work: &mut Workspace, visit: &mut impl FnMut(&mut Workspace, usize)) {
+    fn frame(
+        &mut self,
+        work: &mut Workspace,
+        visit: &mut impl FnMut(&mut Workspace, WindowTiming),
+    ) {
         let hop = self.input.len() / 2;
         self.input[hop + self.pending..].fill(0.);
         for ((bin, x), w) in work
@@ -279,11 +333,20 @@ impl History {
             .process_with_scratch(&mut work.bins, &mut work.scratch);
         // Only the preceding hop is complete after overlap-add. Commit the
         // input cursor before handing control to the caller.
-        let completed = self.previous;
+        let timing = WindowTiming {
+            center: self.center,
+            hop,
+            before: self.previous,
+            after: self.pending,
+        };
+        self.center = self
+            .center
+            .checked_add(hop as u64)
+            .expect("spectral frame position overflow");
         self.previous = self.pending;
         self.pending = 0;
         self.input.copy_within(hop.., 0);
-        visit(work, completed);
+        visit(work, timing);
     }
 }
 
@@ -323,7 +386,7 @@ impl Transform {
     pub fn push(
         &mut self,
         input: &[f64],
-        edit: impl FnMut(&mut [Complex64]),
+        edit: impl FnMut(WindowTiming, &mut [Complex64]),
         output: impl FnMut(&[f64]),
     ) {
         self.analysis.history.feed(
@@ -335,7 +398,11 @@ impl Transform {
 
     /// Apply the same edit to remaining frames, output exactly the outstanding
     /// source length and reset. No padded samples are emitted.
-    pub fn finish(&mut self, edit: impl FnMut(&mut [Complex64]), output: impl FnMut(&[f64])) {
+    pub fn finish(
+        &mut self,
+        edit: impl FnMut(WindowTiming, &mut [Complex64]),
+        output: impl FnMut(&[f64]),
+    ) {
         self.analysis.history.drain(
             &mut self.analysis.work,
             self.synthesis.processor(edit, output),
@@ -358,13 +425,14 @@ struct Synthesis {
 impl Synthesis {
     fn processor(
         &mut self,
-        mut edit: impl FnMut(&mut [Complex64]),
+        mut edit: impl FnMut(WindowTiming, &mut [Complex64]),
         mut output: impl FnMut(&[f64]),
-    ) -> impl FnMut(&mut Workspace, usize) {
-        move |work, completed| {
+    ) -> impl FnMut(&mut Workspace, WindowTiming) {
+        move |work, timing| {
+            let completed = timing.before;
             let hop = self.overlap.len();
             let (bins, negative) = work.bins.split_at_mut(hop + 1);
-            edit(bins);
+            edit(timing, bins);
             bins[0].im = 0.;
             bins[hop].im = 0.;
             for (dst, src) in negative.iter_mut().zip(bins[1..hop].iter().rev()) {

@@ -1,10 +1,16 @@
 # Chassis
 
-Chassis is a modular Rust audio SDK in development. Write an effect, instrument or event processor once, run it on caller-owned buffers, and export it as a CLAP plug-in. The same component handles timed controls, state and resources in realtime and sequential offline processing.
+Chassis is a modular Rust SDK for signal processing, starting with audio. Write an effect, instrument or event processor once, run it on caller-owned buffers, and export it as a CLAP plug-in. The same component handles timed controls, state and resources in realtime and sequential offline processing.
 
 Use [sample measurements](docs/design/measurement.md), [fixed peaking EQ](docs/design/equalization.md) and [compression](docs/design/dynamics.md) without the component runtime. The pre-alpha [composition paths](docs/design/composition.md) run stereo runtime instances serially, provide a feature-gated parallel dry/wet merge with matched replacement, and route controls, notes and one explicit stereo sidechain. The [sequential render driver](docs/design/composition.md#block-delivery) schedules caller-owned buffers, clips automation and accounts for latency and bounded tails. The [architecture](docs/architecture.md) also describes future capabilities; Chassis does not yet supply a graph engine, rendering service, media or device backend, or third-party plug-in host.
 
 **Pre-alpha / work in progress.** The crates are unpublished, and the public APIs and CHSS state format are not stable. Pre-alpha APIs may be replaced aggressively when doing so produces a simpler, safer, more general design.
+
+For audiovisual work, [convert media timestamps](crates/chassis-time), [load controls without an audio processor](crates/chassis-runtime/tests/visual_state.rs), or run the [headless audio-reactive example](crates/chassis-dsp/examples/audio_visual.rs). This is a timing and state foundation, not a GPU or video backend.
+
+```sh
+cargo run -p chassis-dsp --features spectral --example audio_visual
+```
 
 ## Build and test
 
@@ -52,6 +58,7 @@ The [authoring guide](docs/design/authoring-api.md) explains which work belongs 
 
 | Crate | Purpose |
 | --- | --- |
+| [chassis-time](crates/chassis-time) | Exact rational media time conversion with explicit rounding |
 | [chassis-dsp](crates/chassis-dsp) | Component-independent measurement and DSP foundations, including sample peak, RMS, [inter-sample peak estimation](docs/design/measurement.md#inter-sample-peak-estimate), fixed peaking EQ, compression and [short-gap interpolation](docs/design/repair.md). Optional [spectral analysis and reconstruction](docs/design/spectral.md) |
 | [chassis-runtime](crates/chassis-runtime) | Format-independent lifecycle, audio/event ports, process buffers, parameters, automation, state, and realtime communication contracts |
 | [chassis-clap](crates/chassis-clap) | CLAP deployment through Clack; mapped audio and coherent parameter/custom-state projection |

@@ -1,6 +1,6 @@
 # Short-time spectral analysis and reconstruction
 
-Enable `chassis-dsp/spectral` for portable transforms or `spectral-simd` to request [native planner optimizations](../dependencies.md#optional-spectral-backend). The [analysis and synthesis APIs](../../crates/chassis-dsp/src/spectral.rs) share the same framing for finite `f64` PCM. Applications own sample rate, time coordinates, selections, channel aggregation, band boundaries, masks and file I/O.
+Enable `chassis-dsp/spectral` for portable transforms or `spectral-simd` to request [native planner optimizations](../dependencies.md#optional-spectral-backend). The [analysis and synthesis APIs](../../crates/chassis-dsp/src/spectral.rs) share the same framing for finite `f64` PCM. Applications own sample rate, stream origins, selections, channel aggregation, band boundaries, masks and file I/O.
 
 - Use `Analyzer` for one channel. For parallel analysis, `left.new_stream()` shares the immutable plan and window but allocates its own bins, scratch and empty history.
 - Use `ChannelAnalyzer::new(size, channels)` to process channels in turn. Each has independent input history, but all borrow the same bins and FFT scratch during each call. Pass a zero-based index to `push`, `finish` and `reset`. Finish each channel separately. Unequal read sizes and out-of-order channel visits are valid; indices outside the configured range panic.
@@ -11,6 +11,12 @@ Enable `chassis-dsp/spectral` for portable transforms or `spectral-simd` to requ
 Choose a power-of-two length `N` from 2 through 65,536 and let `H = N/2`. Frame `j` starts at `jH − H` relative to the first supplied sample. Use zero outside the supplied interval. For `L > 0` there are `ceil(L/H) + 1` frames; empty input emits none. The half-sample-shifted sine window is `w[i] = sin(π(i + 0.5)/N)` for `0 ≤ i < N`. Every source sample lies in two windows whose squared weights sum to one, including the first and last samples.
 
 `push` accepts arbitrary partitions. Call `finish` with the same visitor or edit to include a partial hop and the final overlap. It then resets the plan. `reset` alone abandons pending work. A zero-padded selection is not a preview of a larger transform: cropping the latter requires the same frame grid and surrounding signal.
+
+## Window positions
+
+`Spectrum::timing()` and the first argument to each `Transform` edit expose the same `WindowTiming`. Migrate edits from `|bins|` to `|timing, bins|` (or `|_, bins|`). Do not count visitor calls. Each channel starts its own sample origin at zero after construction, reset or finish. The center advances by `H`; the signed logical window includes padding. The half-open input range excludes padding and may end before the final center. If `requires_finish()` is true, reaching that range's end alone is insufficient: the caller must signal EOF. A stream must fit the next hop position in `u64`; overflow panics rather than wrapping.
+
+See [media execution](media-execution.md) for how a presentation uses completed measurements without looking ahead.
 
 ## Energy and phase
 

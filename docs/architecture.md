@@ -2,14 +2,15 @@
 
 ## Scope
 
-Chassis is a modular Rust audio SDK. Developers should be able to write DSP, run it in applications, or deploy it as plug-ins. A meter should work on a slice of samples. An effect should run in an offline tool or a host. A larger application should be able to use either without adopting a Chassis project model, event loop, or global engine.
+Chassis is a modular Rust SDK for audio, visual and control processing. Audio is the first implemented execution domain. Visual support currently consists of shared time and state contracts and a headless synchronization example, not a graphics runtime. Developers should be able to write DSP, run it in applications, or deploy it as plug-ins. A meter should work on a slice of samples. An effect should run in an offline tool or a host. A larger application should be able to use either without adopting a Chassis project model, event loop, or global engine.
 
-Use two opposite integration tests for changes to execution:
+Use three integration tests for changes to execution:
 
+- **Audiovisual application:** a visual operator can load a preset without an audio processor. An audio analysis stream can drive irregular presentation requests without surrendering its clock or borrowing across calls. [Media execution and time](design/media-execution.md) defines the boundaries and records the design audit.
 - **DAW:** the application can schedule independent instances, supply audio, automation, events and transport, and use reported timing to align paths in its own mixer. It owns the session, musical time map, routing edits, scheduling and history on seek. It can use prepared subchains without surrendering control of the rest of the graph.
 - **Plug-in:** a single processor can be exported directly. A product can also use a prepared chain internally and report its timing through the outer processor. Neither case requires a project, audio device, file access or offline driver. The format adapter translates host calls; the product chooses its sound and exposed controls.
 
-These are design requirements, not claims of a complete DAW engine or support for loading third-party plug-ins. Keep standalone sample processing usable without either integration. Applications own file and selection policy, media catalogs, musical interpretation, model management, and CLI or agent workflows.
+These are design requirements, not claims of a complete DAW engine or support for loading third-party plug-ins. Keep standalone sample processing usable without any integration. Applications own file and selection policy, media catalogs, musical interpretation, model management, and CLI or agent workflows.
 
 The [qualified baseline](design/sdk-baseline.md) covers the component runtime and CLAP export. Independent [measurements](design/measurement.md), [gain envelopes](design/gain.md), [fixed peaking EQ](design/equalization.md) and [compression](design/dynamics.md) are available outside that baseline. Pre-alpha [composition paths](design/composition.md) now run runtime instances serially or as a parallel merge, with setup-prepared control, note and sidechain routes, without imposing a graph, device or render timeline. The layers below describe where capabilities belong, not what has shipped or what to build next. See the [roadmap](roadmap.md) for priorities.
 
@@ -17,13 +18,15 @@ The [qualified baseline](design/sdk-baseline.md) covers the component runtime an
 
 | Capability | Owns | Must work without |
 | --- | --- | --- |
+| Media time | Exact conversion of signed offsets between rational time bases | A running clock, audio runtime or graphics device |
+| Semantic controls | Validated descriptors, stable identity, editable values, state admission and migration | Audio topology, a processor or deployment |
 | Audio foundations | Sample and buffer operations, time conversions, reusable DSP kernels and measurements | Component identity, activation, persistence or a backend |
-| Component runtime | One definition and instance, timed controls and events, semantic state, prepared resources and processing | A graph, device, plug-in format, editor or executor |
-| Composition | Connections between instances, intermediate storage, execution order, event routing and compensation within prepared paths | A project document, device clock or particular scheduler |
-| Rendering and playback | Feeding sequential blocks, translating positions, managing preparation and reporting completion or failure | An editor or a required plug-in host; offline work also needs no device |
+| Audio component runtime | One definition and instance, timed controls and events, semantic state, prepared resources and processing | A graph, device, plug-in format, editor or executor |
+| Audio composition | Connections between instances, intermediate storage, execution order, event routing and compensation within prepared paths | A project document, device clock or particular scheduler |
+| Audio rendering and playback | Feeding sequential blocks, translating positions, managing preparation and reporting completion or failure | An editor or a required plug-in host; offline work also needs no device |
 | Integrations | Plug-in export and hosting, devices, media, MIDI and editor attachment, each at its own boundary | Unrelated backends |
 
-These are entry points, not a mandatory stack. An analyzer can consume buffers directly. A plug-in can export one component or use a prepared chain internally. A renderer can drive one instance or a composition. An application with its own engine can stop at any of those boundaries. Dependencies point toward the capabilities used: a format adapter can depend on the runtime, never the reverse. [Package boundaries](design/crate-boundaries.md) follow actual dependency, safety and independent-use needs.
+These are entry points, not a mandatory stack. Share data contracts where two domains have the same meaning; do not require a universal processor, buffer, graph tick or resource lifetime. An analyzer can consume buffers directly. A plug-in can export one component or use a prepared chain internally. A renderer can drive one instance or a composition. An application with its own engine can stop at any of those boundaries. Dependencies point toward the capabilities used: a format adapter can depend on the runtime, never the reverse. [Package boundaries](design/crate-boundaries.md) follow actual dependency, safety and independent-use needs.
 
 ### DSP and analysis
 

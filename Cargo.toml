@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/chassis-time",
     "crates/chassis-dsp",
     "crates/chassis-runtime",
     "crates/chassis-clap",
@@ -23,6 +24,7 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/nijaru/chassis"
 
 [workspace.dependencies]
+chassis-time = { path = "crates/chassis-time", version = "0.0.0" }
 chassis-dsp = { path = "crates/chassis-dsp", version = "0.0.0" }
 chassis-runtime = { path = "crates/chassis-runtime", version = "0.0.0" }
 chassis-clap = { path = "crates/chassis-clap", version = "0.0.0" }

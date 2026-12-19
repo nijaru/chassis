@@ -97,6 +97,7 @@ dependencies = [
 name = "chassis-dsp"
 version = "0.0.0"
 dependencies = [
+ "chassis-time",
  "rustfft",
 ]
 
@@ -107,6 +108,10 @@ dependencies = [
  "chassis-dsp",
  "rtrb",
 ]
+
+[[package]]
+name = "chassis-time"
+version = "0.0.0"
 
 [[package]]
 name = "clack-common"

@@ -1,8 +1,8 @@
 //! Coherent immutable component schema and semantic state identity.
 //!
-//! This module is the migration target for the current incremental component
-//! metadata APIs. It deliberately owns setup/control-domain metadata while
-//! process-time code uses dense indices derived from a validated schema.
+//! [`SemanticSchema`] validates control metadata without an execution model.
+//! [`ComponentSchema`] adds audio and event topology. Both use dense local
+//! indices derived from the same validated descriptors.
 
 use core::fmt;
 use std::{string::String, sync::Arc, vec::Vec};
@@ -158,7 +158,60 @@ impl StateIdentity {
     }
 }
 
-/// One coherent immutable semantic schema for a component instance generation.
+/// Stable identity and validated controls, independent of ports and execution.
+/// A missing identity allows transient controls but not persistence.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SemanticSchema {
+    identity: Option<StateIdentity>,
+    parameters: Arc<ParameterSchema>,
+}
+
+impl SemanticSchema {
+    /// Validate descriptors once, before constructing any mutable state.
+    ///
+    /// # Errors
+    /// Rejects invalid or duplicate descriptors and exceeded parameter limits.
+    pub fn new(
+        identity: Option<StateIdentity>,
+        parameters: Vec<ParameterDescriptor>,
+    ) -> Result<Self, ParameterStoreError> {
+        let parameters = ParameterSchema::new(parameters, ParameterLimits::default())?;
+        Ok(Self {
+            identity,
+            parameters: Arc::new(parameters),
+        })
+    }
+
+    /// Persistence identity, when present.
+    #[must_use]
+    pub const fn state_identity(&self) -> Option<&StateIdentity> {
+        self.identity.as_ref()
+    }
+
+    /// Descriptors in dense local order.
+    #[must_use]
+    pub fn parameters(&self) -> &[ParameterDescriptor] {
+        self.parameters.descriptors()
+    }
+
+    pub(crate) fn default_parameters(&self) -> ParameterStore {
+        ParameterStore::from_schema(Arc::clone(&self.parameters))
+    }
+
+    /// Resolve a stable parameter key to its dense schema-local index.
+    #[must_use]
+    pub fn parameter_index(&self, key: impl AsRef<str>) -> Option<ParameterIndex> {
+        self.parameters.index(key.as_ref())
+    }
+
+    /// Return the parameter descriptor at one dense schema-local index.
+    #[must_use]
+    pub fn parameter(&self, index: ParameterIndex) -> Option<&ParameterDescriptor> {
+        self.parameters.descriptor(index)
+    }
+}
+
+/// One immutable audio component generation, including its semantic schema.
 ///
 /// The schema owns setup-domain metadata so dynamically constructed components
 /// are not forced to rely on Rust declaration order as compatibility identity.
@@ -170,11 +223,10 @@ impl StateIdentity {
 /// operations reject a missing identity rather than accepting one from a caller.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComponentSchema {
-    state_identity: Option<StateIdentity>,
+    semantics: SemanticSchema,
     audio_ports: Vec<AudioPortDescriptor>,
     audio_io_policy: AudioIoPolicy,
     event_ports: Vec<EventPortDescriptor>,
-    parameters: Arc<ParameterSchema>,
 }
 
 impl ComponentSchema {
@@ -266,27 +318,45 @@ impl ComponentSchema {
         event_ports: Vec<EventPortDescriptor>,
         parameters: Vec<ParameterDescriptor>,
     ) -> Result<Self, ComponentSchemaError> {
+        let semantics = SemanticSchema::new(state_identity, parameters)
+            .map_err(ComponentSchemaError::Parameters)?;
+        Self::from_semantics(semantics, audio_ports, audio_io_policy, event_ports)
+    }
+
+    /// Attach audio execution metadata without rebuilding validated controls.
+    /// This does not admit state or confer authority to activate an instance.
+    ///
+    /// # Errors
+    /// Rejects invalid port schemas or an incompatible audio policy.
+    pub fn from_semantics(
+        semantics: SemanticSchema,
+        audio_ports: Vec<AudioPortDescriptor>,
+        audio_io_policy: AudioIoPolicy,
+        event_ports: Vec<EventPortDescriptor>,
+    ) -> Result<Self, ComponentSchemaError> {
         validate_audio_port_schema(&audio_ports).map_err(ComponentSchemaError::AudioPorts)?;
         audio_io_policy
             .validate_for_ports(&audio_ports)
             .map_err(ComponentSchemaError::AudioIoPolicy)?;
         validate_event_port_schema(&event_ports).map_err(ComponentSchemaError::EventPorts)?;
-        let parameters = ParameterSchema::new(parameters, ParameterLimits::default())
-            .map_err(ComponentSchemaError::Parameters)?;
-
         Ok(Self {
-            state_identity,
+            semantics,
             audio_ports,
             audio_io_policy,
             event_ports,
-            parameters: Arc::new(parameters),
         })
+    }
+
+    /// Domain-independent identity and controls of this generation.
+    #[must_use]
+    pub const fn semantics(&self) -> &SemanticSchema {
+        &self.semantics
     }
 
     /// Return semantic state identity, if this component supports persistence.
     #[must_use]
     pub const fn state_identity(&self) -> Option<&StateIdentity> {
-        self.state_identity.as_ref()
+        self.semantics.state_identity()
     }
 
     /// Return the immutable audio-port schema.
@@ -310,11 +380,7 @@ impl ComponentSchema {
     /// Return the immutable parameter schema.
     #[must_use]
     pub fn parameters(&self) -> &[ParameterDescriptor] {
-        self.parameters.descriptors()
-    }
-
-    pub(crate) fn default_parameters(&self) -> ParameterStore {
-        ParameterStore::from_schema(Arc::clone(&self.parameters))
+        self.semantics.parameters()
     }
 
     /// Resolve a stable audio-port key to its dense schema-local index.
@@ -332,13 +398,13 @@ impl ComponentSchema {
     /// Resolve a stable parameter key to its dense schema-local index.
     #[must_use]
     pub fn parameter_index(&self, key: impl AsRef<str>) -> Option<ParameterIndex> {
-        self.parameters.index(key.as_ref())
+        self.semantics.parameter_index(key)
     }
 
     /// Return the parameter descriptor at one dense schema-local index.
     #[must_use]
     pub fn parameter(&self, index: ParameterIndex) -> Option<&ParameterDescriptor> {
-        self.parameters.descriptor(index)
+        self.semantics.parameter(index)
     }
 }
 

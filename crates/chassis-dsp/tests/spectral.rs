@@ -7,6 +7,38 @@ mod heap;
 use chassis_dsp::spectral::{Analyzer, ChannelAnalyzer, Complex64, Spectrum, Transform};
 
 #[test]
+fn window_support_and_edit_positions_include_partial_and_final_hops() {
+    let mut analysis = Analyzer::new(8).unwrap();
+    let mut transform = Transform::new(8).unwrap();
+    for len in 0..=21_u64 {
+        let input = vec![0.; usize::try_from(len).unwrap()];
+        let mut frames = Vec::new();
+        let mut edits = Vec::new();
+        for block in input.chunks(3) {
+            analysis.push(block, |s| {
+                assert!(!s.timing().requires_finish());
+                frames.push(s.timing());
+            });
+            transform.push(block, |t, _| edits.push(t), |_| {});
+        }
+        analysis.finish(|s| {
+            assert!(s.timing().requires_finish());
+            frames.push(s.timing());
+        });
+        transform.finish(|t, _| edits.push(t), |_| {});
+        assert_eq!(frames, edits);
+        assert_eq!(frames.len() as u64, len.div_ceil(4) + u64::from(len != 0));
+        for (j, t) in frames.into_iter().enumerate() {
+            let center = j as u64 * 4;
+            assert_eq!(t.center(), center);
+            assert_eq!(t.window(), i128::from(center) - 4..i128::from(center) + 4);
+            assert_eq!(t.input(), center.saturating_sub(4)..len.min(center + 4));
+            assert_eq!(t.requires_finish(), center + 4 > len);
+        }
+    }
+}
+
+#[test]
 fn serial_workspace_preserves_independent_frames_without_reallocation() {
     assert!(ChannelAnalyzer::new(8, 0).is_none());
     assert!(ChannelAnalyzer::new(7, 2).is_none());
@@ -20,7 +52,8 @@ fn serial_workspace_preserves_independent_frames_without_reallocation() {
         let expected = inputs.each_ref().map(|samples| {
             let mut frames = Vec::new();
             let mut mono = Analyzer::new(size).unwrap();
-            let mut save = |frame: Spectrum<'_>| frames.push(frame.bins().to_vec());
+            let mut save =
+                |frame: Spectrum<'_>| frames.push((frame.timing(), frame.bins().to_vec()));
             mono.push(samples, &mut save);
             mono.finish(save);
             frames
@@ -29,7 +62,8 @@ fn serial_workspace_preserves_independent_frames_without_reallocation() {
         let mut indices = [0; 2];
         let probe = heap::HeapProbe::start();
         let mut check = |ch: usize, s: Spectrum<'_>| {
-            assert_eq!(s.bins(), expected[ch][indices[ch]]);
+            assert_eq!(s.timing(), expected[ch][indices[ch]].0);
+            assert_eq!(s.bins(), expected[ch][indices[ch]].1);
             indices[ch] += 1;
         };
         streams.push(0, &inputs[0][..size - 1], |s| check(0, s));
@@ -57,9 +91,9 @@ fn render(
     let mut output = Vec::new();
     let mut collect = |x: &[f64]| output.extend_from_slice(x);
     for block in input.chunks(chunk) {
-        plan.push(block, &mut edit, &mut collect);
+        plan.push(block, |_, bins| edit(bins), &mut collect);
     }
-    plan.finish(edit, collect);
+    plan.finish(|_, bins| edit(bins), collect);
     assert_eq!(input.len(), output.len());
     output
 }
@@ -175,11 +209,11 @@ fn completion_and_reset_do_not_leak_history() {
         assert!(Transform::new(size).is_none());
     }
     let mut plan = Transform::new(8).unwrap();
-    plan.push(&[1.; 7], |_| {}, |_| panic!("early output"));
+    plan.push(&[1.; 7], |_, _| {}, |_| panic!("early output"));
     plan.reset();
     for _ in 0..2 {
-        plan.push(&[0.; 8], |_| {}, |x| assert_eq!(x, &[0.; 4]));
-        plan.finish(|_| {}, |x| assert_eq!(x, &[0.; 4]));
-        plan.finish(|_| panic!("extra frame"), |_| panic!("extra output"));
+        plan.push(&[0.; 8], |_, _| {}, |x| assert_eq!(x, &[0.; 4]));
+        plan.finish(|_, _| {}, |x| assert_eq!(x, &[0.; 4]));
+        plan.finish(|_, _| panic!("extra frame"), |_| panic!("extra output"));
     }
 }
