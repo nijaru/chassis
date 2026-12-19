@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — reuse note routes across resets
+## Active milestone — standalone DSP consumer check
 
-The [current task](next-runtime-slice.md) is to reset an instrument between independent passes while keeping its prepared note routing and event storage. Keep transport and musical policy outside the runtime.
+The [current task](next-runtime-slice.md) is to check an editing workload against the existing sample APIs before adding more runtime features. Require a reproducible signal-processing or execution gap, not a product workflow, to justify new SDK work.
+
+## Completed milestone — reuse note routes across resets
+
+[Note routes](design/composition.md#control-note-and-sidechain-routes) retain validated destinations and scratch across explicit processor resets. Musical policy stays with the caller.
 
 ## Completed milestone — restart visibility through composition
 
@@ -56,10 +60,6 @@ The [embedded compressor](design/authoring-api.md#embedded-compressor) matches s
 
 [Caller-owned checkpoints](design/composition.md#stateful-preview-checkpoints) shorten replay for independent EQ and compressor paths. Earlier edits invalidate affected history. No runtime snapshot or persistence API is implied.
 
-## Completed evaluation — mixed-rate source alignment
-
-[Fixed-ratio conversion](design/rate-conversion.md) can remain in the application. An impulse sweep identified a block-size-dependent timing discrepancy and verified an aligned 44.1 → 48 kHz configuration.
-
 ## Completed milestone — spectral preview equivalence
 
 The [bounded preview example](design/spectral.md#bounded-previews) matches full-render crops for frame-local edits. It uses the existing transform without moving source selection or mask policy into the SDK.
@@ -71,10 +71,6 @@ The [bounded preview example](design/spectral.md#bounded-previews) matches full-
 ## Completed milestone — fixed compressor
 
 The [standalone compressor](design/dynamics.md) processes mono and linked stereo streams. Replaying a transient before a selection reproduces the gain history of the full render.
-
-## Completed evaluation — integrated loudness
-
-[Direct use of an established meter](design/measurement.md#integrated-loudness) covers completed mono and stereo programs. No SDK dependency or wrapper is required.
 
 ## Completed milestone — inter-sample peak measurement
 
@@ -100,7 +96,7 @@ The [independent callers](design/composition.md#independent-callers) exercise bo
 
 ## Supporting work and later milestones
 
-Fix a core defect when it blocks a workflow. Extract a runtime-independent DSP operation when the implementation needs it and the semantics are reusable. Otherwise continue the sequence above. Do not turn a list of possible capabilities into parallel implementation queues.
+Fix a core defect when it blocks a workflow. Extract a runtime-independent DSP operation when the implementation needs it and the semantics are reusable. Leave application-only backend selection, project policy and integration recipes with their consumers. Do not turn a list of possible capabilities into parallel implementation queues.
 
 ### DSP and analysis
 

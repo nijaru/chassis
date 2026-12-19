@@ -1,11 +1,9 @@
-# Current task — reuse note routes across resets
+# Current task — standalone DSP consumer check
 
-The [active milestone](roadmap.md#active-milestone--reuse-note-routes-across-resets) concerns independent passes over a routed instrument. `RoutedInstance` borrows the runtime exclusively and exposes read-only inspection. Today resetting a voice between passes requires dropping the route and reconstructing its mapping and scratch.
+The [active milestone](roadmap.md#active-milestone--standalone-dsp-consumer-check) is an evaluation, not a request for another composition API. Can an offline caller verify a bounded PCM edit and measure its downstream effect using only the existing sample APIs?
 
-Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md), [composition](design/composition.md) and [events](design/events-transport.md). Trace `crates/chassis-runtime/src/composition/routing.rs`, `tests/routing.rs` and `tests/instrument_runtime.rs` under that crate.
+Read [layer ownership](architecture.md#layers-and-packages), [repair](design/repair.md), [measurement](design/measurement.md) and the [alternate render evidence](design/composition.md#alternate-renders). Trace one actual consumer before writing code. Do not repeat the existing prefix-replay demonstration.
 
-- Exercise a held voice across a pass boundary. Compare explicit reset and reuse with a fresh activation using the same completed controls. Retain note destinations, event limits and setup storage without exposing unrestricted mutable access to the borrowed runtime.
-- Verify silence after reset, new routed events, output order, tail updates, capacity rejection and failed activation behavior. Distinguish runtime reset from synthesizing note-off events or seeking a transport. Check heap behavior separately.
-- Keep the operation independent of shared publication. Do not introduce a sequencer or musical policy.
-
-Record the decision and evidence in the owning design document, run applicable workspace checks and advance the roadmap and this task file.
+- Check whether partitioning a stereo stream near an edit changes the measured peak, RMS or estimated true peak for the same completed signal. Compare with the corresponding full-buffer reference, including the end of the stream. Use disposable synthetic inputs and existing tests first.
+- Keep edit selection, channel policy, source identity, acceptance thresholds, reporting and file publication in the application. Do not add a comparison report, project model or backend integration to the SDK.
+- If the existing contracts suffice, close the evaluation without another wrapper or public example. If they fail, isolate a minimal numerical or streaming counterexample independent of the application and fix it with a regression test. Record only SDK-relevant evidence and choose further work from demonstrated consumer needs.
