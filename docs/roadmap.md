@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — stateful preview checkpoints
+## Active milestone — stateful DSP in a component
 
-The [current task](next-runtime-slice.md) is to verify that restoring independent DSP histories shortens preview replay without changing the mix. Keep checkpoint storage and invalidation in the caller.
+The [current task](next-runtime-slice.md) is to embed the standalone stereo compressor in a directly hosted component with sample-timed wet/dry automation. Verify history, control state and reset against ordinary sample processing before considering deployment.
+
+## Completed milestone — stateful preview checkpoints
+
+[Caller-owned checkpoints](design/composition.md#stateful-preview-checkpoints) shorten replay for independent EQ and compressor paths. Earlier edits invalidate affected history. No runtime snapshot or persistence API is implied.
 
 ## Completed evaluation — mixed-rate source alignment
 

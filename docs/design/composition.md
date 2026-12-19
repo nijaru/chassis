@@ -68,6 +68,16 @@ The [aligned inputs example](../../crates/chassis-runtime/examples/aligned_input
 
 The [embedded processor fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs) owns a fixed `StereoMergePlan` inside a runtime activation. It reports the known pure-delay tail and forwards stereo blocks and reset without using the renderer or replacement endpoints.
 
+### Stateful preview checkpoints
+
+The [checkpoint example](../../crates/chassis-dsp/examples/checkpoint_preview.rs) runs two independently placed mono sources through separate [EQ](equalization.md) and [compressor](dynamics.md) histories. The caller trims inserts at each clip end. While rendering, it clones both paths every 1,024 frames. A checkpoint at n contains the effects of frames strictly before n; n runs next. At a shared rate with fixed placement, each active source cursor is n minus its start. Other mappings may require explicit decoder or converter state.
+
+For a nonempty preview, clone the latest valid checkpoint at or before its start, discard replayed frames up to the selection, then render the requested length. This leaves saved histories intact for out-of-order requests. With full coverage, replay costs at most 1,023 frames plus the requested output. Storage grows with checkpoint count and per-path state. A cold first render still processes the prefix.
+
+An input edit at frame e invalidates checkpoints **after** e for these causal paths. The example invalidates the combined history even if only one path changed. Different settings, placements or upstream lookahead can require earlier invalidation. The caller owns this decision. Unlike [frame-local spectral edits](spectral.md#bounded-previews), these processors cannot generally recover exact history from a fixed amount of neighboring audio. Cloning these kernels is not a way to serialize or rewind arbitrary runtime or plug-in instances.
+
+`cargo run --locked -p chassis-dsp --example checkpoint_preview` compares the mix with separately rendered clips and checks boundaries, overlapping releases, varied partitions and repeated out-of-order previews. Starting at 81,937 required 17 replay frames. Editing frame 81,919 made the 81,920 checkpoint stale. Replay from 80,896 (1,041 frames) and from zero both matched the edited crop exactly. The stale result differed. The release example test and workspace checks passed (455 default, 479 all-feature tests, formatting, Clippy, rustdoc, cargo-deny and cargo-machete).
+
 ## Verification
 
 Fixed-plan reset: before the fix the embedded fixture emitted both queued impulses after an outer reset. The all-feature `realtime_alloc linked_composition` test now checks silence, fresh impulse timing and gain across short blocks, heap operations and destruction at deactivation. The all-feature `parallel_merge` suite covers zero latency, completed controls, revision and failed activation rejection. The aligned-input example test passed. Workspace tests passed 433 default and 449 all-feature; formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete passed.
