@@ -5,6 +5,10 @@
 #[path = "../../test-support/heap.rs"]
 mod heap;
 
+#[cfg(test)]
+#[path = "support/compressor_ramp.rs"]
+mod compressor_ramp;
+
 use std::num::NonZeroU32;
 
 use chassis_dsp::dynamics::{Compressor, CompressorError};

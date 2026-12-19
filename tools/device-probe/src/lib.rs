@@ -7,6 +7,7 @@ use chassis_runtime::{
     automation::{ParameterEvent, ParameterEvents},
     parameters::{ParameterIndex, ParameterValue},
     process::{ProcessConfig, ProcessContext, ProcessMode},
+    render::Ramp,
     runtime::{BoundComponent, InstanceRuntime},
     state::StateLimits,
     transport::TransportSnapshot,
@@ -112,26 +113,17 @@ impl Run {
             channel.fill(0.0);
             channel[offset..offset + count].copy_from_slice(&dry[start..end]);
         }
-        let mut events = [ParameterEvent::normalized_set(
-            offset as u32,
-            self.parameter,
-            trim::coordinate(start),
-        ); 2];
-        let len = if start > trim::RAMP_END {
-            0
-        } else {
-            let last = (end - 1).min(trim::RAMP_END);
-            if last == start {
-                1
-            } else {
-                events[1] = ParameterEvent::normalized_linear(
-                    (offset + last - start) as u32,
-                    self.parameter,
-                    trim::coordinate(last),
-                );
-                2
-            }
-        };
+        let mut events = [ParameterEvent::normalized_set(0, self.parameter, 0.0); 2];
+        let mut len = 0;
+        for point in Ramp::Normalized(self.parameter).project(
+            start,
+            offset as u32..(offset + count) as u32,
+            0..=trim::RAMP_END,
+            trim::coordinate,
+        ) {
+            events[len] = point;
+            len += 1;
+        }
         let frames = frames as u32;
         let events = ParameterEvents::new(&events[..len], frames, 2).map_err(|_| ())?;
         let context = ProcessContext::new(mode, &TransportSnapshot::UNKNOWN, events);

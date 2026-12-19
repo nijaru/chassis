@@ -1,11 +1,11 @@
-# Current task — automation across render and streaming blocks
+# Current task — short PCM gap repair
 
-Exercise the [active milestone](roadmap.md#active-milestone--automation-across-render-and-streaming-blocks) with a stateful insert under two scheduling models. A sequential renderer and a caller receiving irregular blocks must reproduce the same continuous automation without allocating on the processing path.
+Evaluate the [active milestone](roadmap.md#active-milestone--short-pcm-gap-repair) for restoring a caller-selected damaged interval and for reconstructing a short missing span of otherwise continuous PCM. The application identifies the gap and chooses whether to use the result. Do not add click detection, a repair workflow, a document model or a quality score.
 
-Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md), [parameters and state](design/parameters-state.md), [block delivery](design/composition.md#block-delivery) and the [embedded compressor](design/authoring-api.md#embedded-compressor). Compare `RenderBlock::ramp`, `examples/clap-conformance/dsp/examples/offline_edit.rs` and `tools/device-probe/src/lib.rs`. Check whether the existing API already serves both callers before changing it.
+Read [DSP and analysis](architecture.md#dsp-and-analysis), [dependency policy](dependencies.md) and [licensing](licensing.md). Compare established short-gap methods against a simple linear baseline before committing to an algorithm. Decide whether a standalone reusable kernel is warranted. Keep the known-good context distinct from the half-open write interval and define failure behavior for insufficient context, invalid values and unsupported lengths.
 
-- Verify a multi-block wet/dry ramp against an independent sample reference under `RenderPlan` and caller-scheduled blocks. Include one-frame blocks, an interior start and end, a transient while dry, short final blocks, and an omitted-anchor negative control. Compare completed parameter values as well as output.
-- If callers duplicate clipping logic, extract only the shared block-local projection. Keep curve choice, timeline ownership and scheduling outside it. Preserve plain and normalized semantics, integer bounds and allocation behavior. Trace existing public callers before changing a contract and migrate affected uses.
-- Run processing heap checks and applicable workspace and probe tests. Do not run live devices or claim new format qualification from Rust tests. Do not add a general sequencer or an automation document model.
+- Withhold known samples from constant, sloped, tonal and transient signals. Compare reconstructed samples and boundary discontinuities against the original and the baseline. Include a counterexample where reconstruction is unreliable. Do not equate synthetic error metrics with listening quality.
+- Verify independence from the corrupted samples, unchanged bits outside the write interval, channel isolation, deterministic results and no partial writes on rejection. Distinguish local PCM edits from subsequent stateful processing, which may change later output.
+- Implement only if evidence supports a small general-purpose contract. Otherwise document why direct application logic or an existing library is preferable. Keep selection, audition and acceptance out of the SDK.
 
-Record the decision and evidence, then advance the roadmap and this file.
+Record the decision and checks in the owning design document and advance the roadmap and this file.

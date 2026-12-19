@@ -70,28 +70,55 @@ impl RenderBlock {
         &self,
         segment: RangeInclusive<usize>,
         ramp: Ramp,
+        value: impl FnMut(usize) -> f64,
+    ) -> impl Iterator<Item = ParameterEvent> {
+        let count = u32::try_from(self.input.len())
+            .unwrap_or(u32::MAX)
+            .min(self.frames);
+        ramp.project(self.input.start, 0..count, segment, value)
+    }
+}
+
+impl Ramp {
+    /// Project an inclusive source segment onto a contiguous part of a process block.
+    /// `source_start` is the source frame at `offsets.start`; offsets are half-open
+    /// and must fit the caller's block. Prefix and suffix padding get no events.
+    ///
+    /// Evaluate at most twice in the original interpolation domain. Emit a set at
+    /// the first covered frame, then a linear endpoint only if another frame is
+    /// covered. Empty ranges and unrepresentable source positions contribute nothing.
+    /// Reserve capacity for both events and merge in offset order before admission.
+    pub fn project(
+        self,
+        source_start: usize,
+        offsets: Range<u32>,
+        segment: RangeInclusive<usize>,
         mut value: impl FnMut(usize) -> f64,
     ) -> impl Iterator<Item = ParameterEvent> {
-        let first = self.input.start.max(*segment.start());
-        let last = self.input.end.saturating_sub(1).min(*segment.end());
-        let anchor = self
-            .offset(first)
-            .filter(|_| first <= last)
-            .map(|offset| match ramp {
-                Ramp::Plain(index) => {
-                    ParameterEvent::set(offset, index, ParameterEventValue::Float(value(first)))
-                }
-                Ramp::Normalized(index) => {
-                    ParameterEvent::normalized_set(offset, index, value(first))
-                }
-            });
-        let end = self
-            .offset(last)
-            .filter(|_| first < last)
-            .map(|offset| match ramp {
-                Ramp::Plain(index) => ParameterEvent::linear(offset, index, value(last)),
-                Ramp::Normalized(index) => {
-                    ParameterEvent::normalized_linear(offset, index, value(last))
+        let first = source_start.max(*segment.start());
+        let last = source_start
+            .saturating_add(offsets.len().saturating_sub(1))
+            .min(*segment.end());
+        let offset = |position: usize| {
+            let delta = u32::try_from(position.checked_sub(source_start)?).ok()?;
+            offsets
+                .start
+                .checked_add(delta)
+                .filter(|&i| i < offsets.end)
+        };
+        let covered = !segment.is_empty() && first <= last;
+        let anchor = offset(first).filter(|_| covered).map(|at| match self {
+            Self::Plain(index) => {
+                ParameterEvent::set(at, index, ParameterEventValue::Float(value(first)))
+            }
+            Self::Normalized(index) => ParameterEvent::normalized_set(at, index, value(first)),
+        });
+        let end = offset(last)
+            .filter(|_| covered && first < last)
+            .map(|at| match self {
+                Self::Plain(index) => ParameterEvent::linear(at, index, value(last)),
+                Self::Normalized(index) => {
+                    ParameterEvent::normalized_linear(at, index, value(last))
                 }
             });
         anchor.into_iter().chain(end)

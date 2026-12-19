@@ -111,6 +111,37 @@ fn empty_input_and_processing_failure_do_not_trigger_drain() {
 }
 
 #[test]
+fn projection_respects_padding_and_coordinate_bounds() {
+    let index = ParameterIndex::new(1);
+    let ramp = Ramp::Normalized(index);
+    let top = usize::MAX;
+    let points = ramp.project(top - 2, 7..13, top - 1..=top, |i| {
+        if i == top { 1. } else { 0.5 }
+    });
+    assert!(points.eq([
+        ParameterEvent::normalized_set(8, index, 0.5),
+        ParameterEvent::normalized_linear(9, index, 1.),
+    ]));
+    let high = u32::MAX;
+    assert!(
+        ramp.project(12, high - 1..high, 0..=99, |_| 0.25)
+            .eq([ParameterEvent::normalized_set(high - 1, index, 0.25)])
+    );
+    for (offsets, segment) in [
+        (0..0, 0..=0),
+        (3..3, 0..=2),
+        (4..6, 2..=top),
+        (0..1, top..=top),
+    ] {
+        assert_eq!(
+            ramp.project(0, offsets, segment, |_| panic!("no overlap"))
+                .count(),
+            0
+        );
+    }
+}
+
+#[test]
 fn clip_only_covered_samples_even_at_zero_and_one_frame_boundaries() {
     let index = ParameterIndex::new(1);
     let mut points = Vec::new();

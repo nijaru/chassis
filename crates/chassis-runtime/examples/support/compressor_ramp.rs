@@ -1,0 +1,119 @@
+//! The same insert under a sequential renderer and an independent callback schedule.
+
+use super::{
+    BoundComponent, DEFAULT_EFFECT_CONFIGURATION, Insert, LENGTH, MAX_FRAMES, ParameterEvent,
+    ParameterEventValue, ParameterEvents, ProcessConfig, ProcessContext, ProcessMode, RATE,
+    TransportSnapshot, fixed, heap::HeapProbe,
+};
+use chassis_runtime::render::{Ramp, RenderBlock, RenderPlan, RenderStatus};
+use std::num::NonZeroU32;
+
+const START: usize = 11;
+const END: usize = 75;
+const PARTITIONS: &[u32] = &[19, 1, 27, 13, 31, 9, 64];
+
+fn level(frame: usize) -> f64 {
+    f64::from(u32::try_from(frame - START).unwrap()) / 64.
+}
+
+fn input() -> [[f64; LENGTH]; 2] {
+    let mut audio = [[0.05; LENGTH], [-0.025; LENGTH]];
+    audio[1][START - 1] = -1.;
+    audio
+}
+
+fn run(offline: bool, omit_anchor: bool) -> [[f64; LENGTH]; 2] {
+    let component = BoundComponent::new(Insert).unwrap();
+    let mut runtime = component.instantiate();
+    let mix = runtime.parameters().index(super::MIX).unwrap();
+    let max_frames = NonZeroU32::new(MAX_FRAMES).unwrap();
+    runtime
+        .activate(
+            &component,
+            ProcessConfig::new(RATE, None, max_frames, 2).unwrap(),
+            DEFAULT_EFFECT_CONFIGURATION,
+        )
+        .unwrap();
+    let latency = runtime.active_latency().unwrap();
+    let mut audio = input();
+    let ramp = Ramp::Plain(mix);
+    let mut process = |start: usize, frames: u32, render: Option<&RenderBlock>| {
+        let probe = HeapProbe::start();
+        let end = start + frames as usize;
+        let mut points = [ParameterEvent::set(0, mix, ParameterEventValue::Float(0.)); 2];
+        let mut count = 0;
+        let mut record = |event| {
+            points[count] = event;
+            count += 1;
+        };
+        let mode = if let Some(block) = render {
+            block.ramp(START..=END, ramp, level).for_each(&mut record);
+            ProcessMode::Offline
+        } else {
+            ramp.project(start, 0..frames, START..=END, level)
+                .for_each(&mut record);
+            ProcessMode::Realtime
+        };
+        // Keep the endpoint but interpolate from the previous block's held value.
+        let skip = usize::from(omit_anchor && start == 20 && count == 2);
+        let events = ParameterEvents::new(&points[skip..count], frames, 2).unwrap();
+        let ctx = ProcessContext::new(mode, &TransportSnapshot::UNKNOWN, events);
+        let [left, right] = &mut audio;
+        runtime
+            .process_stereo_in_place(ctx, &mut [&mut left[start..end], &mut right[start..end]])
+            .unwrap();
+        probe.assert_empty();
+        let completed = level((end - 1).clamp(START, END));
+        assert_eq!(
+            runtime.parameters().get_event_value(mix),
+            Some(ParameterEventValue::Float(completed))
+        );
+        runtime.active_tail().unwrap()
+    };
+    if offline {
+        let plan = RenderPlan {
+            source: 0..LENGTH,
+            max_frames,
+            latency,
+            trim_latency: true,
+            tail_limit: 0,
+        };
+        let report = plan
+            .run(
+                &[7, 12, 1, 40, 21, 64],
+                || false,
+                |block| Ok::<_, ()>(process(block.input.start, block.frames, Some(block))),
+            )
+            .unwrap();
+        assert_eq!(report.status, RenderStatus::Complete);
+        assert_eq!(report.written, LENGTH);
+    } else {
+        let mut start = 0;
+        for &requested in PARTITIONS {
+            let frames = requested.min(u32::try_from(LENGTH - start).unwrap());
+            process(start, frames, None);
+            start += frames as usize;
+        }
+        assert_eq!(start, LENGTH);
+    }
+    runtime.deactivate().unwrap();
+    audio
+}
+
+#[test]
+fn original_ramp_survives_both_schedulers() {
+    let mut expected = input();
+    let mut compressor = fixed(RATE).unwrap();
+    for i in 0..LENGTH {
+        let wet = compressor.process_stereo([expected[0][i], expected[1][i]]);
+        let amount = ((f64::from(u32::try_from(i).unwrap()) - 11.) / 64.).clamp(0., 1.);
+        for (channel, y) in expected.iter_mut().zip(wet) {
+            channel[i] = channel[i] * (1. - amount) + y * amount;
+        }
+    }
+    for offline in [false, true] {
+        assert_eq!(run(offline, false), expected);
+        let wrong = run(offline, true);
+        assert_ne!(wrong[0][20].to_bits(), expected[0][20].to_bits());
+    }
+}
