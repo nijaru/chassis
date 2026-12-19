@@ -1,6 +1,10 @@
 # Short-time spectral analysis and reconstruction
 
-Enable `chassis-dsp`'s optional `spectral` feature. [`Analyzer` and `Transform`](../../crates/chassis-dsp/src/spectral.rs) share framing for one stream of finite mono `f64` PCM. The former only analyzes. The latter lets the caller change complex bins before synthesis. Keep a separate stream per independent channel. For analysis, `let right = left.new_stream();` shares the immutable FFT plan and window. It allocates its own input history, bins and scratch, starting empty even mid-hop. Either stream can finish, reset or drop independently. The shared-plan test checks pointer identity and compares both channels’ complex frames with a separately planned reference. Applications own sample rate, time coordinates, selections, channel aggregation, band boundaries, masks and file I/O.
+Enable `chassis-dsp/spectral` for portable transforms or `spectral-simd` to request [native planner optimizations](../dependencies.md#optional-spectral-backend). The [analysis and synthesis APIs](../../crates/chassis-dsp/src/spectral.rs) share the same framing for finite `f64` PCM. Applications own sample rate, time coordinates, selections, channel aggregation, band boundaries, masks and file I/O.
+
+- Use `Analyzer` for one channel. For parallel analysis, `left.new_stream()` shares the immutable plan and window but allocates its own bins, scratch and empty history.
+- Use `ChannelAnalyzer::new(size, channels)` to process channels in turn. Each has independent input history, but all borrow the same bins and FFT scratch during each call. Pass a zero-based index to `push`, `finish` and `reset`. Finish each channel separately. Unequal read sizes and out-of-order channel visits are valid; indices outside the configured range panic.
+- Use `Transform` per channel to edit complex bins and synthesize audio.
 
 ## Finite selections
 
@@ -23,6 +27,8 @@ Setup allocates plans, the window, input history, bins, FFT scratch and (for syn
 A release probe on macOS arm64 (Rust 1.100.1, RustFFT 6.4.1 with default features enabled by the caller) compared two analysis streams with a direct FFT implementation that processes channels in turn. All 3,240 per-channel and combined band readings matched exactly, including silent bands. At 48 kHz it used 257-frame reads, FFT sizes 64, 1,024, 4,096 and 65,536, lengths 1, H−1, H, H+1, N+17 and 3N+5, and two band layouts. Inputs covered silence, opposing edge impulses, DC and Nyquist, and unequal tones and sweeps.
 
 At N = 65,536, two independently planned analyzers retained 8,388,512 requested heap bytes versus 6,815,696 with `new_stream`. Sharing eliminates duplicate immutable setup, not the second set of bins and scratch. For lockstep channels a caller reusing one workspace can still use less memory. These are allocator counts for that build, not resident memory, a throughput result or a bound for other FFT backends.
+
+The serial API removes that second workspace. [Tests](../../crates/chassis-dsp/tests/spectral.rs) compare complex bins with independent mono analyses through partial input, channel reset and separate finishes, with no heap activity during processing. A second release probe using `spectral-simd` and 256-frame reads matched the same 3,240 readings exactly. At N = 65,536 the complete stereo measurement peaked at 4,990,296 requested heap bytes versus 5,252,352 for the direct implementation. This includes caller buffers and band mapping; it is not a measurement of workspace size alone.
 
 ## Bounded previews
 

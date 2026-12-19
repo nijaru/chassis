@@ -55,16 +55,11 @@ impl Spectrum<'_> {
     }
 }
 
-/// Analysis-only plan and history for one mono stream. No inverse FFT is run.
+/// Analysis of one mono stream. For serial multichannel processing see
+/// [`ChannelAnalyzer`]. Neither analyzer runs an inverse FFT.
 pub struct Analyzer {
-    fft: Arc<dyn Fft<f64>>,
-    window: Arc<[f64]>,
-    input: Vec<f64>,
-    bins: Vec<Complex64>,
-    scratch: Vec<Complex64>,
-    scale: f64,
-    pending: usize,
-    previous: usize,
+    work: Workspace,
+    history: History,
 }
 
 impl Analyzer {
@@ -72,6 +67,105 @@ impl Analyzer {
     /// Returns `None` for unsupported sizes.
     #[must_use]
     pub fn new(size: usize) -> Option<Self> {
+        Some(Self {
+            work: Workspace::new(Plan::new(size)?),
+            history: History::new(size),
+        })
+    }
+
+    /// Share immutable setup but allocate independent history and workspace
+    /// for concurrent processing. No pending samples are copied.
+    #[must_use]
+    pub fn new_stream(&self) -> Self {
+        Self {
+            work: Workspace::new(self.work.plan.clone()),
+            history: History::new(self.history.input.len()),
+        }
+    }
+
+    /// Visit each newly completed frame in time order.
+    pub fn push(&mut self, input: &[f64], visit: impl FnMut(Spectrum<'_>)) {
+        self.history.push(&mut self.work, input, visit);
+    }
+
+    /// Visit remaining frames including the trailing overlap, then reset.
+    /// An empty stream emits nothing.
+    pub fn finish(&mut self, visit: impl FnMut(Spectrum<'_>)) {
+        self.history.finish(&mut self.work, visit);
+    }
+
+    /// Discard pending samples without visiting any more frames.
+    pub fn reset(&mut self) {
+        self.history.reset();
+    }
+}
+
+/// Analyze channels in turn with one FFT workspace and independent histories.
+/// Channels need not advance together. Each visitor borrows the workspace
+/// only for the duration of the call.
+///
+/// ```
+/// use chassis_dsp::spectral::ChannelAnalyzer;
+/// let mut analyzer = ChannelAnalyzer::new(64, 2).unwrap();
+/// for (channel, samples) in [[1., 0.], [0., 0.5]].iter().enumerate() {
+///     let mut energy = 0.;
+///     let mut add = |s: chassis_dsp::spectral::Spectrum<'_>| energy += s.energies().sum::<f64>();
+///     analyzer.push(channel, samples, &mut add);
+///     analyzer.finish(channel, add);
+///     assert!((energy - [1., 0.25][channel]).abs() < 1e-12);
+/// }
+/// ```
+pub struct ChannelAnalyzer {
+    work: Workspace,
+    channels: Vec<History>,
+}
+
+impl ChannelAnalyzer {
+    /// Allocate for a supported [`Analyzer::new`] size and nonzero channel count.
+    #[must_use]
+    pub fn new(size: usize, channels: usize) -> Option<Self> {
+        if channels == 0 {
+            return None;
+        }
+        Some(Self {
+            work: Workspace::new(Plan::new(size)?),
+            channels: (0..channels).map(|_| History::new(size)).collect(),
+        })
+    }
+
+    /// Visit completed frames for one channel.
+    ///
+    /// # Panics
+    /// Panics if `channel` is outside the configured range.
+    pub fn push(&mut self, channel: usize, input: &[f64], visit: impl FnMut(Spectrum<'_>)) {
+        self.channels[channel].push(&mut self.work, input, visit);
+    }
+
+    /// Visit the remaining frames and reset only this channel.
+    ///
+    /// # Panics
+    /// Panics if `channel` is outside the configured range.
+    pub fn finish(&mut self, channel: usize, visit: impl FnMut(Spectrum<'_>)) {
+        self.channels[channel].finish(&mut self.work, visit);
+    }
+
+    /// Abandon pending input on one channel.
+    ///
+    /// # Panics
+    /// Panics if `channel` is outside the configured range.
+    pub fn reset(&mut self, channel: usize) {
+        self.channels[channel].reset();
+    }
+}
+
+struct Plan {
+    fft: Arc<dyn Fft<f64>>,
+    window: Vec<f64>,
+    scale: f64,
+}
+
+impl Plan {
+    fn new(size: usize) -> Option<Arc<Self>> {
         if !size.is_power_of_two() || !(2..=65536).contains(&size) {
             return None;
         }
@@ -80,57 +174,72 @@ impl Analyzer {
         let window = (0..n)
             .map(|i| (PI * (f64::from(i) + 0.5) / f64::from(n)).sin())
             .collect();
-        Some(Self::empty(fft, window, 1.0 / f64::from(n)))
-    }
-
-    /// Allocate an independent, empty stream sharing this FFT plan and window.
-    /// For example, use one stream per channel. No pending samples are copied.
-    #[must_use]
-    pub fn new_stream(&self) -> Self {
-        Self::empty(self.fft.clone(), self.window.clone(), self.scale)
-    }
-
-    fn empty(fft: Arc<dyn Fft<f64>>, window: Arc<[f64]>, scale: f64) -> Self {
-        let size = window.len();
-        let scratch = vec![Complex64::default(); fft.get_inplace_scratch_len()];
-        Self {
+        Some(Arc::new(Self {
             fft,
-            scratch,
-            scale,
             window,
+            scale: 1.0 / f64::from(n),
+        }))
+    }
+}
+
+struct Workspace {
+    plan: Arc<Plan>,
+    bins: Vec<Complex64>,
+    scratch: Vec<Complex64>,
+}
+
+impl Workspace {
+    fn new(plan: Arc<Plan>) -> Self {
+        Self {
+            bins: vec![Complex64::default(); plan.window.len()],
+            scratch: vec![Complex64::default(); plan.fft.get_inplace_scratch_len()],
+            plan,
+        }
+    }
+
+    fn spectrum(&self) -> Spectrum<'_> {
+        Spectrum {
+            bins: &self.bins[..=self.bins.len() / 2],
+            scale: self.plan.scale,
+        }
+    }
+}
+
+struct History {
+    input: Vec<f64>,
+    pending: usize,
+    previous: usize,
+}
+
+impl History {
+    fn new(size: usize) -> Self {
+        Self {
             input: vec![0.; size],
-            bins: vec![Complex64::default(); size],
             pending: 0,
             previous: 0,
         }
     }
 
-    /// Visit each newly completed frame in time order.
-    pub fn push(&mut self, input: &[f64], mut visit: impl FnMut(Spectrum<'_>)) {
-        self.feed(input, |plan, _| visit(plan.spectrum()));
+    fn push(&mut self, work: &mut Workspace, input: &[f64], mut visit: impl FnMut(Spectrum<'_>)) {
+        self.feed(work, input, |w, _| visit(w.spectrum()));
     }
 
-    /// Visit remaining frames including the trailing overlap, then reset.
-    /// An empty stream emits nothing.
-    pub fn finish(&mut self, mut visit: impl FnMut(Spectrum<'_>)) {
-        self.drain(|plan, _| visit(plan.spectrum()));
+    fn finish(&mut self, work: &mut Workspace, mut visit: impl FnMut(Spectrum<'_>)) {
+        self.drain(work, |w, _| visit(w.spectrum()));
     }
 
-    /// Discard pending samples without visiting any more frames.
-    pub fn reset(&mut self) {
+    fn reset(&mut self) {
         self.input.fill(0.);
         self.pending = 0;
         self.previous = 0;
     }
 
-    fn spectrum(&self) -> Spectrum<'_> {
-        Spectrum {
-            bins: &self.bins[..=self.input.len() / 2],
-            scale: self.scale,
-        }
-    }
-
-    fn feed(&mut self, mut input: &[f64], mut visit: impl FnMut(&mut Analyzer, usize)) {
+    fn feed(
+        &mut self,
+        work: &mut Workspace,
+        mut input: &[f64],
+        mut visit: impl FnMut(&mut Workspace, usize),
+    ) {
         let hop = self.input.len() / 2;
         while !input.is_empty() {
             let take = input.len().min(hop - self.pending);
@@ -139,41 +248,42 @@ impl Analyzer {
             self.pending += take;
             input = &input[take..];
             if self.pending == hop {
-                self.frame(&mut visit);
+                self.frame(work, &mut visit);
             }
         }
     }
 
-    fn drain(&mut self, mut visit: impl FnMut(&mut Analyzer, usize)) {
+    fn drain(&mut self, work: &mut Workspace, mut visit: impl FnMut(&mut Workspace, usize)) {
         if self.pending != 0 {
-            self.frame(&mut visit);
+            self.frame(work, &mut visit);
         }
         if self.previous != 0 {
-            self.frame(&mut visit);
+            self.frame(work, &mut visit);
         }
         self.reset();
     }
 
-    fn frame(&mut self, visit: &mut impl FnMut(&mut Analyzer, usize)) {
+    fn frame(&mut self, work: &mut Workspace, visit: &mut impl FnMut(&mut Workspace, usize)) {
         let hop = self.input.len() / 2;
         self.input[hop + self.pending..].fill(0.);
-        for ((bin, x), w) in self
+        for ((bin, x), w) in work
             .bins
             .iter_mut()
             .zip(&self.input)
-            .zip(self.window.iter())
+            .zip(work.plan.window.iter())
         {
             *bin = Complex64::new(x * w, 0.);
         }
-        self.fft
-            .process_with_scratch(&mut self.bins, &mut self.scratch);
+        work.plan
+            .fft
+            .process_with_scratch(&mut work.bins, &mut work.scratch);
         // Only the preceding hop is complete after overlap-add. Commit the
         // input cursor before handing control to the caller.
         let completed = self.previous;
         self.previous = self.pending;
         self.pending = 0;
         self.input.copy_within(hop.., 0);
-        visit(self, completed);
+        visit(work, completed);
     }
 }
 
@@ -190,8 +300,12 @@ impl Transform {
     pub fn new(size: usize) -> Option<Self> {
         let mut analysis = Analyzer::new(size)?;
         let fft = FftPlanner::new().plan_fft_inverse(size);
-        analysis.scratch.resize(
-            analysis.scratch.len().max(fft.get_inplace_scratch_len()),
+        analysis.work.scratch.resize(
+            analysis
+                .work
+                .scratch
+                .len()
+                .max(fft.get_inplace_scratch_len()),
             Complex64::default(),
         );
         let synthesis = Synthesis {
@@ -212,14 +326,20 @@ impl Transform {
         edit: impl FnMut(&mut [Complex64]),
         output: impl FnMut(&[f64]),
     ) {
-        self.analysis
-            .feed(input, self.synthesis.processor(edit, output));
+        self.analysis.history.feed(
+            &mut self.analysis.work,
+            input,
+            self.synthesis.processor(edit, output),
+        );
     }
 
     /// Apply the same edit to remaining frames, output exactly the outstanding
     /// source length and reset. No padded samples are emitted.
     pub fn finish(&mut self, edit: impl FnMut(&mut [Complex64]), output: impl FnMut(&[f64])) {
-        self.analysis.drain(self.synthesis.processor(edit, output));
+        self.analysis.history.drain(
+            &mut self.analysis.work,
+            self.synthesis.processor(edit, output),
+        );
         self.synthesis.overlap.fill(0.);
     }
 
@@ -240,10 +360,10 @@ impl Synthesis {
         &mut self,
         mut edit: impl FnMut(&mut [Complex64]),
         mut output: impl FnMut(&[f64]),
-    ) -> impl FnMut(&mut Analyzer, usize) {
-        move |plan, completed| {
+    ) -> impl FnMut(&mut Workspace, usize) {
+        move |work, completed| {
             let hop = self.overlap.len();
-            let (bins, negative) = plan.bins.split_at_mut(hop + 1);
+            let (bins, negative) = work.bins.split_at_mut(hop + 1);
             edit(bins);
             bins[0].im = 0.;
             bins[hop].im = 0.;
@@ -251,8 +371,8 @@ impl Synthesis {
                 *dst = src.conj();
             }
             self.fft
-                .process_with_scratch(&mut plan.bins, &mut plan.scratch);
-            let sample = |i: usize| plan.bins[i].re * plan.window[i] * plan.scale;
+                .process_with_scratch(&mut work.bins, &mut work.scratch);
+            let sample = |i: usize| work.bins[i].re * work.plan.window[i] * work.plan.scale;
             for (i, x) in self.overlap.iter_mut().enumerate() {
                 *x += sample(i);
             }
@@ -284,8 +404,7 @@ mod tests {
         let mut first = Vec::new();
         left.push(&[1., 2., 3., 4., 5.], |s| first.push(s.bins().to_vec()));
         let mut right = left.new_stream();
-        assert!(Arc::ptr_eq(&left.fft, &right.fft));
-        assert!(Arc::ptr_eq(&left.window, &right.window));
+        assert!(Arc::ptr_eq(&left.work.plan, &right.work.plan));
 
         let mut reference = Analyzer::new(8).unwrap();
         let short = [-1., 0., 0.5];

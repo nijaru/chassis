@@ -9,6 +9,7 @@ description = "Component-independent DSP and measurement foundations for Chassis
 
 [features]
 spectral = ["dep:rustfft"]
+spectral-simd = ["spectral", "rustfft/avx", "rustfft/sse", "rustfft/neon"]
 
 [dependencies]
 rustfft = { version = "=6.4.1", optional = true, default-features = false }

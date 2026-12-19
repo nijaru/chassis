@@ -27,7 +27,7 @@ These are entry points, not a mandatory stack. An analyzer can consume buffers d
 
 ### DSP and analysis
 
-[Short-time analysis and reconstruction](design/spectral.md) share finite-stream framing behind the optional `spectral` feature. Independent analysis streams can share an FFT plan and window without sharing channel history. Default DSP users do not need an FFT library.
+[Short-time analysis and reconstruction](design/spectral.md) share finite-stream framing behind the optional `spectral` feature. Independent channels share immutable FFT setup and can reuse one workspace when processed serially. Each channel retains its own history. Default DSP users do not need an FFT library.
 
 [Short-gap interpolation](design/repair.md) reconstructs only the supplied PCM interval. The caller identifies damage and decides whether to accept a replacement.
 

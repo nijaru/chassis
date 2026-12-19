@@ -1,7 +1,51 @@
 //! Finite-stream framing, energy and reconstruction references.
 #![cfg(feature = "spectral")]
 
-use chassis_dsp::spectral::{Analyzer, Complex64, Spectrum, Transform};
+#[path = "../../test-support/heap.rs"]
+mod heap;
+
+use chassis_dsp::spectral::{Analyzer, ChannelAnalyzer, Complex64, Spectrum, Transform};
+
+#[test]
+fn serial_workspace_preserves_independent_frames_without_reallocation() {
+    assert!(ChannelAnalyzer::new(8, 0).is_none());
+    assert!(ChannelAnalyzer::new(7, 2).is_none());
+    for size in [2, 8, 512, 65_536] {
+        let inputs = [
+            (0..size + 3)
+                .map(|i| (f64::from(u32::try_from(i).unwrap()) * 0.3).sin())
+                .collect::<Vec<_>>(),
+            vec![-0.25; size / 2 + 1],
+        ];
+        let expected = inputs.each_ref().map(|samples| {
+            let mut frames = Vec::new();
+            let mut mono = Analyzer::new(size).unwrap();
+            let mut save = |frame: Spectrum<'_>| frames.push(frame.bins().to_vec());
+            mono.push(samples, &mut save);
+            mono.finish(save);
+            frames
+        });
+        let mut streams = ChannelAnalyzer::new(size, 2).unwrap();
+        let mut indices = [0; 2];
+        let probe = heap::HeapProbe::start();
+        let mut check = |ch: usize, s: Spectrum<'_>| {
+            assert_eq!(s.bins(), expected[ch][indices[ch]]);
+            indices[ch] += 1;
+        };
+        streams.push(0, &inputs[0][..size - 1], |s| check(0, s));
+        streams.push(1, &inputs[0], |_| {});
+        streams.reset(1);
+        for block in inputs[1].chunks(37) {
+            streams.push(1, block, |s| check(1, s));
+        }
+        streams.finish(1, |s| check(1, s));
+        streams.finish(1, |_| panic!("duplicate drain"));
+        streams.push(0, &inputs[0][size - 1..], |s| check(0, s));
+        streams.finish(0, |s| check(0, s));
+        probe.assert_empty();
+        assert_eq!(indices, expected.each_ref().map(Vec::len));
+    }
+}
 
 fn render(
     input: &[f64],
