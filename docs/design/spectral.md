@@ -18,6 +18,12 @@ Choose a power-of-two length `N` from 2 through 65,536 and let `H = N/2`. Frame 
 
 Setup allocates plans, the window, input history, bins, FFT scratch and (for synthesis) one overlap. Forward and inverse reuse the same bins and scratch. Storage does not grow with selection duration. Callbacks borrow slices synchronously. Reset or discard the plan if a visitor unwinds. Neither callback deadlines nor realtime safety have been qualified. See [backend review](../dependencies.md#optional-spectral-backend).
 
+### Independent streams versus serial workspace reuse
+
+A release probe on macOS arm64 (Rust 1.100.1, RustFFT 6.4.1 with default features enabled by the caller) compared two analysis streams with a direct FFT implementation that processes channels in turn. All 3,240 per-channel and combined band readings matched exactly, including silent bands. At 48 kHz it used 257-frame reads, FFT sizes 64, 1,024, 4,096 and 65,536, lengths 1, H−1, H, H+1, N+17 and 3N+5, and two band layouts. Inputs covered silence, opposing edge impulses, DC and Nyquist, and unequal tones and sweeps.
+
+At N = 65,536, two independently planned analyzers retained 8,388,512 requested heap bytes versus 6,815,696 with `new_stream`. Sharing eliminates duplicate immutable setup, not the second set of bins and scratch. For lockstep channels a caller reusing one workspace can still use less memory. These are allocator counts for that build, not resident memory, a throughput result or a bound for other FFT backends.
+
 ## Bounded previews
 
 The [preview example](../../crates/chassis-dsp/examples/spectral_preview.rs) applies attenuation based on the original frame number. For a nonempty selection `[a,b)`, let `p = floor(a/H)` and `q = floor((b−1)/H)`. Output hop k combines frames k and k+1, which together read hops k−1 through k+1. The smallest whole-hop input covering all required windows is therefore:
