@@ -389,6 +389,15 @@ impl<'a, P: Processor> RoutedInstance<'a, P> {
         self.runtime
     }
 
+    /// Reset processor history while retaining the validated routes and event storage.
+    /// This forwards [`InstanceRuntime::reset`] without generating note events.
+    ///
+    /// # Errors
+    /// An inactive or failed activation cannot be reset.
+    pub fn reset(&mut self) -> Result<(), InstanceLifecycleError> {
+        self.runtime.reset()
+    }
+
     /// Route source notes and process one block without an output sink.
     ///
     /// # Errors

@@ -26,7 +26,10 @@ use chassis_runtime::{
         FloatParameter, ParameterDescriptor, ParameterIndex, ParameterStore, ParameterValue,
     },
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{BoundComponent, Component, InstanceRuntime, Process, ProcessError, Processor},
+    runtime::{
+        BoundComponent, Component, InstanceLifecycleError, InstanceRuntime, Process, ProcessError,
+        Processor, TailLength,
+    },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::StateEntry,
     transport::TransportSnapshot,
@@ -249,7 +252,18 @@ impl Component for Instrument {
     }
 }
 
-impl Processor for InstrumentProcessor {}
+impl Processor for InstrumentProcessor {
+    fn reset(&mut self) {
+        self.gate = false;
+    }
+    fn tail(&self) -> TailLength {
+        if self.gate {
+            TailLength::Infinite
+        } else {
+            TailLength::ZERO
+        }
+    }
+}
 impl Process<f64> for InstrumentProcessor {
     fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
         let notes = block.note_events();
@@ -758,6 +772,81 @@ fn make_instrument() -> (
 }
 
 #[test]
+fn routed_reset_matches_a_fresh_pass_without_rebuilding_storage() {
+    fn pass(reuse: bool) -> ([f64; 2], [Option<NoteEvent>; 8]) {
+        let (mut runtime, input, _) = make_instrument();
+        let audio = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
+        let source = EventPortIndex::new(7);
+        let routes = NoteRoutes::new([NoteRoute::new(Some(source), input)]).unwrap();
+        let mut route = RoutedInstance::new(&mut runtime, routes, 2).unwrap();
+        let on = |id| {
+            source_note(
+                0,
+                NoteEventKind::On {
+                    address: note_address(source, id, 60),
+                    velocity: NormalizedValue::new(0.75).unwrap(),
+                },
+            )
+        };
+        let block = |route: &mut RoutedInstance<'_, InstrumentProcessor>,
+                     events: &[NoteEvent],
+                     sink: &mut Capture| {
+            let mut left = [f64::NAN];
+            let mut right = [f64::NAN];
+            let mut buffers = [
+                ChannelBuffer::output_only(OutputEndpoint::new(audio, 0), &mut left, 1).unwrap(),
+                ChannelBuffer::output_only(OutputEndpoint::new(audio, 1), &mut right, 1).unwrap(),
+            ];
+            route.process_with_output(
+                1,
+                ProcessMode::Realtime,
+                &TransportSnapshot::UNKNOWN,
+                NoteEvents::new(events, 1, 8).unwrap(),
+                &mut buffers,
+                sink,
+            )?;
+            Ok::<_, RouteError>([left[0], right[0]])
+        };
+        let heap = HeapProbe::start();
+        if reuse {
+            let mut prior = Capture::default();
+            block(&mut route, &[on(1)], &mut prior).unwrap();
+            assert_eq!(block(&mut route, &[], &mut prior).unwrap(), [0.5; 2]);
+            assert_eq!(route.runtime().active_tail(), Some(TailLength::Infinite));
+            route.reset().unwrap();
+        }
+        let mut sink = Capture::default();
+        assert_eq!(route.runtime().active_tail(), Some(TailLength::ZERO));
+        assert!(matches!(
+            block(&mut route, &[on(2), on(3), on(4)], &mut sink),
+            Err(RouteError::NoteCapacityExceeded { maximum: 2, .. })
+        ));
+        assert_eq!(block(&mut route, &[], &mut sink).unwrap(), [0.; 2]);
+        assert_eq!(sink.len, 0);
+        let output = block(&mut route, &[on(5), on(6)], &mut sink).unwrap();
+        assert_eq!(sink.len, 2);
+        for (event, id) in sink.events[..2].iter().zip([5, 6]) {
+            assert_eq!(
+                event.unwrap().kind().address().note_id(),
+                Some(NoteId::new(id))
+            );
+        }
+        // Sink rejection propagates from inside this processor and ends the activation.
+        sink.len = sink.events.len();
+        assert!(matches!(
+            block(&mut route, &[on(7)], &mut sink),
+            Err(RouteError::Runtime(_))
+        ));
+        assert_eq!(route.reset(), Err(InstanceLifecycleError::ActivationFailed));
+        heap.assert_empty();
+        (output, sink.events)
+    }
+    let reused = pass(true);
+    assert_eq!(reused.0, [0.5; 2]);
+    assert_eq!(reused, pass(false));
+}
+
+#[test]
 fn note_route_preserves_identity_offsets_and_output_order() {
     let (mut runtime, input_port, output_port) = make_instrument();
     let source_port = EventPortIndex::new(7);
@@ -894,7 +983,8 @@ fn render_routes_boundary_notes_once_in_source_order() {
             },
         )
         .unwrap();
-    assert_eq!(report.status, RenderStatus::Complete);
+    // The source ends with a held note, not a completed release.
+    assert_eq!(report.status, RenderStatus::InfiniteTail);
     assert_eq!(capture.len, 3);
     for (event, (offset, id)) in capture
         .events

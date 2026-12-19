@@ -52,6 +52,8 @@ Block-shape rejection or wet failure leaves caller audio unchanged and does not 
 
 `RoutedInstance` borrows one active runtime and maps explicit source note ports (including a `None` wildcard route) to a validated `Notes` input port. It preserves offsets, source order and note identity in fixed scratch. `process` and `process_with_output` reject unrouted or over-capacity notes before runtime processing. MIDI streams remain on the runtime's native process context.
 
+`RoutedInstance::reset()` forwards runtime reset while retaining the validated destinations, event limit and scratch allocation. It does not synthesize note-offs or seek transport. The processor owns voice reset and its new tail bound. The next block remaps only its own notes. A failed activation cannot be revived.
+
 `SerialChain::with_sidechain` and `SerialChain::with_routes(..., Some(stage))` route one caller stereo sidechain input to one stage with an active stereo sidechain port. Other stages stay main-only. Missing, unexpected, out-of-range or wrong-length sidechain input is rejected before processing.
 
 ## Execution boundary
@@ -115,6 +117,8 @@ The repair changes only left input samples 173 and 174. Sharing history through 
 The application owns alternate inputs, summing and selection. No mixer or snapshot service is needed. Both branch orders and unequal block partitions match independent renders exactly in this fixture. Release example and workspace checks passed (465 default, 489 all-feature tests, formatting, Clippy, rustdoc, cargo-deny and cargo-machete).
 
 ## Verification
+
+[Note routing tests](../../crates/chassis-runtime/tests/routing.rs) compare a reset held voice with a fresh activation. Reset clears the fixture’s infinite tail, preserves capacity rejection and ordered event delivery, and cannot recover a failed processor. Heap probes cover reset and subsequent use. Release routing and instrument tests passed, along with workspace tests (481 default, 500 all features), formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete.
 
 Restart tests cover a later serial stage, a poisoned chain with an earlier completed request, embedded wet-to-outer forwarding, reset and live adoption. Release serial, merge and realtime tests passed in both feature configurations, including heap probes around queries. Workspace tests passed (480 default, 499 all features), as did formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete. The default runtime has no production dependencies.
 
