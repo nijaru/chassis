@@ -41,6 +41,14 @@ Clack's workspace is Edition 2024, declares Rust 1.85 as its MSRV for the releva
 
 The repository lockfile must be regenerated and reviewed by Cargo on the next local validation pass after dependency changes. Do not hand-edit git source entries or registry checksums into `Cargo.lock`.
 
+## Optional spectral backend
+
+Only the `chassis-dsp/spectral` feature requests registry [RustFFT 6.4.1](https://docs.rs/rustfft/6.4.1/rustfft/), pinned with default features disabled. Default DSP builds have no dependencies. The locked closure adds num-complex 0.4.6, num-integer 0.1.47, num-traits 0.2.19, primal-check 0.3.4, strength_reduce 0.2.4, transpose 0.2.3 and build dependency autocfg 1.5.2. All eight declare MIT OR Apache-2.0. Retain applicable notices under either distribution model. All-feature cargo-deny passed at adoption.
+
+RustFFT supplies portable Rust planning and in-place transforms with caller scratch, without a native FFT installation. [RealFFT](https://docs.rs/realfft/3.5.1/realfft/) could save work on real input but would add a wrapper over RustFFT. A single complex buffer keeps forward and inverse storage shared. SciPy is an external reference only. The public `Complex64` re-export exposes num-complex type identity; review it on upgrades.
+
+[Upstream](https://github.com/ejmahler/RustFFT) is active, including planner and architecture-specific performance work. We do not request SIMD features; Cargo feature unification may enable them in a consumer. RustFFT contains unsafe internals even though Chassis calls safe APIs. This is an offline dependency decision, not an unsafe-code audit or realtime approval. Recheck the graph, advisories and [numerical fixtures](design/spectral.md#evidence) on upgrades.
+
 ## Normally acceptable license classes
 
 Subject to source/security/attribution review:

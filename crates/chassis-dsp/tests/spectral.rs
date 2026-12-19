@@ -1,0 +1,141 @@
+//! Finite-stream framing, energy and reconstruction references.
+#![cfg(feature = "spectral")]
+
+use chassis_dsp::spectral::{Analyzer, Complex64, Spectrum, Transform};
+
+fn render(
+    input: &[f64],
+    size: usize,
+    chunk: usize,
+    mut edit: impl FnMut(&mut [Complex64]),
+) -> Vec<f64> {
+    let mut plan = Transform::new(size).unwrap();
+    let mut output = Vec::new();
+    let mut collect = |x: &[f64]| output.extend_from_slice(x);
+    for block in input.chunks(chunk) {
+        plan.push(block, &mut edit, &mut collect);
+    }
+    plan.finish(edit, collect);
+    assert_eq!(input.len(), output.len());
+    output
+}
+
+fn check(input: &[f64], size: usize) {
+    let mut plan = Analyzer::new(size).unwrap();
+    let mut count = 0;
+    let mut energy = 0.;
+    let mut visit = |frame: Spectrum<'_>| {
+        assert_eq!(frame.bins().len(), size / 2 + 1);
+        count += 1;
+        energy += frame.energies().sum::<f64>();
+    };
+    for block in input.chunks(7) {
+        plan.push(block, &mut visit);
+    }
+    plan.finish(visit);
+    assert_eq!(
+        count,
+        input.len().div_ceil(size / 2) + usize::from(!input.is_empty())
+    );
+    let reference = input.iter().map(|x| x * x).sum::<f64>();
+    assert!((energy - reference).abs() < 1e-12 * reference.max(1.));
+    let output = render(input, size, 13, |_| {});
+    assert_eq!(output, render(input, size, usize::MAX, |_| {}));
+    for (x, y) in input.iter().zip(output) {
+        assert!((x - y).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn identity_and_parseval_include_both_edges() {
+    for size in [2, 8, 64, 256] {
+        for len in [0, 1, 2, 31, 32, 33, 64, 97, 513] {
+            let mut samples = vec![0.; len];
+            check(&samples, size);
+            if len != 0 {
+                samples[0] = 1.;
+                check(&samples, size);
+                samples[0] = 0.;
+                samples[len - 1] = -1.;
+                check(&samples, size);
+            }
+            for omega in [0., 0.37, std::f64::consts::PI] {
+                for (x, k) in samples.iter_mut().zip(0..) {
+                    *x = (f64::from(k) * omega).cos();
+                }
+                check(&samples, size);
+            }
+        }
+    }
+}
+
+#[test]
+fn impulse_energy_counts_dc_and_nyquist_once() {
+    let mut plan = Analyzer::new(8).unwrap();
+    let mut energies = [0.; 5];
+    plan.push(&[1.], |_| panic!("incomplete first frame"));
+    plan.finish(|frame| {
+        for (sum, contribution) in energies.iter_mut().zip(frame.energies()) {
+            *sum += contribution;
+        }
+    });
+    for (actual, expected) in energies.into_iter().zip([0.125, 0.25, 0.25, 0.25, 0.125]) {
+        assert!((actual - expected).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn phases_match_scipy_short_time_fft() {
+    // SciPy 1.18.1, ShortTimeFFT(sin(pi*(arange(64)+.5)/64), 32, 1,
+    // phase_shift=None).stft(cos(arange(97)*.37))[3].
+    let expected = [
+        (-6.101_779_171_055_319, -5.628_088_405_072_988),
+        (-8.099_702_592_068_496, 7.652_015_727_203_013),
+        (-0.878_177_184_910_542_1, 11.046_714_887_696_42),
+        (9.606_463_101_789_494, 1.097_852_611_998_278_8),
+        (-0.014_024_967_646_591_965, 0.),
+    ];
+    let input: Vec<_> = (0..97).map(|k| (f64::from(k) * 0.37).cos()).collect();
+    let mut plan = Analyzer::new(64).unwrap();
+    let mut actual = Vec::new();
+    plan.push(&input, |x| actual.push(x.bins()[3]));
+    plan.finish(|x| actual.push(x.bins()[3]));
+    assert_eq!(actual.len(), expected.len());
+    for (bin, (re, im)) in actual.into_iter().zip(expected) {
+        assert!((bin - Complex64::new(re, im)).norm() < 1e-12);
+    }
+}
+
+#[test]
+fn complementary_bin_edits_recombine() {
+    let input: Vec<_> = (0..233).map(|k| (f64::from(k) * 0.37).cos()).collect();
+    let kept = render(&input, 64, 5, |bins| {
+        for x in &mut bins[2..6] {
+            *x *= 0.25;
+        }
+    });
+    let removed = render(&input, 64, 32, |bins| {
+        for (i, x) in bins.iter_mut().enumerate() {
+            *x *= if (2..6).contains(&i) { 0.75 } else { 0. };
+        }
+    });
+    assert!(removed.iter().any(|x| x.abs() > 0.5));
+    for ((x, a), b) in input.iter().zip(kept).zip(removed) {
+        assert!((x - a - b).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn completion_and_reset_do_not_leak_history() {
+    for size in [0, 1, 3, 131_072] {
+        assert!(Transform::new(size).is_none());
+    }
+    let mut plan = Transform::new(8).unwrap();
+    plan.push(&[1.; 7], |_| {}, |_| panic!("early output"));
+    plan.reset();
+    for _ in 0..2 {
+        plan.push(&[0.; 8], |_| {}, |x| assert_eq!(x, &[0.; 4]));
+        plan.finish(|_| {}, |x| assert_eq!(x, &[0.; 4]));
+        plan.finish(|_| panic!("extra frame"), |_| panic!("extra output"));
+    }
+}

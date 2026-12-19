@@ -27,6 +27,8 @@ These are entry points, not a mandatory stack. An analyzer can consume buffers d
 
 ### DSP and analysis
 
+[Short-time analysis and reconstruction](design/spectral.md) share finite-stream framing behind the optional `spectral` feature. Default DSP users do not need an FFT library.
+
 Keep numerical operations independent of component metadata. A stateful kernel can own history and scratch without owning a schema. A component adds the lifecycle, automation and persistence needed for reusable deployment. A whole-file measurement can accumulate and finalize outside a callback; it need not simulate an audio output or implement `Process<S>`.
 
 A shared facility needs a defined numerical and resource contract. For example, a peak meter must say how it combines channels, whether it retains history, and when it resets. Prefer a reviewed implementation where it meets that contract. Products choose the target level, processing strategy and sound.

@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — spectral reconstruction
+## Active milestone — spectral preview equivalence
 
-The [current task](next-runtime-slice.md) is to evaluate shared short-time analysis and reconstruction for measurement and spectral processing. Verify identity at the edges before implementing any edits. Applications own masks, selections and reports.
+The [current task](next-runtime-slice.md) is to verify a bounded preview of a spectral edit against a full render. Keep selection and edit policy in the caller.
+
+## Completed milestone — spectral reconstruction
+
+[Optional short-time processing](design/spectral.md) shares framing between analysis and overlap-add reconstruction. Tests cover calibrated energy, phase, both edges and complementary edits.
 
 ## Completed milestone — fixed compressor
 
@@ -50,7 +54,7 @@ Fix a core defect when it blocks a workflow. Extract a runtime-independent DSP o
 
 Check numerical accuracy against an independent reference and document setup, allocation and callback costs. Keep batch and streaming use independent of component state. Review existing libraries and [dependency policy](dependencies.md) before adopting a numerical backend.
 
-Consider shared calibrated band-power measurement when another caller needs the same semantics. Compare against a known signal and an established FFT implementation; define window normalization, one-sided scaling, band edges and units before extracting a primitive. Report layout and band selection stay with the application. This is not a request to implement an FFT.
+Use [per-bin energy](design/spectral.md#energy-and-phase) for band measurements. Keep band choices, report layout and channel aggregation in the application.
 
 ### Audio applications
 

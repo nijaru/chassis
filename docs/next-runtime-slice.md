@@ -1,15 +1,10 @@
-# Current task — spectral reconstruction
+# Current task — spectral preview equivalence
 
-Evaluate the [active milestone](roadmap.md#active-milestone--spectral-reconstruction) for two uses: measuring band power on a finite PCM selection and transforming a stream of spectral frames back into audio. First establish whether the two need the same framing and normalization. Keep report bands, selections, edit masks, artifact formats and audition workflows in applications.
+Exercise the [active milestone](roadmap.md#active-milestone--spectral-preview-equivalence) with a caller-owned example using the optional [spectral contract](design/spectral.md). A user previews a short region of a longer processed signal. Replaying the entire signal is a reference, not the desired cost for this finite-support edit.
 
-## Establish a reference
+- Apply a deterministic time-varying bin attenuation keyed to the original frame grid. Use a source with transients just outside the requested interval. Keep mask semantics and selection ownership in the example.
+- Derive the smallest hop-aligned source span sufficient for those output samples, including lookbehind and lookahead. Retain absolute frame identity, clip reads at source boundaries and crop output exactly. Only claim bounded context for frame-local edits, not an arbitrary stateful visitor.
+- Compare to a full render for off-grid, empty, first, last, single-sample and partial-hop intervals under varied input partitions. Include a negative control showing why transforming a cold selection is wrong. Verify bounded input work as source duration grows.
+- Prefer existing APIs. Only extract reusable arithmetic if the example exposes a real execution contract. Do not add a timeline, edit document, file backend or mask format.
 
-Read [DSP and analysis](architecture.md#dsp-and-analysis), [measurement](design/measurement.md), [dependencies](dependencies.md) and [licensing](licensing.md). Compare established FFT and short-time transform libraries before adding a backend. Do not write a general FFT or make existing DSP users pay for transforms. Check licensing and transitive dependencies for both distribution models.
-
-Specify frame origin, window, hop, endpoint padding, transform scaling, real-spectrum DC and Nyquist treatment, reconstruction overlap and output length. Compare a sine window at half-window hops with an established implementation. Separate offline scratch, planning costs and any streaming delay.
-
-## Verify the smallest useful contract
-
-- Prove identity reconstruction including impulses at both endpoints, empty and sub-window inputs, partial hops, silence and varied tones. Verify energy independently in the time domain, including edge weights and one-sided scaling.
-- Check that a simple attenuation and the removed signal recombine to the original. Keep the edit itself outside the SDK. Do not claim realtime behavior from offline checks.
-- If shared semantics and a suitable backend are clear, implement the reusable portion. Otherwise record why direct use is better or what blocks adoption. Record evidence, run applicable workspace checks and advance the roadmap and this file.
+Record evidence in the spectral contract, run applicable workspace checks and advance the roadmap and this file.

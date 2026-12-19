@@ -2,6 +2,8 @@
 
 These pre-alpha utilities in [`chassis-dsp`](../../crates/chassis-dsp) operate on caller-owned samples without a component or backend. They are outside the [qualified core](sdk-baseline.md).
 
+For calibrated one-sided bin energy and finite selection boundaries, see [short-time spectral analysis](spectral.md#energy-and-phase). That path requires the optional `spectral` feature.
+
 ## Sample peak
 
 `chassis_dsp::meter::sample_peak` measures one block; `PeakMeter` accumulates across blocks with no allocation.
