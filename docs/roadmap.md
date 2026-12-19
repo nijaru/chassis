@@ -4,7 +4,7 @@ Build a modular Rust SDK for audio software. A developer should be able to use a
 
 ## Active milestone — consumer-driven fixes
 
-The [latest evaluation](design/measurement.md#completed-stream-check) found no missing SDK behavior. No new feature is queued. Use the [current task](next-runtime-slice.md) to select the next change from a concrete consumer limitation or correctness defect.
+The [streaming measurement check](design/measurement.md#completed-stream-check) and [independent analysis streams](design/spectral.md) are complete. No new feature is queued. Use the [current task](next-runtime-slice.md) to select the next change from a concrete consumer limitation or correctness defect.
 
 ## Available today
 

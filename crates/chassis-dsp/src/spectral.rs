@@ -58,7 +58,7 @@ impl Spectrum<'_> {
 /// Analysis-only plan and history for one mono stream. No inverse FFT is run.
 pub struct Analyzer {
     fft: Arc<dyn Fft<f64>>,
-    window: Vec<f64>,
+    window: Arc<[f64]>,
     input: Vec<f64>,
     bins: Vec<Complex64>,
     scratch: Vec<Complex64>,
@@ -77,19 +77,32 @@ impl Analyzer {
         }
         let n = u32::try_from(size).ok()?;
         let fft = FftPlanner::new().plan_fft_forward(size);
+        let window = (0..n)
+            .map(|i| (PI * (f64::from(i) + 0.5) / f64::from(n)).sin())
+            .collect();
+        Some(Self::empty(fft, window, 1.0 / f64::from(n)))
+    }
+
+    /// Allocate an independent, empty stream sharing this FFT plan and window.
+    /// For example, use one stream per channel. No pending samples are copied.
+    #[must_use]
+    pub fn new_stream(&self) -> Self {
+        Self::empty(self.fft.clone(), self.window.clone(), self.scale)
+    }
+
+    fn empty(fft: Arc<dyn Fft<f64>>, window: Arc<[f64]>, scale: f64) -> Self {
+        let size = window.len();
         let scratch = vec![Complex64::default(); fft.get_inplace_scratch_len()];
-        Some(Self {
+        Self {
             fft,
             scratch,
-            scale: 1.0 / f64::from(n),
-            window: (0..n)
-                .map(|i| (PI * (f64::from(i) + 0.5) / f64::from(n)).sin())
-                .collect(),
+            scale,
+            window,
             input: vec![0.; size],
             bins: vec![Complex64::default(); size],
             pending: 0,
             previous: 0,
-        })
+        }
     }
 
     /// Visit each newly completed frame in time order.
@@ -144,7 +157,12 @@ impl Analyzer {
     fn frame(&mut self, visit: &mut impl FnMut(&mut Analyzer, usize)) {
         let hop = self.input.len() / 2;
         self.input[hop + self.pending..].fill(0.);
-        for ((bin, x), w) in self.bins.iter_mut().zip(&self.input).zip(&self.window) {
+        for ((bin, x), w) in self
+            .bins
+            .iter_mut()
+            .zip(&self.input)
+            .zip(self.window.iter())
+        {
             *bin = Complex64::new(x * w, 0.);
         }
         self.fft
@@ -245,5 +263,42 @@ impl Synthesis {
                 *x = sample(hop + i);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_plan_keeps_channel_history_independent() {
+        fn complete(stream: &mut Analyzer, samples: &[f64]) -> Vec<Vec<Complex64>> {
+            let mut frames = Vec::new();
+            let mut collect = |s: Spectrum<'_>| frames.push(s.bins().to_vec());
+            stream.push(samples, &mut collect);
+            stream.finish(collect);
+            frames
+        }
+
+        let mut left = Analyzer::new(8).unwrap();
+        let mut first = Vec::new();
+        left.push(&[1., 2., 3., 4., 5.], |s| first.push(s.bins().to_vec()));
+        let mut right = left.new_stream();
+        assert!(Arc::ptr_eq(&left.fft, &right.fft));
+        assert!(Arc::ptr_eq(&left.window, &right.window));
+
+        let mut reference = Analyzer::new(8).unwrap();
+        let short = [-1., 0., 0.5];
+        let expected = complete(&mut reference, &short);
+        assert_eq!(complete(&mut right, &short), expected);
+        right.push(&[9.; 3], |_| panic!("early frame"));
+        right.reset();
+        first.extend(complete(&mut left, &[6., 7., 8.]));
+        assert_eq!(
+            first,
+            complete(&mut reference, &[1., 2., 3., 4., 5., 6., 7., 8.])
+        );
+        drop(left);
+        assert_eq!(complete(&mut right, &short), expected);
     }
 }

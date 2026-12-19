@@ -1,6 +1,6 @@
 # Short-time spectral analysis and reconstruction
 
-Enable `chassis-dsp`'s optional `spectral` feature. [`Analyzer` and `Transform`](../../crates/chassis-dsp/src/spectral.rs) share framing for one stream of finite mono `f64` PCM. The former only analyzes. The latter lets the caller change complex bins before synthesis. Keep a separate plan per independent channel. Applications own sample rate, time coordinates, selections, channel aggregation, band boundaries, masks and file I/O.
+Enable `chassis-dsp`'s optional `spectral` feature. [`Analyzer` and `Transform`](../../crates/chassis-dsp/src/spectral.rs) share framing for one stream of finite mono `f64` PCM. The former only analyzes. The latter lets the caller change complex bins before synthesis. Keep a separate stream per independent channel. For analysis, `let right = left.new_stream();` shares the immutable FFT plan and window. It allocates its own input history, bins and scratch, starting empty even mid-hop. Either stream can finish, reset or drop independently. The shared-plan test checks pointer identity and compares both channels’ complex frames with a separately planned reference. Applications own sample rate, time coordinates, selections, channel aggregation, band boundaries, masks and file I/O.
 
 ## Finite selections
 
