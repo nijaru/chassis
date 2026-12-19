@@ -1,4 +1,7 @@
-//! Sample-magnitude measurement without component or callback dependencies.
+//! Signal-level measurements without component or callback dependencies.
+
+mod true_peak;
+pub use true_peak::{TruePeakMeter, estimated_true_peak};
 
 /// Streaming sample-peak meter.
 ///

@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — inter-sample peak measurement
+## Active milestone — integrated loudness
 
-The [current task](next-runtime-slice.md) is to evaluate true-peak measurement for headless renders and workstation meters. Start with a reference and an explicit error budget. Do not relabel sample peak or promise standards conformance without evidence.
+The [current task](next-runtime-slice.md) is to evaluate a reusable integrated loudness measurement for mono and stereo PCM. Establish a reference and decide whether to integrate an existing implementation before adding code. Applications own targets and gain or limiting policy.
+
+## Completed milestone — inter-sample peak measurement
+
+The [8× estimate](design/measurement.md#inter-sample-peak-estimate) supports completed streams and running per-channel measurements. It is distinct from sample peak and does not claim meter certification.
 
 ## Completed milestone — fixed peaking EQ
 

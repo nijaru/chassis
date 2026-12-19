@@ -16,6 +16,22 @@ These pre-alpha utilities in [`chassis-dsp`](../../crates/chassis-dsp) operate o
 
 `cargo test -p chassis-dsp --locked` runs the independent value, padding/partition, reset, precision and non-finite checks.
 
+## Inter-sample peak estimate
+
+Use [`TruePeakMeter`](../../crates/chassis-dsp/src/meter/true_peak.rs) per mono channel. `estimated_true_peak` measures a complete slice. Both return linear amplitude, not decibels; values can exceed 1. For full-scale reference 1, callers can report `20 log10(peak)` as an **estimated** dBTP value. Silence and empty input return zero. This is neither a limiter nor a claim of standards conformance.
+
+- **Input:** consecutive f32 or f64 samples, accumulated in f64. Do not interleave channels in one meter. NaN dominates infinity until reset; otherwise either infinity yields positive infinity. Use finite PCM with headroom for interpolation. The design targets rates of at least 44.1 kHz and content through 20 kHz. It takes no rate argument: the grid is always eight times the source rate. Accuracy near Nyquist is not guaranteed.
+- **Timing:** `peak()` includes all original samples immediately. The seven fractional points between n and n+1 need input through n+32. At the true stream boundaries assume silence, including the full filter response outside the source. `finish_and_reset()` processes 63 zeros, returns the completed maximum and clears history. `reset()` discards pending results. Never finalize between contiguous blocks. Measuring an isolated selection with zero edges can differ from measuring it in context.
+- **Work:** construct off the callback. The first constructor initializes a shared read-only table. Each meter holds a direct reference, 64 history samples and a peak accumulator. Each input shifts 63 values and evaluates seven 64-tap dot products. No allocation or synchronization in observation, reset or finalization. This is a work bound, not a throughput guarantee.
+
+### Method and evidence
+
+[ITU-R BS.1770-5](https://www.itu.int/rec/R-REC-BS.1770/en), Annex 2, describes oversampling and peak detection. The [ebur128 library](https://docs.rs/ebur128/latest/ebur128/struct.EbuR128.html#method.true_peak) combines loudness and peak measurement and varies oversampling with rate. For a standalone channel with explicit finalization, Chassis uses its own normalized Blackman-windowed sinc phases, not external coefficient tables or a loudness dependency.
+
+At 20 kHz and 44.1 kHz sampling, the ideal sinusoidal grid loss at 8× is about 0.1385 dB (`−20 log10(cos(π f / (8 fs)))`). A design sweep over 501 frequencies from DC to 20 kHz and seven phases found maximum magnitude errors of about 0.935, 0.072 and 0.003 dB at 32, 48 and 64 taps respectively. This motivated 64 taps; it is not a bound on arbitrary material.
+
+`cargo test --release --locked -p chassis-dsp --test true_peak` checks [independently synthesized signals](../../crates/chassis-dsp/tests/true_peak.rs). Mono counterparts of [EBU Tech 3341](https://tech.ebu.ch/docs/tech/tech3341.pdf) cases 15–19 meet their −0.4/+0.2 dB tolerances. Selected high-frequency tones and short transients stay within 0.15 dB of analytic amplitudes or a direct 128× sinc reference. Tests also cover boundary impulses, lookahead, finalization, partitions, invalid input, channel isolation and heap activity. No official meter test suite was run. Workspace checks passed with 447 default and 463 all-feature tests, formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete.
+
 ## RMS
 
 `chassis_dsp::meter::rms` measures one block; `RmsMeter` accumulates across blocks with no allocation.

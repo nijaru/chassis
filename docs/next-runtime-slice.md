@@ -1,15 +1,15 @@
-# Current task — inter-sample peak measurement
+# Current task — integrated loudness
 
-Evaluate the [active milestone](roadmap.md#active-milestone--inter-sample-peak-measurement) for two callers: a headless render measuring a completed stream and a workstation inspecting blocks. Both need to detect peaks missed by [sample peak](design/measurement.md#sample-peak). Applications own ceilings, gain changes, channel aggregation and reporting.
+Evaluate [integrated loudness](roadmap.md#active-milestone--integrated-loudness) for a completed mono or stereo PCM program. A render caller needs a program-level measurement alongside [inter-sample peak](design/measurement.md#inter-sample-peak-estimate); it decides how to apply gain or a ceiling. Keep targets, file operations, preview policy and publication outside the SDK.
 
-## Establish the reference first
+## Establish a reference and choose an implementation
 
-Read [DSP and analysis](architecture.md#dsp-and-analysis), [dependencies](dependencies.md) and [licensing](licensing.md). Check current ITU-R BS.1770 guidance, available reference signals and established implementations. Compare an existing library with a small independent kernel before adding a dependency or accepting code or coefficients. Specify supported rates, interpolation, latency, edges, end-of-stream flushing, peak units and measurable tolerances. Separate an estimate from a qualified standards claim.
+- Read [DSP and analysis](architecture.md#dsp-and-analysis), [dependency policy](dependencies.md) and [licensing](licensing.md). Check current ITU-R BS.1770 and EBU Tech 3341 integrated loudness guidance and reference material.
+- Review established implementations before choosing a backend. Account for both distribution models, safety, dependency isolation, supported rates and layouts, gating accuracy and memory growth. Do not require a loudness backend for existing kernels or wrap a library solely to rename it.
+- Define channel weights, K-weighting, gating blocks and overlap, absolute and relative gates, silence, non-finite samples, short programs and incomplete final blocks. Separate offline storage and finalization from any claimed callback bounds.
 
-## Verify the smallest useful path
+## Verify the decision
 
-- Start with an analytic signal whose sampled peak misses a known maximum. Include silence, isolated impulses at both boundaries, short inputs, varied phases and an independent reference comparison.
-- If the method and rights are clear, expose a standalone `chassis-dsp` path. Compare completed batch and partitioned streams, reset, independent channel history and finalization. Check callback bounds and allocation separately from numerical accuracy.
-- If reference or rights questions prevent implementation, document the exact blocker rather than shipping an unverified meter. Do not add a limiter, loudness policy, general resampler or file backend.
+Compare independently generated reference cases against an established meter. Include mono versus dual mono, a loud passage followed by a quiet passage that changes the gate decision, silence, and equivalent arbitrary partitions. If a shared path is justified and rights are clear, implement and test the smallest reusable contract. Otherwise record the concrete blocker or why a direct consumer dependency is better. Do not add normalization, compression, a limiter or a complete broadcast meter.
 
-Record the decision and evidence in the measurement contract, run applicable workspace checks and advance the roadmap and this task file.
+Record the evidence in the measurement contract, run applicable workspace checks, then advance the roadmap and this file.
