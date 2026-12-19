@@ -60,6 +60,9 @@ impl Processor for GainProcessor {
     fn latency(&self) -> LatencySamples {
         self.latency
     }
+    fn reset(&mut self) {
+        self.tail = TailLength::FiniteSamples(u64::from(self.latency.get()));
+    }
     fn tail(&self) -> TailLength {
         self.tail
     }
@@ -193,6 +196,7 @@ fn block_validation_does_not_poison_and_stage_failure_does() {
         })
     ));
     assert_eq!(chain.tail().unwrap(), TailLength::ZERO);
+    chain.reset().unwrap();
     chain.process(4, &empty, &mut audio).unwrap();
     assert_eq!(audio, [[1.0_f64; 4], [2.0_f64; 4]]);
 
@@ -221,6 +225,7 @@ fn block_validation_does_not_poison_and_stage_failure_does() {
         }
     ));
     assert_eq!(audio, before);
+    assert!(matches!(chain.reset(), Err(SerialChainError::Poisoned)));
     assert!(matches!(chain.latency(), Err(SerialChainError::Poisoned)));
     assert!(matches!(chain.tail(), Err(SerialChainError::Poisoned)));
     assert!(matches!(
@@ -264,6 +269,8 @@ fn completed_controls_replace_tail_bounds_without_changing_latency() {
         ];
         chain.process(1, &contexts, &mut [[1.0]; 2]).unwrap();
         assert_eq!(chain.tail().unwrap(), expected);
+        chain.reset().unwrap();
+        assert_eq!(chain.tail().unwrap(), TailLength::FiniteSamples(1));
         assert_eq!(chain.latency().unwrap(), LatencySamples::new(1));
     }
 }
@@ -310,7 +317,59 @@ impl Component for PanicEffect {
     }
 }
 
-impl Processor for PanicProcessor {}
+impl Processor for PanicProcessor {
+    fn reset(&mut self) {
+        panic!("reset panic");
+    }
+}
+
+#[test]
+fn partial_reset_poisons_chain_and_stops_at_panicking_stage() {
+    let mut first = make_gain(48_000.0, 8);
+    let mut last = make_gain(48_000.0, 8);
+    let definition = BoundComponent::new(PanicEffect).unwrap();
+    let mut middle = definition.instantiate();
+    middle
+        .activate(
+            &definition,
+            config(48_000.0, 8),
+            DEFAULT_EFFECT_CONFIGURATION,
+        )
+        .unwrap();
+    for stage in [&mut first.0, &mut last.0] {
+        let events = [ParameterEvent::set(
+            0,
+            stage.schema().parameter_index("gain").unwrap(),
+            ParameterEventValue::Float(0.5),
+        )];
+        stage
+            .process_stereo_in_place(context(ProcessMode::Offline, 1, &events), &mut [[1.]; 2])
+            .unwrap();
+        assert_eq!(stage.active_tail(), Some(TailLength::FiniteSamples(7)));
+    }
+    let mut chain = SerialChain::new([
+        &mut first.0 as &mut dyn StereoStage<f64>,
+        &mut middle,
+        &mut last.0,
+    ])
+    .unwrap();
+    assert!(catch_unwind(AssertUnwindSafe(|| chain.reset())).is_err());
+    assert!(matches!(chain.reset(), Err(SerialChainError::Poisoned)));
+    assert!(matches!(chain.tail(), Err(SerialChainError::Poisoned)));
+    assert!(matches!(chain.latency(), Err(SerialChainError::Poisoned)));
+    let contexts = [(); 3].map(|()| context(ProcessMode::Offline, 1, &[]));
+    assert!(matches!(
+        chain.process(1, &contexts, &mut [[1.]; 2]),
+        Err(SerialChainError::Poisoned)
+    ));
+    drop(chain);
+    assert_eq!(first.0.active_tail(), Some(TailLength::ZERO));
+    assert_eq!(
+        middle.check_processing(),
+        Err(chassis_runtime::runtime::InstanceLifecycleError::ActivationFailed)
+    );
+    assert_eq!(last.0.active_tail(), Some(TailLength::FiniteSamples(7)));
+}
 
 impl Process<f64> for PanicProcessor {
     fn process(&mut self, _: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {

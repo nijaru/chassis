@@ -33,6 +33,7 @@ mod sealed {
     pub trait Sealed<S> {
         fn stage_latency(&self) -> Option<super::LatencySamples>;
         fn stage_tail(&self) -> Option<super::TailLength>;
+        fn reset_stage(&mut self) -> Result<(), super::InstanceLifecycleError>;
     }
 }
 
@@ -96,6 +97,10 @@ where
 {
     fn stage_latency(&self) -> Option<LatencySamples> {
         self.active_latency()
+    }
+
+    fn reset_stage(&mut self) -> Result<(), InstanceLifecycleError> {
+        self.reset()
     }
 
     fn stage_tail(&self) -> Option<TailLength> {
@@ -366,7 +371,7 @@ pub enum SerialChainError {
     LatencyOverflow,
     /// Fixed scratch could not be allocated at setup.
     ScratchAllocation,
-    /// A prior stage failure may have advanced earlier histories.
+    /// A prior process or reset failure may have changed earlier histories.
     Poisoned,
     /// The block exceeds the minimum active frame capacity of all stages.
     FrameCountExceedsCapacity {
@@ -439,7 +444,7 @@ impl fmt::Display for SerialChainError {
             }
             Self::ScratchAllocation => formatter.write_str("serial scratch allocation failed"),
             Self::Poisoned => formatter.write_str(
-                "serial chain stopped after a stage failure; earlier histories may have advanced",
+                "serial chain stopped after a stage failure; earlier histories may have changed",
             ),
             Self::FrameCountExceedsCapacity { actual, maximum } => write!(
                 formatter,
@@ -708,6 +713,32 @@ where
             total = sum;
         }
         Ok(TailLength::FiniteSamples(total))
+    }
+
+    /// Reset all stages in order, retaining completed controls, routing and scratch.
+    /// Each [runtime reset](InstanceRuntime::reset) discards history, invalidates
+    /// pending preparation and refreshes the stage tail. Work is one pass over
+    /// the stages plus their reset costs. This does not replay input or seek.
+    ///
+    /// # Errors
+    /// Rejects a poisoned chain before touching any stage. A stage lifecycle
+    /// error or unwinding hook leaves the chain poisoned without rolling back
+    /// earlier resets. Hook panics propagate.
+    pub fn reset(&mut self) -> Result<(), SerialChainError> {
+        if self.failed {
+            return Err(SerialChainError::Poisoned);
+        }
+        // Exclusive borrows preserve the lifecycle checked at construction.
+        // Only a fully completed pass restores usability, including on unwind.
+        self.failed = true;
+        for (stage, processor) in self.stages.iter_mut().enumerate() {
+            processor.reset_stage().map_err(|error| match error {
+                InstanceLifecycleError::NotActive => SerialChainError::StageInactive { stage },
+                InstanceLifecycleError::ActivationFailed => SerialChainError::StageFailed { stage },
+            })?;
+        }
+        self.failed = false;
+        Ok(())
     }
 
     /// Process one stereo block through every stage with explicit contexts.
@@ -1082,44 +1113,16 @@ fn process_one_stage<S>(
     let inputs = [input_head, input_tail];
     let (output_head, output_tail) = output_buffer.split_at_mut(capacity);
     let outputs = [&mut output_head[..], &mut output_tail[..]];
-    let result = {
-        let mut poison = PoisonGuard {
-            failed,
-            armed: true,
-        };
-        let result = stage.process_serial_stereo_with_sidechain(
-            frame_count,
-            context,
-            inputs,
-            outputs,
-            sidechain,
-        );
-        if result.is_ok() {
-            poison.armed = false;
-        }
-        result
-    };
-    if let Err(error) = result {
-        return Err(SerialChainError::Stage {
+    *failed = true;
+    stage
+        .process_serial_stereo_with_sidechain(frame_count, context, inputs, outputs, sidechain)
+        .map_err(|error| SerialChainError::Stage {
             stage: index,
             error,
-        });
-    }
+        })?;
+    *failed = false;
     *input = output;
     Ok(())
-}
-
-struct PoisonGuard<'a> {
-    failed: &'a mut bool,
-    armed: bool,
-}
-
-impl Drop for PoisonGuard<'_> {
-    fn drop(&mut self) {
-        if self.armed {
-            *self.failed = true;
-        }
-    }
 }
 
 fn stage_error(stage: usize, error: InstanceProcessError) -> SerialChainError {

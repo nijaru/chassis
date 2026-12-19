@@ -1,11 +1,11 @@
-# Current task — serial chain reuse across resets
+# Current task — restart visibility through composition
 
-Evaluate the [active milestone](roadmap.md#active-milestone--serial-chain-reuse-across-resets) with two independent renders over the same prepared serial effects. Today the caller must drop the chain to reset its borrowed stages, then rebuild scratch and routing. Compare that reference with reusing the prepared path. Reset discards history; it is not a seek, a checkpoint or a return to initial parameter defaults.
+The [active milestone](roadmap.md#active-milestone--restart-visibility-through-composition) concerns restart requests from nested processors. Today a caller must drop a serial chain to inspect borrowed stages. A merge owns its wet runtime privately, so the enclosing processor cannot forward its restart request at all.
 
-Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md) and [composition](design/composition.md). Trace the sealed stage interface, lifecycle checks, route storage and poison guard in `crates/chassis-runtime/src/composition.rs`, plus serial, routing and realtime tests.
+Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md) and [composition](design/composition.md). Trace `Processor::restart_requested`, `InstanceRuntime::restart_requested`, completed process hooks, frozen controls and reset before choosing the API.
 
-- If reuse avoids reconstruction safely, expose an explicit caller-requested reset without changing active ownership or implicitly resetting on block boundaries. Preserve completed controls, routing, sample rate and latency. Refresh tail bounds from completed resets.
-- Verify delayed histories against a fresh reference with matching controls, including routed events and uneven blocks. Check heap activity separately. Bound work by the prepared path and stage reset contracts.
-- Reject failed paths. Distinguish preflight errors from a partial reset or hook panic; never advertise a partially reset chain as usable. Do not promise rollback or reactivate stages automatically.
+- Demonstrate a child requesting restart after successful DSP. Expose enough information for a serial caller and a fixed embedded merge to forward that request without destroying the path or re-entering DSP. Keep reactivation decisions and resource reclamation outside the callback.
+- Check sticky requests across later blocks and reset, failed paths, and pending, stale and adopted live replacements. Distinguish a live plan’s snapshot from an already latched outer runtime request. Do not change active latency or automatically adopt a plan on inspection.
+- Verify bounded work and heap behavior separately. Use the embedded fixture in `crates/chassis-runtime/tests/support/linked_composition/live_latency.rs` and public serial and merge tests. Preserve the default runtime’s feature independence.
 
-Record evidence and the decision in the owning design document, run applicable workspace checks and advance the roadmap and this task file.
+Record evidence in the owning design document, run applicable workspace checks and advance the roadmap and this task file.

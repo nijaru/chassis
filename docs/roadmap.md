@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — serial chain reuse across resets
+## Active milestone — restart visibility through composition
 
-The [current task](next-runtime-slice.md) is to evaluate resetting a borrowed serial chain between independent renders without rebuilding routes and scratch. Preserve caller ownership and failure boundaries.
+The [current task](next-runtime-slice.md) is to let enclosing processors and schedulers observe a child activation’s restart request without dismantling a working path. Reactivation policy stays with the caller.
+
+## Completed milestone — serial chain reuse across resets
+
+[Serial chains](design/composition.md#serial-chain) now reset borrowed stages in place while retaining routes and scratch. A partial reset poisons the chain.
 
 ## Completed milestone — fixed merge without shared publication
 

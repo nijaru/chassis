@@ -195,6 +195,91 @@ fn nested_delays_report_the_observed_impulse_position() {
 }
 
 #[test]
+fn reset_routed_delays_match_a_fresh_chain_with_completed_controls() {
+    fn render(reuse: bool, blocks: &[usize]) -> [[f64; 9]; 2] {
+        let mut stages = [2, 3].map(|samples| {
+            let effect = BoundComponent::new(Delay(samples)).unwrap();
+            let mut instance = effect.instantiate();
+            if !reuse && samples == 2 {
+                instance
+                    .parameters_mut()
+                    .set("trim", ParameterValue::Float(0.5))
+                    .unwrap();
+            }
+            instance
+                .activate(&effect, config(), DEFAULT_EFFECT_CONFIGURATION)
+                .unwrap();
+            instance
+        });
+        let source = ParameterIndex::new(9);
+        let trim = stages[0].schema().parameter_index("trim").unwrap();
+        let routes = ParameterRoutes::new([ParameterRoute::new(source, 0, trim)], 1).unwrap();
+        let mut chain = SerialChain::with_routes(
+            stages.each_mut().map(|s| s as &mut dyn StereoStage<f64>),
+            routes,
+            None,
+        )
+        .unwrap();
+        let heap = HeapProbe::start();
+        if reuse {
+            // Leave nonzero samples in both rings and a completed routed edit.
+            let events = [ParameterEvent::set(
+                1,
+                source,
+                ParameterEventValue::Float(0.5),
+            )];
+            chain
+                .process_routed(
+                    4,
+                    ProcessMode::Realtime,
+                    &TransportSnapshot::UNKNOWN,
+                    ParameterEvents::new(&events, 4, 1).unwrap(),
+                    &mut [[1.; 4]; 2],
+                )
+                .unwrap();
+            chain.reset().unwrap();
+        }
+        assert_eq!(chain.latency().unwrap(), LatencySamples::new(5));
+        assert_eq!(chain.tail().unwrap(), TailLength::FiniteSamples(5));
+        assert_eq!(chain.sample_rate(), 48_000.0);
+        assert_eq!(chain.max_frames().get(), FRAMES);
+        let mut audio = [[0.; 9]; 2];
+        audio[0][0] = 1.;
+        audio[1][3] = -1.;
+        let mut start = 0;
+        for &frames in blocks {
+            let end = start + frames;
+            let edit = (start..end).contains(&2).then(|| {
+                ParameterEvent::set(
+                    u32::try_from(2 - start).unwrap(),
+                    source,
+                    ParameterEventValue::Float(0.25),
+                )
+            });
+            let count = u32::try_from(frames).unwrap();
+            chain
+                .process_routed(
+                    count,
+                    ProcessMode::Realtime,
+                    &TransportSnapshot::UNKNOWN,
+                    ParameterEvents::new(edit.as_slice(), count, 1).unwrap(),
+                    &mut audio.each_mut().map(|c| &mut c[start..end]),
+                )
+                .unwrap();
+            start = end;
+        }
+        heap.assert_empty();
+        audio
+    }
+    let reused = render(true, &[2, 1, 4, 2]);
+    assert_eq!(reused, render(false, &[4, 4, 1]));
+    let mut expected = [[0.; 9]; 2];
+    expected[0][5] = 0.5;
+    expected[1][8] = -0.25;
+    assert_eq!(reused, expected);
+}
+
+#[test]
 fn trimmed_preview_matches_a_full_crop_with_replayed_history() {
     use chassis_runtime::render::{RenderPlan, RenderStatus};
     let render = |end: usize, partitions: &[u32], trim_latency| {

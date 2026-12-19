@@ -8,7 +8,11 @@ Status: pre-alpha. Optional stereo composition over ordinary runtime instances. 
 
 `process` takes one context per stage, so callers route timed edits explicitly. It validates block shape and scheduling mode before running the first stage. Stages receive disjoint input and output slices in scratch; caller audio changes only after every stage succeeds. A successful callback performs no allocation or deallocation.
 
-The chain never reactivates or resets instances; callers inspect `restart_requested` on the borrowed instances after dropping it. Callers can inspect [prepared timing](#prepared-timing) while the chain holds the stage borrows.
+Only an explicit `SerialChain::reset()` resets the borrowed instances. It visits each stage once in execution order, retaining completed controls, routes, sample scratch, rate, capacity and latency. Each runtime reset invalidates pending preparation and refreshes its tail snapshot. Work is one pass plus the individual reset costs. Reset does not seek, replay input, restore defaults or clear a restart request.
+
+Exclusive borrows keep the checked activations under chain control. A poisoned chain rejects reset before touching any stage. A reset error or unwind stops the pass and poisons the chain: earlier stages stay reset, later stages remain untouched and a panicking hook ends the affected activation. Drop the chain and inspect the individual instances before recovery.
+
+The chain never reactivates instances; callers inspect `restart_requested` on the borrowed instances after dropping it. Callers can inspect [prepared timing](#prepared-timing) while the chain holds the stage borrows.
 
 A chain-level shape error leaves histories unchanged and the chain usable. Once a stage runs, any admission or DSP error may follow earlier stage advancement, so the chain poisons itself and leaves caller audio unchanged. Drop it rather than retrying or assuming rollback. Panics propagate after the runtime marks that stage activation failed.
 
@@ -107,6 +111,8 @@ The repair changes only left input samples 173 and 174. Sharing history through 
 The application owns alternate inputs, summing and selection. No mixer or snapshot service is needed. Both branch orders and unequal block partitions match independent renders exactly in this fixture. Release example and workspace checks passed (465 default, 489 all-feature tests, formatting, Clippy, rustdoc, cargo-deny and cargo-machete).
 
 ## Verification
+
+The [serial fixture](../../crates/chassis-runtime/tests/support/linked_composition/chain.rs) primed two delay histories and a routed trim, reset in place and matched a fresh chain with the same completed controls under different partitions. Both matched hand-placed stereo impulses. Heap counters covered reset and processing. [Failure tests](../../crates/chassis-runtime/tests/serial_chain.rs) distinguish shape rejection, stage failure and a middle-stage reset panic. Release serial, routing and realtime tests passed, as did workspace tests (479 default, 498 all features), formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete.
 
 Fixed merge execution, reset, rejection, failed activation, finite drain, embedded processing and stereo layout validation run by default. The default `cargo tree -p chassis-runtime --edges normal --locked` lists only the runtime. Release merge and realtime tests passed in both configurations, including live replacement and off-audio retirement with shared preparation. Workspace tests passed (477 default, 496 all features), as did formatting, warning-denied Clippy and rustdoc in both configurations, cargo-deny and cargo-machete.
 
