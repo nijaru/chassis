@@ -124,7 +124,6 @@ fn prepare(
 
 // A fixed-latency effect can own a prepared plan directly. No render loop,
 // external stage borrows or live replacement endpoints are needed.
-// Processing-only fixture: the plan currently cannot forward an outer reset.
 struct Embedded<'a>(&'a Destruction);
 struct EmbeddedProcessor<'a>(Box<StereoMergePlan<TrackedDelayedGain<'a>, f64>>);
 
@@ -162,6 +161,10 @@ impl<'a> Component for Embedded<'a> {
 }
 
 impl Processor for EmbeddedProcessor<'_> {
+    fn reset(&mut self) {
+        self.0.reset().expect("outer activation owns a live plan");
+    }
+
     fn latency(&self) -> LatencySamples {
         self.0.latency()
     }
@@ -208,14 +211,29 @@ fn embedded_plan_reports_and_processes_through_an_outer_activation() {
         .activate(&component, config, DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
     assert_eq!(outer.active_latency(), Some(LatencySamples::new(3)));
+    let probe = HeapProbe::start();
+    let context = |frames| {
+        ProcessContext::new(
+            ProcessMode::Realtime,
+            &TransportSnapshot::UNKNOWN,
+            ParameterEvents::empty_for_block(frames),
+        )
+    };
+    outer
+        .process_stereo_in_place(context(2), &mut [[1., 0.], [0., -1.]])
+        .unwrap();
+    outer.reset().unwrap();
+    let mut silence = [[0.; 3]; 2];
+    outer
+        .process_stereo_in_place(context(3), &mut silence)
+        .unwrap();
+    probe.assert_empty();
+    assert_eq!(silence, [[0.; 3]; 2]);
+    assert_eq!(outer.active_latency(), Some(LatencySamples::new(3)));
     let mut samples = [[1.0, 0., 0., 0., 0.], [0., -1., 0., 0., 0.]];
     for range in [0..2, 2..5] {
         let probe = HeapProbe::start();
-        let context = ProcessContext::new(
-            ProcessMode::Realtime,
-            &TransportSnapshot::UNKNOWN,
-            ParameterEvents::empty_for_block(u32::try_from(range.len()).unwrap()),
-        );
+        let context = context(u32::try_from(range.len()).unwrap());
         outer
             .process_stereo_in_place(
                 context,

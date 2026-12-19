@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — composition and rendering
+## Active milestone — fixed peaking EQ
 
-Steps 1–4 are implemented. Independent inputs now agree across offline and caller-scheduled processing. The [current task](next-runtime-slice.md) is to close the reset gap found when embedding a prepared merge.
+The [current task](next-runtime-slice.md) is a standalone peaking filter for independent audio paths. Verify its frequency response and streaming behavior without a component runtime. The application chooses settings and owns [placement, alignment policy and summing](architecture.md#composition-and-execution). This filter is not yet available.
+
+## Completed milestone — composition and rendering
+
+The [independent callers](design/composition.md#independent-callers) exercise both application scheduling and processing embedded inside another processor.
 
 | Step | What the SDK should do | How to tell it works |
 | --- | --- | --- |
@@ -20,7 +24,7 @@ Steps 1–4 are implemented. Independent inputs now agree across offline and cal
 | 4a. Prepared timing — done | Let a scheduler inspect an active instance or borrowed chain without owning its stages. | Verify rate, frame ceiling, summed latency and changing tail bounds without processing or releasing the chain. |
 | 4b. Sequential rendering — done | Drive one instance or a prepared chain from buffers. Translate positions, handle the last block and drain according to caller limits. | Equivalent block partitions produce the expected audio, length and final state. Cover latency trimming, cancellation and bounded handling of infinite tails without a device or wall clock. |
 
-**Milestone exit:** the [independent-input example](../crates/chassis-runtime/examples/aligned_inputs.rs) shares processing and alignment between schedulers while the caller owns placement and summing. An outer processor can run a fixed prepared merge without the renderer. Before closing this milestone, demonstrate that resetting the outer activation discards both branches' history without replacement, allocation or destruction. Keep callback and reclamation evidence distinct from offline correctness and plug-in format support.
+**Milestone exit:** the [independent-input example](../crates/chassis-runtime/examples/aligned_inputs.rs) shares processing and alignment between schedulers while the caller owns placement and summing. A fixed embedded merge processes and resets both branches without callback allocation, replacement or destruction. These checks do not qualify a plug-in format or host.
 
 ## Supporting work and later milestones
 
@@ -28,9 +32,9 @@ Fix a core defect when it blocks a workflow. Extract a runtime-independent DSP o
 
 ### DSP and analysis
 
-A fixed peaking EQ is a concrete consumer need, not an available API or a prerequisite for the reset work. Evaluate it as a standalone filter on caller-owned samples, with independent history per channel. Verify the response against a numerical reference and compare whole-buffer processing with partitioned blocks. The application chooses settings and owns [source placement, alignment policy and summing](architecture.md#composition-and-execution).
-
 Check numerical accuracy against an independent reference and document setup, allocation and callback costs. Keep batch and streaming use independent of component state. Review existing libraries and [dependency policy](dependencies.md) before adopting a numerical backend.
+
+Consider shared calibrated band-power measurement when another caller needs the same semantics. Compare against a known signal and an established FFT implementation; define window normalization, one-sided scaling, band edges and units before extracting a primitive. Report layout and band selection stay with the application. This is not a request to implement an FFT.
 
 ### Audio applications
 

@@ -210,6 +210,23 @@ where
         }))
     }
 
+    /// Reset wet history and matched dry compensation without replacing the plan.
+    /// Keeps completed controls, revision, latency and storage. In addition to the
+    /// wet reset, clears two delay lines of `latency()` samples each.
+    ///
+    /// # Errors
+    /// A failed wet activation cannot be reset. Dry history changes only after
+    /// the wet reset succeeds. A wet hook panic propagates and ends the activation.
+    pub fn reset(&mut self) -> Result<(), InstanceLifecycleError> {
+        let silence = S::default();
+        self.wet.reset()?;
+        for line in &mut self.dry_lines {
+            line.fill(silence);
+        }
+        self.dry_position = 0;
+        Ok(())
+    }
+
     /// Process and mix one block through the plan without replacement handling.
     ///
     /// # Errors

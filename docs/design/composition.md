@@ -22,6 +22,8 @@ A replacement may change latency or tail but must preserve the wet activation's 
 
 `StereoMergeAudio::connect` creates one submission slot and one return slot. On each `process` call it adopts at most one current plan before validating the block, then runs the live plan. A stale queued plan returns unadopted. Adoption swaps both branches and compensation together and is not rolled back if the block fails. The callback moves plan storage into the return slot without destroying it; move the audio endpoint off callback before drop so live storage and any retained return are reclaimed there.
 
+For a fixed plan, `StereoMergePlan::reset` calls the wet runtime's reset, then clears both dry delay lines and rewinds their cursor. Work beyond the wet reset is proportional to twice the latency in samples. Storage, completed controls, latency and revision survive. A wet lifecycle error leaves dry history untouched; a wet hook panic propagates and invalidates the activation. Reset cannot revive it. This operation does not publish or adopt a replacement.
+
 Replacement resets wet history and dry compensation. Callers may initialize a fresh wet instance's durable parameters before activation. This is not a seamless graph edit or history transfer.
 
 Block-shape rejection or wet failure leaves caller audio unchanged and does not advance dry compensation. Wet failure can end the activation, leaving further calls failed until replacement. Dropping the audio endpoint closes publication.
@@ -62,9 +64,11 @@ Reuse ordinary processing for input and silent drain. Report consumed input, pre
 
 The [aligned inputs example](../../crates/chassis-runtime/examples/aligned_inputs.rs) places two PCM sources on a common frame clock. A one-frame processor followed by two frames of compensation aligns with a three-frame processor. Gain changes apply before delay. The same adapter runs under `RenderPlan` and three-frame streaming calls, including a call crossing the source end. Only the caller knows placement, summing and the preview selection. This proves fixed-delay alignment, not a policy for arbitrary tails or changing latencies.
 
-The [embedded processor fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs) owns a fixed `StereoMergePlan` inside a runtime activation. It reports the known pure-delay tail and forwards real stereo blocks. **Reset remains unsupported by this fixture:** the plan hides both the active wet processor and the dry delay lines. Replacing the plan would require prepared resources and need not preserve completed controls. The outer processor's default no-op reset is not sufficient for a stateful plug-in.
+The [embedded processor fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs) owns a fixed `StereoMergePlan` inside a runtime activation. It reports the known pure-delay tail and forwards stereo blocks and reset without using the renderer or replacement endpoints.
 
 ## Verification
+
+Fixed-plan reset: before the fix the embedded fixture emitted both queued impulses after an outer reset. The all-feature `realtime_alloc linked_composition` test now checks silence, fresh impulse timing and gain across short blocks, heap operations and destruction at deactivation. The all-feature `parallel_merge` suite covers zero latency, completed controls, revision and failed activation rejection. The aligned-input example test passed. Workspace tests passed 433 default and 449 all-feature; formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete passed.
 
 Independent callers: `cargo run --locked -p chassis-runtime --example aligned_inputs` checked a hand-computed mix, control endpoints, length and preview crop. `cargo test --locked -p chassis-runtime --example aligned_inputs` also monitored streaming heap operations. The all-feature linked composition suite checked the outer impulse response across blocks and wet destruction at deactivation. The serial example passed; workspace tests passed 433 default and 447 all-feature. Formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete passed.
 

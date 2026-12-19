@@ -14,7 +14,10 @@ use chassis_runtime::{
     },
     prepared::PreparedReturn,
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{BoundComponent, Component, LatencySamples, Process, ProcessError, Processor},
+    runtime::{
+        BoundComponent, Component, InstanceLifecycleError, LatencySamples, Process, ProcessError,
+        Processor,
+    },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::StateEntry,
     transport::TransportSnapshot,
@@ -103,6 +106,24 @@ fn assert_bits<const N: usize>(actual: [[f64; N]; 2], expected: [[f64; N]; 2]) {
         actual.map(|channel| channel.map(f64::to_bits)),
         expected.map(|channel| channel.map(f64::to_bits))
     );
+}
+
+#[test]
+fn zero_latency_reset_preserves_completed_controls_and_plan_identity() {
+    let mut plan = prepare(17, 0, 1.0, 8);
+    let change = [ParameterEvent::set(
+        0,
+        ParameterIndex::new(0),
+        ParameterEventValue::Float(0.25),
+    )];
+    plan.process(1, context(1, &change), &mut [[0.; 1]; 2])
+        .unwrap();
+    plan.reset().unwrap();
+    assert_eq!(plan.revision(), 17);
+    assert_eq!(plan.latency(), LatencySamples::ZERO);
+    let mut audio = [[1.], [-1.]];
+    plan.process(1, context(1, &[]), &mut audio).unwrap();
+    assert_bits(audio, [[1.25], [-1.25]]);
 }
 
 #[test]
@@ -254,8 +275,28 @@ impl Processor for DelayProcessor {
     }
 }
 
+#[test]
+fn reset_cannot_revive_a_failed_wet_activation() {
+    let component = BoundComponent::new(Delay(0)).unwrap();
+    let mut wet = component.instantiate();
+    wet.activate(&component, config(8), DEFAULT_EFFECT_CONFIGURATION)
+        .unwrap();
+    let mut plan = StereoMergePlan::new(0, wet).unwrap();
+    let mut audio = [[1.]; 2];
+    assert!(matches!(
+        plan.process(1, context(1, &[]), &mut audio),
+        Err(StereoMergeError::Wet(_))
+    ));
+    assert_eq!(plan.reset(), Err(InstanceLifecycleError::ActivationFailed));
+    assert!(plan.process(1, context(1, &[]), &mut audio).is_err());
+    assert_bits(audio, [[1.]; 2]);
+}
+
 impl Process<f64> for DelayProcessor {
     fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
+        if self.lines[0].is_empty() {
+            return Err(ProcessError::Message("empty fixture delay"));
+        }
         block.for_each_channel(|channel| {
             let (index, samples) = match channel {
                 ChannelBuffer::Separate {
