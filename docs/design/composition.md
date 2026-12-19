@@ -70,6 +70,14 @@ The [aligned inputs example](../../crates/chassis-runtime/examples/aligned_input
 
 The [embedded processor fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs) owns a fixed `StereoMergePlan` inside a runtime activation. It reports the known pure-delay tail and forwards stereo blocks and reset without using the renderer or replacement endpoints.
 
+### Independent source tails
+
+The [finite echo fixture](../../crates/chassis-runtime/examples/support/source_tails.rs) extends the independent-input example. Source A occupies `[1,6)` with one frame of latency and an echo seven frames after direct sound. B occupies `[3,10)` with three frames of latency and an echo two frames after direct sound. Two frames of compensation follow A. Both branches process through frame 9, with silence outside each input range.
+
+For these **fixed** finite paths, add each aligned tail (including latency) to that branch's exclusive input end. Take the latest such end and subtract the common input end: `max(6 + 10, 10 + 5) − 10 = 6` drain frames. A has already processed four frames of silence. The global pass consumes 10 frames, drains 6 and trims the common 3-frame latency once, leaving 13 presentation frames. A's first echo coincides with B's direct sound at frame 8; A's last echo at frame 12 outlasts B. The calculation depends on known placement and unchanged tap settings. It is not a rule for subtracting elapsed time from arbitrary dynamic tail snapshots.
+
+`cargo test --release --locked -p chassis-runtime --example aligned_inputs` checks the full mix, overlap and tail-only crops against hand-placed impulses and separately drained inserts. Three schedules include single-frame calls and a block spanning A's end. A five-frame drain limit yields `Cutoff` after 12 written frames; cancellation during drain yields `Cancelled` after 9. The caller declines both incomplete results. This offline example allocates output storage; only the original fixed-delay streaming path has a callback heap probe. Both examples ran and workspace checks passed (466 default, 490 all-feature tests, formatting, Clippy, rustdoc, cargo-deny and cargo-machete).
+
 ### Stateful preview checkpoints
 
 The [checkpoint example](../../crates/chassis-dsp/examples/checkpoint_preview.rs) runs two independently placed mono sources through separate [EQ](equalization.md) and [compressor](dynamics.md) histories. The caller trims inserts at each clip end. While rendering, it clones both paths every 1,024 frames. A checkpoint at n contains the effects of frames strictly before n; n runs next. At a shared rate with fixed placement, each active source cursor is n minus its start. Other mappings may require explicit decoder or converter state.

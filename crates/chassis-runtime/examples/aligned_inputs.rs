@@ -3,6 +3,8 @@
 #[cfg(test)]
 #[path = "../../test-support/heap.rs"]
 mod heap;
+#[path = "support/source_tails.rs"]
+mod source_tails;
 #[path = "support/stereo.rs"]
 mod stereo;
 
@@ -25,7 +27,11 @@ const B: [f64; 7] = [10., 20., 30., 0., -1., 2., 3.];
 const EXPECTED: [f64; 10] = [1., 0., 0., 12., 22., 33., 4., -1., 3., 5.];
 
 fn delayed(samples: usize) -> InstanceRuntime<DelayProcessor> {
-    let effect = BoundComponent::new(Delay(samples)).unwrap();
+    activate(Delay::pure(samples))
+}
+
+fn activate(delay: Delay) -> InstanceRuntime<DelayProcessor> {
+    let effect = BoundComponent::new(delay).unwrap();
     let mut instance = effect.instantiate();
     let config = ProcessConfig::new(
         48_000.0,
@@ -169,7 +175,8 @@ fn main() {
     assert_eq!(run(ProcessMode::Realtime, A.len()), full);
     // Replay from the same origin, then keep the requested overlap.
     assert_eq!(&run(ProcessMode::Offline, 8)[3..], &full[3..8]);
-    println!("Aligned streaming, full render and preview match the reference.");
+    source_tails::verify();
+    println!("Aligned streaming, finite tails and previews match the reference.");
 }
 
 #[test]

@@ -27,7 +27,7 @@ fn render(mode: ProcessMode, blocks: &[u32]) -> Result<[f64; 16], Box<dyn Error>
         ProcessConfig::new(48_000.0, None, NonZeroU32::new(FRAMES).unwrap(), 1)?,
         DEFAULT_EFFECT_CONFIGURATION,
     )?;
-    let delay = BoundComponent::new(Delay(3))?;
+    let delay = BoundComponent::new(Delay::pure(3))?;
     let mut middle = delay.instantiate();
     middle
         .activate(

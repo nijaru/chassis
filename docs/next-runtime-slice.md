@@ -1,11 +1,11 @@
-# Current task — independent source tails
+# Current task — prepared delay compensation
 
-Extend the [active milestone](roadmap.md#active-milestone--independent-source-tails) from fixed-delay [independent inputs](design/composition.md#independent-callers) to independently placed sources with different end times, processing latency and audible finite tails. The application owns source ranges, summing, selection and publication. The SDK owns timing and valid processing ranges.
+Evaluate the [active milestone](roadmap.md#active-milestone--prepared-delay-compensation) for two callers: the dry path of a prepared parallel merge and a caller aligning independent sources. The latter currently activates a complete gain/delay component solely to hold back a faster signal. Determine whether a smaller shared fixed-delay operation can replace that work without losing timing, reset or failure guarantees.
 
-Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md), [composition](design/composition.md) and `crates/chassis-runtime/examples/aligned_inputs.rs`. Trace `RenderPlan` drain and cancellation behavior before changing any contract.
+Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md) and [composition](design/composition.md). Inspect `crates/chassis-runtime/src/composition/parallel.rs` and the `aligned_inputs` and `support/source_tails` examples. Distinguish processor latency from intentional placement and audible repeats.
 
-- Use a deterministic fixture with delayed direct sound and a later echo. Include a short source whose echo overlaps another active source and a source whose echo extends beyond the last input. Compare to hand-placed impulses and separately rendered branches. Preserve intentional placement offsets and compensate each processor latency exactly once.
-- Verify output length, final samples, an overlap preview and a tail-only preview across uneven partitions, including a block straddling a source end. Do not renew a tail budget from successive snapshots. Check a short drain budget and cancellation return incomplete status rather than a successful mix.
-- Prefer existing APIs. If execution arithmetic is duplicated, identify the shared SDK responsibility before extracting anything. Do not introduce a timeline, general mixer, new effect catalog or file backend. Separate callback bounds from offline evidence.
+- Trace setup allocation, zero delay, in-place and separate samples, exact lengths, advancement across arbitrary partitions, silent drain and reset. Preserve preflight rejection without advancing history, bounded callback work and off-callback reclamation. Do not add a required DSP dependency to the runtime.
+- If the same execution contract fits both uses, share it and migrate the callers. Otherwise document the specific mismatch. Do not add a mixer, timeline, variable delay effect or automatic routing policy.
+- Verify impulses and unequal tails, independent channels, wraparound and reset, no processing heap activity, and existing merge replacement and failure tests. Keep the serial-chain timing evidence even if the example no longer needs a compensation component.
 
-Record evidence and any contract changes, run applicable checks and advance the roadmap and this file.
+Record the decision and evidence, run applicable workspace checks and advance the roadmap and this file.

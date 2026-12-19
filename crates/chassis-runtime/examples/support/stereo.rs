@@ -52,9 +52,24 @@ impl Process<f64> for GainProcessor {
     }
 }
 
-pub struct Delay(pub usize);
+pub struct Delay {
+    pub latency: usize,
+    /// Zero disables the half-level echo.
+    pub echo_after: usize,
+}
+
+impl Delay {
+    pub fn pure(latency: usize) -> Self {
+        Self {
+            latency,
+            echo_after: 0,
+        }
+    }
+}
+
 pub struct DelayProcessor {
     gain: GainProcessor,
+    latency: usize,
     lines: [Vec<f64>; 2],
     position: usize,
 }
@@ -73,12 +88,14 @@ impl Component for Delay {
         parameters: &ParameterStore,
         state: &[StateEntry],
     ) -> Result<DelayProcessor, &'static str> {
-        if !(1..=8).contains(&self.0) {
+        if !(1..=8).contains(&self.latency) || self.echo_after > 8 {
             return Err("unsupported delay");
         }
+        let length = self.latency + self.echo_after;
         Ok(DelayProcessor {
             gain: Gain.activate(config, parameters, state).unwrap(),
-            lines: [vec![0.0; self.0], vec![0.0; self.0]],
+            latency: self.latency,
+            lines: [vec![0.0; length], vec![0.0; length]],
             position: 0,
         })
     }
@@ -86,11 +103,11 @@ impl Component for Delay {
 
 impl Processor for DelayProcessor {
     fn latency(&self) -> LatencySamples {
-        LatencySamples::new(u32::try_from(self.lines[0].len()).unwrap())
+        LatencySamples::new(u32::try_from(self.latency).unwrap())
     }
 
     fn tail(&self) -> TailLength {
-        TailLength::FiniteSamples(u64::from(self.latency().get()))
+        TailLength::FiniteSamples(u64::try_from(self.lines[0].len()).unwrap())
     }
 
     fn reset(&mut self) {
@@ -109,7 +126,14 @@ impl Process<f64> for DelayProcessor {
             let line = &mut self.lines[index];
             for (frame, sample) in channel.output_mut().unwrap().iter_mut().enumerate() {
                 let slot = (self.position + frame) % line.len();
-                std::mem::swap(sample, &mut line[slot]);
+                let direct = (slot + line.len() - self.latency) % line.len();
+                let output = if direct == slot {
+                    line[slot]
+                } else {
+                    line[direct] + 0.5 * line[slot]
+                };
+                line[slot] = *sample;
+                *sample = output;
             }
         });
         self.position = (self.position + block.frame_count() as usize) % self.lines[0].len();
