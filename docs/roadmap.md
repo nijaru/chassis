@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — parallel merge tail reporting
+## Active milestone — fixed merge without shared publication
 
-The [current task](next-runtime-slice.md) is to expose the completed tail of a fixed or replaceable dry/wet merge. An enclosing processor or render caller should not need to know the wet implementation to drain it correctly.
+The [current task](next-runtime-slice.md) is to let embedded and offline callers use a fixed stereo merge without enabling cross-thread publication. Keep the replacement endpoint optional.
+
+## Completed milestone — parallel merge tail reporting
+
+[Fixed and live merges](design/composition.md#parallel-stereo-merge) expose completed tail bounds. Embedded callers no longer need to infer the wet tail from latency.
 
 ## Completed milestone — prepared delay compensation
 

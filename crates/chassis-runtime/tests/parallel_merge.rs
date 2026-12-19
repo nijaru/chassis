@@ -2,6 +2,11 @@
 
 #![cfg(feature = "shared-preparation")]
 
+#[path = "../../test-support/heap.rs"]
+mod heap;
+#[path = "../examples/support/stereo.rs"]
+mod stereo;
+
 use std::{convert::Infallible, num::NonZeroU32};
 
 use chassis_runtime::{
@@ -16,7 +21,7 @@ use chassis_runtime::{
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
     runtime::{
         BoundComponent, Component, InstanceLifecycleError, LatencySamples, Process, ProcessError,
-        Processor,
+        Processor, TailLength,
     },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::StateEntry,
@@ -30,6 +35,7 @@ struct Gain {
 struct GainProcessor {
     gain: FloatParameter,
     latency: LatencySamples,
+    tail: TailLength,
 }
 
 impl Component for Gain {
@@ -53,6 +59,7 @@ impl Component for Gain {
         Ok(GainProcessor {
             gain: parameters.float_parameter("gain").unwrap(),
             latency: LatencySamples::new(self.latency),
+            tail: TailLength::ZERO,
         })
     }
 }
@@ -61,6 +68,14 @@ impl Processor for GainProcessor {
     fn latency(&self) -> LatencySamples {
         self.latency
     }
+
+    fn tail(&self) -> TailLength {
+        self.tail
+    }
+
+    fn reset(&mut self) {
+        self.tail = TailLength::ZERO;
+    }
 }
 
 impl Process<f64> for GainProcessor {
@@ -68,7 +83,18 @@ impl Process<f64> for GainProcessor {
         let gain = self.gain.cursor(block)?;
         block.try_for_each_channel(|mut channel| {
             let mut gain = gain.clone();
-            channel.try_map_samples(|frame, sample| Ok(sample * gain.value_at(frame)?))
+            channel.try_map_samples(|frame, sample| {
+                let value = gain.value_at(frame)?;
+                // Synthetic bounds distinguish completed control values from queued edits.
+                self.tail = if value < 0.5 {
+                    TailLength::Infinite
+                } else if value > 0.5 {
+                    TailLength::FiniteSamples(7)
+                } else {
+                    TailLength::ZERO
+                };
+                Ok(sample * value)
+            })
         })
     }
 }
@@ -118,7 +144,9 @@ fn zero_latency_reset_preserves_completed_controls_and_plan_identity() {
     )];
     plan.process(1, context(1, &change), &mut [[0.; 1]; 2])
         .unwrap();
+    assert_eq!(plan.tail(), Ok(TailLength::Infinite));
     plan.reset().unwrap();
+    assert_eq!(plan.tail(), Ok(TailLength::ZERO));
     assert_eq!(plan.revision(), 17);
     assert_eq!(plan.latency(), LatencySamples::ZERO);
     let mut audio = [[1.], [-1.]];
@@ -180,13 +208,15 @@ fn superseded_audio_handoff_returns_the_unadopted_plan() {
     let (mut merge, mut publisher) = StereoMergeAudio::connect(prepare(0, 0, 0.5, 8)).unwrap();
     let first = publisher.begin_preparation().unwrap();
     publisher
-        .try_publish(first, prepare(first.revision(), 0, 0.25, 8))
+        .try_publish(first, prepare(first.revision(), 3, 0.25, 8))
         .unwrap();
     let current = publisher.begin_preparation().unwrap();
+    assert_eq!(merge.tail(), Ok(TailLength::ZERO));
 
     let mut audio = [[1.0; 4]; 2];
     merge.process(4, context(4, &[]), &mut audio).unwrap();
     assert_eq!(merge.revision(), 0);
+    assert_eq!(merge.tail(), Ok(TailLength::ZERO));
     assert_bits(audio, [[1.5; 4]; 2]);
     let Some(PreparedReturn::Unadopted(plan)) = publisher.take_return() else {
         panic!("stale queued plan must return unadopted");
@@ -200,6 +230,7 @@ fn superseded_audio_handoff_returns_the_unadopted_plan() {
     let mut audio = [[1.0; 4]; 2];
     merge.process(4, context(4, &[]), &mut audio).unwrap();
     assert_eq!(merge.revision(), current.revision());
+    assert_eq!(merge.tail(), Ok(TailLength::FiniteSamples(7)));
     assert_bits(audio, [[1.75; 4]; 2]);
 }
 
@@ -229,6 +260,73 @@ fn wet_rejection_preserves_audio_and_dry_compensation_position() {
         merge.process(4, context(4, &[]), &mut wrong_length),
         Err(StereoMergeError::AudioLengthMismatch { channel: 0, .. })
     ));
+}
+
+#[test]
+fn tail_reads_follow_adoption_even_when_the_new_block_is_rejected() {
+    let (mut audio, mut publisher) = StereoMergeAudio::connect(prepare(0, 2, 0.5, 8)).unwrap();
+    let ticket = publisher.begin_preparation().unwrap();
+    publisher
+        .try_publish(ticket, prepare(ticket.revision(), 5, 0.5, 8))
+        .unwrap();
+    let probe = heap::HeapProbe::start();
+    assert_eq!(audio.tail(), Ok(TailLength::FiniteSamples(2)));
+    assert!(
+        audio
+            .process(2, context(2, &[]), &mut [[0.; 1]; 2])
+            .is_err()
+    );
+    assert_eq!(audio.tail(), Ok(TailLength::FiniteSamples(5)));
+    probe.assert_empty();
+}
+
+#[test]
+fn finite_drain_keeps_the_last_wet_echo_after_dry_latency_trim() {
+    let component = BoundComponent::new(stereo::Delay {
+        echo_after: 5,
+        ..stereo::Delay::pure(2)
+    })
+    .unwrap();
+    let mut wet = component.instantiate();
+    wet.activate(&component, config(8), DEFAULT_EFFECT_CONFIGURATION)
+        .unwrap();
+    let mut merge = StereoMergePlan::new(0, wet).unwrap();
+    let mut output = Vec::new();
+    let render = chassis_runtime::render::RenderPlan {
+        source: 0..1,
+        max_frames: merge.max_frames(),
+        latency: merge.latency(),
+        trim_latency: true,
+        tail_limit: 16,
+    };
+    let report = render
+        .run(
+            &[1, 3, 2],
+            || false,
+            |block| {
+                let mut samples = [[0.; 8]; 2];
+                if !block.input.is_empty() {
+                    samples[0][0] = 1.;
+                }
+                let n = block.frames as usize;
+                merge
+                    .process(
+                        block.frames,
+                        stereo::context(ProcessMode::Offline, block.frames, &[]),
+                        &mut samples.each_mut().map(|c| &mut c[..n]),
+                    )
+                    .unwrap();
+                output.extend_from_slice(&samples[0][block.skip..n]);
+                merge.tail()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        report.status,
+        chassis_runtime::render::RenderStatus::Complete
+    );
+    assert_eq!(report.drained, 7);
+    assert_eq!(output, [2., 0., 0., 0., 0., 0.5]);
 }
 
 struct Delay(usize);
@@ -287,6 +385,7 @@ fn reset_cannot_revive_a_failed_wet_activation() {
         plan.process(1, context(1, &[]), &mut audio),
         Err(StereoMergeError::Wet(_))
     ));
+    assert_eq!(plan.tail(), Err(InstanceLifecycleError::ActivationFailed));
     assert_eq!(plan.reset(), Err(InstanceLifecycleError::ActivationFailed));
     assert!(plan.process(1, context(1, &[]), &mut audio).is_err());
     assert_bits(audio, [[1.]; 2]);

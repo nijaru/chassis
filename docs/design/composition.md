@@ -26,6 +26,8 @@ Process after the path, leaving source placement and automation unchanged. `proc
 
 With the `shared-preparation` feature, [composition::parallel](../../crates/chassis-runtime/src/composition/parallel.rs) supplies a replaceable dry/wet merge. A `StereoMergePlan` owns one active main stereo wet instance, fixed scratch and dry delay storage matching that activation's latency snapshot. Its input feeds both branches and its output sums processed wet with compensated dry audio. The dry branch uses `StereoCompensation` from zero to the wet latency. Only after wet success does the merge advance the dry ring, summing into wet scratch before copying the result back. This needs one stereo scratch buffer, not a second dry copy.
 
+Both `StereoMergePlan::tail()` and `StereoMergeAudio::tail()` report the larger of the completed wet tail and the dry delay. An infinite wet tail dominates. This snapshot includes compensation; it is neither a sum nor a countdown. A failed or inactive wet activation returns its lifecycle error instead of a stale bound. Reading the live endpoint never adopts a plan. After adoption even a rejected block leaves the new plan’s timing visible if its wet activation remains usable.
+
 A replacement may change latency or tail but must preserve the wet activation's complete `ProcessConfig` and stereo profile. `StereoMergePublisher` issues explicit revision tickets and queues at most one complete plan. Publication is bounded and reuses the [prepared-resource protocol](../../crates/chassis-runtime/src/prepared/shared.rs), including its ticket gate and `PreparedReturn` ownership. Incompatible, busy, closed or stale results stay on the control side with the complete plan still owned.
 
 `StereoMergeAudio::connect` creates one submission slot and one return slot. On each `process` call it adopts at most one current plan before validating the block, then runs the live plan. A stale queued plan returns unadopted. Adoption swaps both branches and compensation together and is not rolled back if the block fails. The callback moves plan storage into the return slot without destroying it; move the audio endpoint off callback before drop so live storage and any retained return are reclaimed there.
@@ -76,7 +78,7 @@ For [mixed-rate sources](rate-conversion.md), the caller supplies converted PCM 
 
 The [aligned inputs example](../../crates/chassis-runtime/examples/aligned_inputs.rs) places two PCM sources on a common frame clock. A one-frame processor followed by two frames of compensation aligns with a three-frame processor. Gain changes apply before delay. The same adapter runs under `RenderPlan` and three-frame streaming calls, including a call crossing the source end. Only the caller knows placement, summing and the preview selection. This proves fixed-delay alignment, not a policy for arbitrary tails or changing latencies.
 
-The [embedded processor fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs) owns a fixed `StereoMergePlan` inside a runtime activation. It reports the known pure-delay tail and forwards stereo blocks and reset without using the renderer or replacement endpoints.
+The [embedded processor fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs) owns a fixed `StereoMergePlan` inside a runtime activation. It forwards the plan’s completed tail rather than inferring it from latency and forwards stereo blocks and reset without using the renderer or replacement endpoints.
 
 ### Independent source tails
 
@@ -105,6 +107,8 @@ The repair changes only left input samples 173 and 174. Sharing history through 
 The application owns alternate inputs, summing and selection. No mixer or snapshot service is needed. Both branch orders and unequal block partitions match independent renders exactly in this fixture. Release example and workspace checks passed (465 default, 489 all-feature tests, formatting, Clippy, rustdoc, cargo-deny and cargo-machete).
 
 ## Verification
+
+[Parallel merge tests](../../crates/chassis-runtime/tests/parallel_merge.rs) verify completed control changes, reset, failed activation, queued and stale replacements, and heap-free timing reads across adoption. A one-frame impulse through a two-frame delay and a wet echo five frames later drained seven frames, yielding six presentation frames after trimming. Release composition and realtime tests passed. Workspace checks passed with 470 default and 496 all-feature tests, formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete.
 
 [Compensation tests](../../crates/chassis-runtime/tests/compensation.rs) cover mixed frame and block calls, stereo isolation, wraparound, silent drain, reset, zero delay, mismatched lengths, timing overflow and heap activity. Release tests passed for compensation, serial timing, independent sources and merge failure/replacement with `shared-preparation`. Workspace checks passed with 470 default and 494 all-feature tests, formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete. This establishes storage and work bounds, not throughput or device qualification.
 

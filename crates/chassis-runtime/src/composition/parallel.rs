@@ -11,7 +11,7 @@ use crate::{
     process::{ProcessConfig, ProcessContext},
     runtime::{
         InstanceLifecycleError, InstanceProcessError, InstanceRuntime, LatencySamples, Process,
-        Processor,
+        Processor, TailLength,
     },
 };
 
@@ -153,6 +153,25 @@ impl<P: Processor, S> StereoMergePlan<P, S> {
     #[must_use]
     pub const fn latency(&self) -> LatencySamples {
         self.dry.delay()
+    }
+
+    /// Return the larger of the completed wet tail and the dry delay.
+    /// This bound includes latency and is not a countdown.
+    ///
+    /// # Errors
+    /// Rejects an inactive or failed wet activation rather than reporting stale timing.
+    pub fn tail(&self) -> Result<TailLength, InstanceLifecycleError> {
+        self.wet.check_processing()?;
+        let wet = self
+            .wet
+            .active_tail()
+            .ok_or(InstanceLifecycleError::NotActive)?;
+        Ok(match wet {
+            TailLength::Infinite => TailLength::Infinite,
+            TailLength::FiniteSamples(n) => {
+                TailLength::FiniteSamples(n.max(u64::from(self.latency().get())))
+            }
+        })
     }
 
     /// Return the maximum block size accepted by this plan.
@@ -355,6 +374,14 @@ impl<P: Processor, S> StereoMergeAudio<P, S> {
     #[must_use]
     pub const fn latency(&self) -> LatencySamples {
         self.live.latency()
+    }
+
+    /// Read the live plan's completed tail without adopting a pending plan.
+    ///
+    /// # Errors
+    /// Returns the live wet activation's lifecycle error as in [`StereoMergePlan::tail`].
+    pub fn tail(&self) -> Result<TailLength, InstanceLifecycleError> {
+        self.live.tail()
     }
 
     /// Adopt at most one whole pending plan, then process and mix one block.

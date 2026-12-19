@@ -169,8 +169,7 @@ impl Processor for EmbeddedProcessor<'_> {
         self.0.latency()
     }
     fn tail(&self) -> TailLength {
-        // This particular wet processor is a pure delay.
-        TailLength::FiniteSamples(u64::from(self.latency().get()))
+        self.0.tail().expect("embedded activation owns a live plan")
     }
 }
 

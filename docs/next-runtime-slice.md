@@ -1,11 +1,9 @@
-# Current task — parallel merge tail reporting
+# Current task — fixed merge without shared publication
 
-Implement the [active milestone](roadmap.md#active-milestone--parallel-merge-tail-reporting) for a fixed embedded merge and the live audio endpoint of a replaceable merge. Both expose latency today, but a caller cannot inspect the wet instance's completed tail. The embedded fixture currently infers the answer from a known pure delay.
+The [active milestone](roadmap.md#active-milestone--fixed-merge-without-shared-publication) concerns a dependency boundary. `StereoMergePlan` supports embedded processing, reset and offline drain without exchanging any resources, but `composition::parallel` currently requires `shared-preparation` even for those callers.
 
-Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md), [composition](design/composition.md) and `crates/chassis-runtime/tests/support/linked_composition/live_latency.rs`. Trace `InstanceRuntime::active_tail`, lifecycle failure and the publication/adoption boundary before choosing the API.
+Read [architecture](architecture.md#realtime-and-failure-boundaries), [composition](design/composition.md), [runtime](design/runtime.md) and [runtime services](design/runtime-services.md). Trace the fixture in `crates/chassis-runtime/tests/support/linked_composition/live_latency.rs` and the fixed and publication tests in `tests/parallel_merge.rs` under that crate.
 
-- Report the parallel maximum of the wet tail and the compensated dry delay, not their sum. Propagate infinity, distinguish missing or failed activations from silence and preserve the existing latency snapshot contract. Do not change publication or reclaim plan storage on audio.
-- Replace the embedded fixture's inferred bound. Verify wet tails longer than latency, changing completed controls, zero delay, infinity, reset, failed processing and replacement. Check that pending or stale plans do not affect reported live timing. Check heap activity separately from ordinary correctness.
-- Demonstrate finite drain with a delayed wet output beyond the dry signal. Avoid a countdown interpretation of repeated tail snapshots. Do not add general graph scheduling, mixer policy or new format claims.
-
-Record evidence in the owning design document, run applicable workspace checks and advance the roadmap and this file.
+- Expose fixed stereo plan execution in the default runtime. Keep shared delivery, tickets, replacement and retirement behind the existing feature. Preserve the allocation and ownership boundary for replacement; avoid duplicating the execution path.
+- Run fixed-plan coverage by default, including finite echo drain, failed activation and reset. Keep live adoption, stale return, failure and off-audio destruction tests under the feature. Check the default production dependency tree and both rustdoc configurations.
+- Record verification in the owning design document and advance the roadmap and this task file. Do not add a graph or general mixer API.
