@@ -10,7 +10,7 @@ The pre-alpha [composition paths](design/composition.md) provide reusable serial
 
 ## Active milestone — composition and rendering
 
-Steps 1–4 are implemented. The [current task](next-runtime-slice.md) is to check the milestone exit through an independent application workload. Each step should leave a usable public path and a reference check for the next step.
+Steps 1–4 are implemented. Independent inputs now agree across offline and caller-scheduled processing. The [current task](next-runtime-slice.md) is to close the reset gap found when embedding a prepared merge.
 
 | Step | What the SDK should do | How to tell it works |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ Steps 1–4 are implemented. The [current task](next-runtime-slice.md) is to che
 | 4a. Prepared timing — done | Let a scheduler inspect an active instance or borrowed chain without owning its stages. | Verify rate, frame ceiling, summed latency and changing tail bounds without processing or releasing the chain. |
 | 4b. Sequential rendering — done | Drive one instance or a prepared chain from buffers. Translate positions, handle the last block and drain according to caller limits. | Equivalent block partitions produce the expected audio, length and final state. Cover latency trimming, cancellation and bounded handling of infinite tails without a device or wall clock. |
 
-**Milestone exit — next:** an application can render and stream the same processing description with independent instances, without duplicating routing or compensation. Demonstrate this through public APIs. Verify callback work and reclamation separately from offline correctness. Keep timeline, edit history, transport policy and render choices with the caller. Check both a DAW-style caller that owns scheduling and a plug-in that embeds processing without the renderer. Use small public-API fixtures, not a DAW implementation or another format adapter.
+**Milestone exit:** the [independent-input example](../crates/chassis-runtime/examples/aligned_inputs.rs) shares processing and alignment between schedulers while the caller owns placement and summing. An outer processor can run a fixed prepared merge without the renderer. Before closing this milestone, demonstrate that resetting the outer activation discards both branches' history without replacement, allocation or destruction. Keep callback and reclamation evidence distinct from offline correctness and plug-in format support.
 
 ## Supporting work and later milestones
 

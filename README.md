@@ -34,6 +34,8 @@ For a first direct embedding, use [the stereo gain example](crates/chassis-runti
 cargo run --locked -p chassis-runtime --example embedded_gain
 ```
 
+For two independently placed sources, run `cargo run --locked -p chassis-runtime --example aligned_inputs`. The [example](crates/chassis-runtime/examples/aligned_inputs.rs) compares an offline mix, a streaming loop and a preview against the same expected samples.
+
 For a [multi-block offline edit](examples/clap-conformance/dsp/examples/offline_edit.rs), restore a preset and render the same trim ramp with four different block schedules. The example checks every stereo sample and the final state without loading a plug-in:
 
 ```sh

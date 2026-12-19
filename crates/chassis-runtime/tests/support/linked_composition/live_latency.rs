@@ -122,6 +122,116 @@ fn prepare(
     StereoMergePlan::new(revision, wet).unwrap()
 }
 
+// A fixed-latency effect can own a prepared plan directly. No render loop,
+// external stage borrows or live replacement endpoints are needed.
+// Processing-only fixture: the plan currently cannot forward an outer reset.
+struct Embedded<'a>(&'a Destruction);
+struct EmbeddedProcessor<'a>(Box<StereoMergePlan<TrackedDelayedGain<'a>, f64>>);
+
+impl<'a> Component for Embedded<'a> {
+    type Processor = EmbeddedProcessor<'a>;
+    type ActivationError = &'static str;
+
+    fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
+        ComponentSchema::stereo_effect_with_state(
+            ComponentId::new("test.embedded-merge").unwrap(),
+            StateSchemaVersion::new(1),
+            vec![],
+        )
+    }
+
+    fn activate(
+        &self,
+        config: &ActivationConfig<'_>,
+        _: &ParameterStore,
+        _: &[StateEntry],
+    ) -> Result<Self::Processor, Self::ActivationError> {
+        if config.process().max_frames().get() > FRAMES
+            || config.process().sample_rate().to_bits() != 48_000_f64.to_bits()
+        {
+            return Err("unsupported fixture configuration");
+        }
+        Ok(EmbeddedProcessor(prepare(
+            0,
+            3,
+            0.5,
+            self.0,
+            thread::current().id(),
+        )))
+    }
+}
+
+impl Processor for EmbeddedProcessor<'_> {
+    fn latency(&self) -> LatencySamples {
+        self.0.latency()
+    }
+    fn tail(&self) -> TailLength {
+        // This particular wet processor is a pure delay.
+        TailLength::FiniteSamples(u64::from(self.latency().get()))
+    }
+}
+
+impl Process<f64> for EmbeddedProcessor<'_> {
+    fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
+        let frames = block.frame_count();
+        let mut scratch = [[0.0; BLOCK]; 2];
+        let mut audio = scratch
+            .each_mut()
+            .map(|channel| &mut channel[..frames as usize]);
+        block.for_each_channel(|channel| {
+            if let Some(input) = channel.input_endpoint() {
+                audio[input.channel() as usize].copy_from_slice(channel.input().unwrap());
+            }
+        });
+        self.0
+            .process(frames, block.context(), &mut audio)
+            .map_err(|_| ProcessError::Message("embedded merge failed"))?;
+        block.for_each_channel(|mut channel| {
+            if let Some(output) = channel.output_endpoint() {
+                channel
+                    .output_mut()
+                    .unwrap()
+                    .copy_from_slice(audio[output.channel() as usize]);
+            }
+        });
+        Ok(())
+    }
+}
+
+#[test]
+fn embedded_plan_reports_and_processes_through_an_outer_activation() {
+    let destruction = Destruction::default();
+    let component = BoundComponent::new(Embedded(&destruction)).unwrap();
+    let mut outer = component.instantiate();
+    let config = ProcessConfig::new(48_000.0, None, NonZeroU32::new(FRAMES).unwrap(), 0).unwrap();
+    outer
+        .activate(&component, config, DEFAULT_EFFECT_CONFIGURATION)
+        .unwrap();
+    assert_eq!(outer.active_latency(), Some(LatencySamples::new(3)));
+    let mut samples = [[1.0, 0., 0., 0., 0.], [0., -1., 0., 0., 0.]];
+    for range in [0..2, 2..5] {
+        let probe = HeapProbe::start();
+        let context = ProcessContext::new(
+            ProcessMode::Realtime,
+            &TransportSnapshot::UNKNOWN,
+            ParameterEvents::empty_for_block(u32::try_from(range.len()).unwrap()),
+        );
+        outer
+            .process_stereo_in_place(
+                context,
+                &mut samples.each_mut().map(|c| &mut c[range.clone()]),
+            )
+            .unwrap();
+        assert_eq!(outer.active_tail(), Some(TailLength::FiniteSamples(3)));
+        probe.assert_empty();
+    }
+    assert_eq!(samples, [[0., 0., 0., 1.5, 0.], [0., 0., 0., 0., -1.5]]);
+    assert_eq!(destruction.control.load(Ordering::Relaxed), 0);
+    outer.deactivate().unwrap();
+    assert_eq!(destruction.control.load(Ordering::Relaxed), 1);
+    assert_eq!(destruction.elsewhere.load(Ordering::Relaxed), 0);
+}
+
 #[test]
 fn merge_rejects_an_active_sidechain_runtime() {
     let (linked, _) = active();

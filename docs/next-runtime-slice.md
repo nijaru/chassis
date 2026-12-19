@@ -1,13 +1,15 @@
-# Current task — validate independent rendering and streaming callers
+# Current task — reset an embedded prepared merge
 
-Check the [composition and rendering milestone exit](roadmap.md#active-milestone--composition-and-rendering). The [sequential driver](design/composition.md#block-delivery) now schedules ordinary processing calls. The existing dry/wet merge shares one input. Test whether callers with independently prepared inputs can use these primitives without adopting a Chassis scheduler for realtime work.
+Close the [composition milestone](roadmap.md#active-milestone--composition-and-rendering) lifecycle gap found by the [independent callers](design/composition.md#independent-callers). An outer processor owns a fixed `StereoMergePlan` and processes real blocks, but cannot reset its wet processor or dry compensation in place. A no-op reset retains old samples. Building a replacement is not a callback-safe substitute.
 
-## Start from public callers
+## Reproduce first
 
-Read the [offline edit](../examples/clap-conformance/dsp/examples/offline_edit.rs) and [linked chain](../crates/chassis-runtime/tests/support/linked_composition/chain.rs). The latter checks a delayed preview and an outer processor's timing, but its timing wrapper does not process an actual outer block.
+Read [runtime reset and failure semantics](design/runtime.md) and the [parallel merge contract](design/composition.md#parallel-stereo-merge). Extend `embedded_plan_reports_and_processes_through_an_outer_activation` in `crates/chassis-runtime/tests/support/linked_composition/live_latency.rs`. Queue an impulse, reset the outer activation before the impulse emerges, then feed silence. Demonstrate the stale output before implementing the fix.
 
-- Build a small headless example with two independent PCM inputs on one sample clock, different start positions, different processing latencies and a timed gain change. Keep placement and summing in the caller. Use an impulse and a hand-computed reference independent of the render driver.
-- Run the same processing description with fresh instances through `RenderPlan` and a caller-scheduled streaming loop. Share routing and alignment logic. Compare the compensated overlap, a preview with matching history, valid length and final controls across different partitions. Verify callback allocation and retirement separately.
-- Exercise an outer processor forwarding a real block through prepared processing without depending on the offline driver. Check its reported timing against the samples. If ownership prevents this, document the exact blocked lifecycle rather than introducing self-references or a general graph.
+## Implement and verify
 
-**Stop** when the caller paths are demonstrated or the smallest concrete missing capability is identified. Record checks in [composition](design/composition.md), review the milestone exit and advance the roadmap and this file. Do not add a timeline, file format, device, resampler, plug-in host or mixer API merely for this test.
+- Provide bounded in-place reset for the fixed plan. Forward the wet runtime reset and clear both dry histories and the delay cursor. Preserve consumed controls, revision, activation latency and storage. Specify failure behavior; reset must not revive a failed activation.
+- Forward the outer reset and check both channels across short blocks, a fresh impulse, non-default gain, zero latency, and no allocation, destruction or publication during reset. Keep replacement and retirement semantics unchanged. Do not generalize to resetting a live graph.
+- Run `cargo test --locked -p chassis-runtime --all-features --test realtime_alloc linked_composition`, the `parallel_merge` suite, `cargo test --locked -p chassis-runtime --example aligned_inputs` and workspace checks.
+
+**Stop** when the embedded processor passes reset and deactivation checks. Record the contract and evidence in [composition](design/composition.md), then review the milestone exit and choose the next task from a demonstrated workload.

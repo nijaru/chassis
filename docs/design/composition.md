@@ -58,7 +58,15 @@ Use `RenderBlock::offset` for points and `RenderBlock::ramp` for inclusive plain
 
 Reuse ordinary processing for input and silent drain. Report consumed input, presentation position and valid output frames separately, including on cancellation or cutoff. Buffer capacity and padding are not rendered duration. With the same history, source mapping, processing settings and events, a preview must match the corresponding crop of a latency-compensated full render. Trimming discards initial delayed frames from presentation; it does not shift input automation or add latency to the tail. No driver may infer rollback from unchanged output after a stage failure.
 
+## Independent callers
+
+The [aligned inputs example](../../crates/chassis-runtime/examples/aligned_inputs.rs) places two PCM sources on a common frame clock. A one-frame processor followed by two frames of compensation aligns with a three-frame processor. Gain changes apply before delay. The same adapter runs under `RenderPlan` and three-frame streaming calls, including a call crossing the source end. Only the caller knows placement, summing and the preview selection. This proves fixed-delay alignment, not a policy for arbitrary tails or changing latencies.
+
+The [embedded processor fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs) owns a fixed `StereoMergePlan` inside a runtime activation. It reports the known pure-delay tail and forwards real stereo blocks. **Reset remains unsupported by this fixture:** the plan hides both the active wet processor and the dry delay lines. Replacing the plan would require prepared resources and need not preserve completed controls. The outer processor's default no-op reset is not sufficient for a stateful plug-in.
+
 ## Verification
+
+Independent callers: `cargo run --locked -p chassis-runtime --example aligned_inputs` checked a hand-computed mix, control endpoints, length and preview crop. `cargo test --locked -p chassis-runtime --example aligned_inputs` also monitored streaming heap operations. The all-feature linked composition suite checked the outer impulse response across blocks and wet destruction at deactivation. The serial example passed; workspace tests passed 433 default and 447 all-feature. Formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete passed.
 
 Sequential rendering: `cargo run --locked -p chassis-conformance-dsp --example offline_edit` matched samples and preset bytes across four partitions. The corresponding example tests retained the missing-anchor negative control. The runtime `render` and `routing` suites checked termination, valid counts, boundaries and note order. The linked composition tests below checked raw versus trimmed delay, a replayed preview against a full crop, routed final state and heap activity. Workspace tests passed 433 default and 446 all-feature. Formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete passed.
 
