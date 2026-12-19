@@ -12,7 +12,10 @@ use chassis_runtime::{
     composition::{SerialChain, SerialChainError, StereoStage},
     parameters::{FloatParameter, ParameterDescriptor, ParameterStore, ParameterValue},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{BoundComponent, Component, InstanceRuntime, Process, ProcessError, Processor},
+    runtime::{
+        BoundComponent, Component, InstanceRuntime, LatencySamples, Process, ProcessError,
+        Processor, TailLength,
+    },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::StateEntry,
     transport::TransportSnapshot,
@@ -20,8 +23,12 @@ use chassis_runtime::{
 
 struct Gain(InstanceRuntime<GainProcessor>);
 
-struct GainDefinition;
-struct GainProcessor(FloatParameter);
+struct GainDefinition(u32);
+struct GainProcessor {
+    gain: FloatParameter,
+    latency: LatencySamples,
+    tail: TailLength,
+}
 
 impl Component for GainDefinition {
     type Processor = GainProcessor;
@@ -41,15 +48,39 @@ impl Component for GainDefinition {
         parameters: &ParameterStore,
         _: &[StateEntry],
     ) -> Result<GainProcessor, Infallible> {
-        Ok(GainProcessor(parameters.float_parameter("gain").unwrap()))
+        Ok(GainProcessor {
+            gain: parameters.float_parameter("gain").unwrap(),
+            latency: LatencySamples::new(self.0),
+            tail: TailLength::FiniteSamples(u64::from(self.0)),
+        })
     }
 }
 
-impl Processor for GainProcessor {}
+impl Processor for GainProcessor {
+    fn latency(&self) -> LatencySamples {
+        self.latency
+    }
+    fn tail(&self) -> TailLength {
+        self.tail
+    }
+}
 
 impl Process<f64> for GainProcessor {
     fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
-        let gain = self.0.cursor(block)?;
+        let gain = self.gain.cursor(block)?;
+        // Synthetic conservative bounds exercise snapshot replacement and overflow.
+        if let Some(last) = block.frame_count().checked_sub(1) {
+            let value = gain.clone().value_at(last)?;
+            self.tail = if value == 0.0 {
+                TailLength::Infinite
+            } else if value < 0.5 {
+                TailLength::FiniteSamples(u64::MAX)
+            } else if value < 1.0 {
+                TailLength::FiniteSamples(7)
+            } else {
+                TailLength::FiniteSamples(u64::from(self.latency.get()))
+            };
+        }
         block.try_for_each_channel(|mut channel| {
             let mut gain = gain.clone();
             channel.try_map_samples(|frame, sample| Ok(sample * gain.value_at(frame)?))
@@ -62,7 +93,11 @@ fn config(rate: f64, maximum: u32) -> ProcessConfig {
 }
 
 fn make_gain(rate: f64, maximum: u32) -> Gain {
-    let definition = BoundComponent::new(GainDefinition).unwrap();
+    make_timed_gain(rate, maximum, 0)
+}
+
+fn make_timed_gain(rate: f64, maximum: u32, latency: u32) -> Gain {
+    let definition = BoundComponent::new(GainDefinition(latency)).unwrap();
     let mut runtime = definition.instantiate();
     runtime
         .activate(
@@ -94,7 +129,7 @@ fn construction_rejects_empty_inactive_and_mismatched_stages() {
         Err(SerialChainError::EmptyStages)
     ));
 
-    let definition = BoundComponent::new(GainDefinition).unwrap();
+    let definition = BoundComponent::new(GainDefinition(0)).unwrap();
     let mut inactive = definition.instantiate();
     assert!(matches!(
         SerialChain::new([&mut inactive as &mut dyn StereoStage<f64>]),
@@ -122,6 +157,9 @@ fn block_validation_does_not_poison_and_stage_failure_does() {
     ];
     let mut audio = [[1.0_f64; 4], [2.0_f64; 4]];
 
+    assert_eq!(chain.tail().unwrap(), TailLength::ZERO);
+    assert_eq!(chain.sample_rate().to_bits(), 48_000_f64.to_bits());
+    assert_eq!(chain.max_frames().get(), 4);
     // Capacity is the minimum across stages. Shape errors leave it usable.
     assert!(matches!(
         chain.process(5, &empty, &mut audio),
@@ -154,6 +192,7 @@ fn block_validation_does_not_poison_and_stage_failure_does() {
             actual: 3
         })
     ));
+    assert_eq!(chain.tail().unwrap(), TailLength::ZERO);
     chain.process(4, &empty, &mut audio).unwrap();
     assert_eq!(audio, [[1.0_f64; 4], [2.0_f64; 4]]);
 
@@ -182,6 +221,8 @@ fn block_validation_does_not_poison_and_stage_failure_does() {
         }
     ));
     assert_eq!(audio, before);
+    assert!(matches!(chain.latency(), Err(SerialChainError::Poisoned)));
+    assert!(matches!(chain.tail(), Err(SerialChainError::Poisoned)));
     assert!(matches!(
         chain.process(4, &empty, &mut audio),
         Err(SerialChainError::Poisoned)
@@ -197,6 +238,51 @@ fn block_validation_does_not_poison_and_stage_failure_does() {
     );
     first.0.deactivate().unwrap();
     second.0.deactivate().unwrap();
+}
+
+#[test]
+fn completed_controls_replace_tail_bounds_without_changing_latency() {
+    let mut first = make_gain(48_000.0, 8);
+    let mut second = make_timed_gain(48_000.0, 4, 1);
+    let gain = first.0.schema().parameter_index("gain").unwrap();
+    let mut chain = SerialChain::new(gain_stages(&mut first, &mut second)).unwrap();
+    assert_eq!(chain.tail().unwrap(), TailLength::FiniteSamples(1));
+    for (value, expected) in [
+        (0.5, TailLength::FiniteSamples(8)),
+        (0.0, TailLength::Infinite),
+        (1.0, TailLength::FiniteSamples(1)),
+        (0.25, TailLength::Infinite),
+    ] {
+        let events = [ParameterEvent::set(
+            0,
+            gain,
+            ParameterEventValue::Float(value),
+        )];
+        let contexts = [
+            context(ProcessMode::Offline, 1, &events),
+            context(ProcessMode::Offline, 1, &[]),
+        ];
+        chain.process(1, &contexts, &mut [[1.0]; 2]).unwrap();
+        assert_eq!(chain.tail().unwrap(), expected);
+        assert_eq!(chain.latency().unwrap(), LatencySamples::new(1));
+    }
+}
+
+#[test]
+fn latency_overflow_does_not_disable_block_processing() {
+    let mut first = make_timed_gain(48_000.0, 8, u32::MAX);
+    let mut second = make_timed_gain(48_000.0, 4, 1);
+    let mut chain = SerialChain::new(gain_stages(&mut first, &mut second)).unwrap();
+    assert!(matches!(
+        chain.latency(),
+        Err(SerialChainError::LatencyOverflow)
+    ));
+    assert_eq!(
+        chain.tail().unwrap(),
+        TailLength::FiniteSamples(1_u64 << 32)
+    );
+    let contexts = [(); 2].map(|()| context(ProcessMode::Offline, 1, &[]));
+    chain.process(1, &contexts, &mut [[1.0]; 2]).unwrap();
 }
 
 struct PanicEffect;

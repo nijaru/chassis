@@ -18,14 +18,20 @@ use crate::{
     buffer::{ChannelBuffer, InputEndpoint},
     parameters::ParameterIndex,
     process::{ProcessBlockError, ProcessContext, ProcessMode},
-    runtime::{InstanceLifecycleError, InstanceProcessError, InstanceRuntime, Process},
+    runtime::{
+        InstanceLifecycleError, InstanceProcessError, InstanceRuntime, LatencySamples, Process,
+        TailLength,
+    },
     transport::TransportSnapshot,
 };
 
 use routing::{ParameterRoutes, RouteError};
 
 mod sealed {
-    pub trait Sealed<S> {}
+    pub trait Sealed<S> {
+        fn stage_latency(&self) -> Option<super::LatencySamples>;
+        fn stage_tail(&self) -> Option<super::TailLength>;
+    }
 }
 
 /// One active stereo processor that can run as a serial-chain stage.
@@ -82,7 +88,18 @@ pub trait StereoStage<S>: sealed::Sealed<S> {
     ) -> Result<(), InstanceProcessError>;
 }
 
-impl<S, P> sealed::Sealed<S> for InstanceRuntime<P> where P: Process<S> {}
+impl<S, P> sealed::Sealed<S> for InstanceRuntime<P>
+where
+    P: Process<S>,
+{
+    fn stage_latency(&self) -> Option<LatencySamples> {
+        self.active_latency()
+    }
+
+    fn stage_tail(&self) -> Option<TailLength> {
+        self.active_tail()
+    }
+}
 
 impl<S, P> StereoStage<S> for InstanceRuntime<P>
 where
@@ -344,6 +361,8 @@ pub enum SerialChainError {
         /// Zero-based stage position.
         stage: usize,
     },
+    /// The summed latency cannot be represented by a runtime processor.
+    LatencyOverflow,
     /// Fixed scratch could not be allocated at setup.
     ScratchAllocation,
     /// A prior stage failure may have advanced earlier histories.
@@ -407,6 +426,9 @@ impl fmt::Display for SerialChainError {
                     formatter,
                     "serial stage {stage} is not a main stereo effect"
                 )
+            }
+            Self::LatencyOverflow => {
+                formatter.write_str("serial latency exceeds the runtime sample range")
             }
             Self::SampleRateMismatch { stage } => {
                 write!(
@@ -475,6 +497,8 @@ impl std::error::Error for SerialChainError {
 pub struct SerialChain<'a, S> {
     stages: Vec<&'a mut dyn StereoStage<S>>,
     scratch: [Vec<S>; 2],
+    sample_rate: f64,
+    latency: Option<LatencySamples>,
     capacity: NonZeroU32,
     failed: bool,
     routes: Option<ParameterRoutes>,
@@ -536,6 +560,7 @@ where
     {
         let mut stages = Vec::new();
         let mut has_sidechain = Vec::new();
+        let mut latency = Some(0_u32);
         let mut expected_rate = None;
         let mut capacity: Option<NonZeroU32> = None;
         for (index, stage) in input.into_iter().enumerate() {
@@ -549,6 +574,10 @@ where
                 }
                 Some(_) => {}
             }
+            let delay = stage
+                .stage_latency()
+                .ok_or(SerialChainError::StageInactive { stage: index })?;
+            latency = latency.and_then(|sum| sum.checked_add(delay.get()));
             has_sidechain.push(sidechain);
             capacity = Some(capacity.map_or(maximum, |current| current.min(maximum)));
             stages.push(stage);
@@ -620,12 +649,64 @@ where
         second.resize(elements, S::default());
         Ok(Self {
             stages,
+            sample_rate: f64::from_bits(expected_rate.ok_or(SerialChainError::EmptyStages)?),
+            latency: latency.map(LatencySamples::new),
             scratch: [first, second],
             capacity,
             failed: false,
             routes,
             sidechain_stage,
         })
+    }
+
+    /// Common activation sample rate in Hz.
+    #[must_use]
+    pub const fn sample_rate(&self) -> f64 {
+        self.sample_rate
+    }
+
+    /// Smallest accepted frame ceiling across the stages.
+    #[must_use]
+    pub const fn max_frames(&self) -> NonZeroU32 {
+        self.capacity
+    }
+
+    /// Sum of the fixed stage activation latencies.
+    ///
+    /// # Errors
+    /// Returns `Poisoned` after failure or `LatencyOverflow` when an outer
+    /// processor cannot represent the total. This does not prevent processing.
+    pub fn latency(&self) -> Result<LatencySamples, SerialChainError> {
+        if self.failed {
+            return Err(SerialChainError::Poisoned);
+        }
+        self.latency.ok_or(SerialChainError::LatencyOverflow)
+    }
+
+    /// Sum completed tail snapshots, including delayed output, without calling DSP.
+    /// Scans at most once per stage. An unrepresentable bound is treated as infinite.
+    /// Recheck after processing controls; this is not a remaining-frame counter.
+    ///
+    /// # Errors
+    /// Returns `Poisoned` after failure or `StageInactive` for an unavailable snapshot.
+    pub fn tail(&self) -> Result<TailLength, SerialChainError> {
+        if self.failed {
+            return Err(SerialChainError::Poisoned);
+        }
+        let mut total = 0_u64;
+        for (stage, processor) in self.stages.iter().enumerate() {
+            let bound = processor
+                .stage_tail()
+                .ok_or(SerialChainError::StageInactive { stage })?;
+            let TailLength::FiniteSamples(samples) = bound else {
+                return Ok(TailLength::Infinite);
+            };
+            let Some(sum) = total.checked_add(samples) else {
+                return Ok(TailLength::Infinite);
+            };
+            total = sum;
+        }
+        Ok(TailLength::FiniteSamples(total))
     }
 
     /// Process one stereo block through every stage with explicit contexts.
@@ -795,10 +876,9 @@ where
         let Self {
             stages,
             scratch,
-            capacity: _,
             failed,
-            routes: _,
             sidechain_stage,
+            ..
         } = self;
         scratch[0][..frames].copy_from_slice(left);
         scratch[0][capacity..capacity + frames].copy_from_slice(right);
@@ -902,10 +982,10 @@ where
         let Self {
             stages,
             scratch,
-            capacity: _,
             failed,
             routes,
             sidechain_stage,
+            ..
         } = self;
         let routes = routes
             .as_ref()

@@ -8,7 +8,7 @@ Status: pre-alpha. Optional stereo composition over ordinary runtime instances. 
 
 `process` takes one context per stage, so callers route timed edits explicitly. It validates block shape and scheduling mode before running the first stage. Stages receive disjoint input and output slices in scratch; caller audio changes only after every stage succeeds. A successful callback performs no allocation or deallocation.
 
-The chain never reactivates or resets instances; callers inspect `restart_requested` on the borrowed instances after dropping it. Serial latency is the sum of activation snapshots. Today callers must capture those values before borrowing the stages; the chain does not yet expose their changing tail bounds.
+The chain never reactivates or resets instances; callers inspect `restart_requested` on the borrowed instances after dropping it. Callers can inspect [prepared timing](#prepared-timing) while the chain holds the stage borrows.
 
 A chain-level shape error leaves histories unchanged and the chain usable. Once a stage runs, any admission or DSP error may follow earlier stage advancement, so the chain poisons itself and leaves caller audio unchanged. Drop it rather than retrying or assuming rollback. Panics propagate after the runtime marks that stage activation failed.
 
@@ -36,11 +36,11 @@ Block-shape rejection or wet failure leaves caller audio unchanged and does not 
 
 ## Execution boundary
 
-Design target for sequential rendering, not yet a shipped API. Keep the existing stereo paths as specific conveniences. A compensated copy of one input is not a mixer for independent sources. Neither a serial chain nor a note remapper defines the port model for all processors.
+Prepared timing is available today. Sequential block delivery below is the next design target. Keep the existing stereo paths as specific conveniences. A compensated copy of one input is not a mixer for independent sources. Neither a serial chain nor a note remapper defines the port model for all processors.
 
 ### Prepared timing
 
-An active instance already exposes its accepted configuration, activation latency and last completed tail. Make the corresponding information available on a borrowed chain without releasing the borrow or invoking DSP. Use the common rate, minimum frame ceiling and checked sum of serial latencies. Per-stage event budgets remain separate. A failed chain cannot supply timing for continued processing.
+`SerialChain::sample_rate()` and `max_frames()` report the common rate and minimum frame ceiling. Per-stage event budgets remain separate. `latency()` returns the checked sum of activation latencies in constant time. A sum beyond the runtime's u32 range returns `LatencyOverflow` without disabling processing. `tail()` reads at most one completed snapshot per stage without invoking processor hooks. A sum beyond u64 returns `TailLength::Infinite`. Neither query allocates. Both latency and tail return `Poisoned` after chain failure; the setup bounds remain inspectable.
 
 For a serial path, sum conservative stage tail bounds under unchanged controls and resources, including each stage's delayed output **once**. Propagate an infinite bound; never wrap a finite sum. Read completed snapshots, not pending settings. A tail is a bound after input stops, not a countdown: a fixed delay can report the same value after every silent block. Freeze a drain budget at end of input, including the end of external sidechain input. Do not replenish it on each block. If a later change invalidates the bound, do not claim a complete drain. A caller limit is always a hard ceiling.
 
@@ -53,6 +53,9 @@ The driver partitions a half-open frame range. A point on the next block boundar
 Reuse ordinary processing for input and silent drain. Report consumed input, presentation position and valid output frames separately, including on cancellation or cutoff. Buffer capacity and padding are not rendered duration. With the same history, source mapping, processing settings and events, a preview must match the corresponding crop of a latency-compensated full render. Trimming discards initial delayed frames from presentation; it does not shift input automation or add latency to the tail. No driver may infer rollback from unchanged output after a stage failure.
 
 ## Verification
+
+Prepared timing: `cargo test --locked -p chassis-runtime --test serial_chain --test routing` covered changing bounds, overflow, preflight and poisoning. The linked composition command below checked a nested two-delay impulse against the reported five samples and monitored heap operations during timing queries and processing. Workspace tests passed 427 default and 440 all-feature; formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete passed.
+
 
 On 2026-12-17, macOS arm64 with Rust 1.100.1, formatting, warning-denied all-feature/all-target Clippy and warning-denied all-feature rustdoc passed. Workspace tests passed 424 default and 437 all-feature. The serial example and these test suites passed:
 

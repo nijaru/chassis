@@ -147,6 +147,53 @@ fn context(mode: ProcessMode, frames: usize, points: &[ParameterEvent]) -> Proce
     )
 }
 
+#[test]
+fn nested_delays_report_the_observed_impulse_position() {
+    struct Outer<'a>(SerialChain<'a, f64>);
+    impl Processor for Outer<'_> {
+        fn latency(&self) -> LatencySamples {
+            self.0.latency().unwrap()
+        }
+        fn tail(&self) -> TailLength {
+            self.0.tail().unwrap()
+        }
+    }
+    let mut stages = [2, 3].map(|samples| {
+        let effect = BoundComponent::new(Delay(samples)).unwrap();
+        let mut instance = effect.instantiate();
+        instance
+            .activate(&effect, config(), DEFAULT_EFFECT_CONFIGURATION)
+            .unwrap();
+        instance
+    });
+    let mut outer = Outer(
+        SerialChain::new(
+            stages
+                .each_mut()
+                .map(|stage| stage as &mut dyn StereoStage<f64>),
+        )
+        .unwrap(),
+    );
+    let mut audio = [[0.0; 6]; 2];
+    audio[0][0] = 1.0;
+    let heap = HeapProbe::start();
+    assert_eq!(outer.latency(), LatencySamples::new(5));
+    assert_eq!(outer.tail(), TailLength::FiniteSamples(5));
+    let limit = outer.0.max_frames().get() as usize;
+    for start in (0..6).step_by(limit) {
+        let end = (start + limit).min(6);
+        let contexts = [(); 2].map(|()| context(ProcessMode::Realtime, end - start, &[]));
+        let mut block = audio.each_mut().map(|channel| &mut channel[start..end]);
+        outer
+            .0
+            .process(u32::try_from(end - start).unwrap(), &contexts, &mut block)
+            .unwrap();
+    }
+    assert_eq!(outer.tail(), TailLength::FiniteSamples(5));
+    heap.assert_empty();
+    assert_eq!(audio[0], [0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+}
+
 enum Stage {
     Gain(InstanceRuntime<Trim>),
     Delay(InstanceRuntime<DelayedGain>),
@@ -186,10 +233,6 @@ fn render_chain(mode: ProcessMode, blocks: &[usize]) -> [[f64; 16]; 2] {
         unreachable!()
     };
     let trim = first.schema().parameter_index("trim").unwrap();
-    let latency = delay.active_latency().unwrap().get() as usize;
-    let TailLength::FiniteSamples(tail) = delay.active_tail().unwrap() else {
-        panic!("needs a cutoff")
-    };
     let routes =
         ParameterRoutes::new([ParameterRoute::new(ParameterIndex::new(9), 0, trim)], 1).unwrap();
     let mut chain = SerialChain::with_routes(
@@ -202,6 +245,10 @@ fn render_chain(mode: ProcessMode, blocks: &[usize]) -> [[f64; 16]; 2] {
         None,
     )
     .unwrap();
+    let latency = chain.latency().unwrap().get() as usize;
+    let TailLength::FiniteSamples(tail) = chain.tail().unwrap() else {
+        panic!("needs a cutoff")
+    };
     let mut dry = DelayLines::new(latency);
     // 13 source frames, then silence. The last impulse must emerge on frame 15.
     let mut audio = [[0.0; 16]; 2];
