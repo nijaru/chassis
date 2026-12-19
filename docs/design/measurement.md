@@ -34,6 +34,12 @@ At 20 kHz and 44.1 kHz sampling, the ideal sinusoidal grid loss at 8× is about 
 
 `cargo test --release --locked -p chassis-dsp --test true_peak` checks [independently synthesized signals](../../crates/chassis-dsp/tests/true_peak.rs). Mono counterparts of [EBU Tech 3341](https://tech.ebu.ch/docs/tech/tech3341.pdf) cases 15–19 meet their −0.4/+0.2 dB tolerances. Selected high-frequency tones and short transients stay within 0.15 dB of analytic amplitudes or a direct 128× sinc reference. Tests also cover boundary impulses, lookahead, finalization, partitions, invalid input, channel isolation and heap activity. No official meter test suite was run. Workspace checks passed with 447 default and 463 all-feature tests, formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete.
 
+## Completed stream check
+
+A disposable 48 kHz stereo probe compared whole-buffer processing with every two-block split, including empty edge blocks. It tested 9, 33, 65 and 257 frames, before and after [cubic repair](repair.md) of one to four left-channel samples near the start, middle or end. A [linked compressor](dynamics.md) followed the edit. All 8,832 stereo comparisons matched bit for bit for output samples and per-channel peak, RMS and finalized true-peak estimates.
+
+Two equal high samples at the right-channel end exercised delayed estimates. Reading the running peak instead of calling `finish_and_reset()` missed a higher estimate in 14,524 of 17,664 channel comparisons. Finish once per completed signal, not per input block. This checks stream handling, not estimator accuracy. All 48 edits also affected later compressed output: test repair locality before stateful processing.
+
 ## Integrated loudness
 
 Sample peak, RMS and estimated true peak do not measure integrated loudness. Applications can feed a program meter directly with their chosen channels and range. Backend selection, handling a missing reading, normalization targets and output checks belong to the application. No loudness backend is required by this package.

@@ -1,9 +1,7 @@
-# Current task — standalone DSP consumer check
+# Current task — identify the next consumer blocker
 
-The [active milestone](roadmap.md#active-milestone--standalone-dsp-consumer-check) is an evaluation, not a request for another composition API. Can an offline caller verify a bounded PCM edit and measure its downstream effect using only the existing sample APIs?
+The [standalone DSP check](design/measurement.md#completed-stream-check) is complete. It required no SDK change. There is no outstanding implementation from that evaluation.
 
-Read [layer ownership](architecture.md#layers-and-packages), [repair](design/repair.md), [measurement](design/measurement.md) and the [alternate render evidence](design/composition.md#alternate-renders). Trace one actual consumer before writing code. Do not repeat the existing prefix-replay demonstration.
+For the [next change](roadmap.md#active-milestone--consumer-driven-fixes), trace a reported problem to a caller and reproduce it with public APIs and synthetic inputs. Establish what fails: numerical behavior, execution or lifecycle guarantees, or a deployment contract. Keep project decisions, file handling and application workflows with the consumer.
 
-- Check whether partitioning a stereo stream near an edit changes the measured peak, RMS or estimated true peak for the same completed signal. Compare with the corresponding full-buffer reference, including the end of the stream. Use disposable synthetic inputs and existing tests first.
-- Keep edit selection, channel policy, source identity, acceptance thresholds, reporting and file publication in the application. Do not add a comparison report, project model or backend integration to the SDK.
-- If the existing contracts suffice, close the evaluation without another wrapper or public example. If they fail, isolate a minimal numerical or streaming counterexample independent of the application and fix it with a regression test. Record only SDK-relevant evidence and choose further work from demonstrated consumer needs.
+If the existing SDK suffices, do not add a wrapper or invent a follow-up milestone. If there is no concrete blocker, ask which workload to prioritize. Otherwise record the failing case and acceptance check here before implementation.
