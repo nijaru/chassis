@@ -1,11 +1,11 @@
-# Current task — stateful DSP in a component
+# Current task — automation across render and streaming blocks
 
-Implement the [active milestone](roadmap.md#active-milestone--stateful-dsp-in-a-component) as a directly hosted example. A caller needs the same [linked stereo compressor](design/dynamics.md) on raw samples and inside a component with sample-timed wet/dry control. Prove the existing layers compose without adding a processor catalog or making standalone DSP depend on the runtime.
+Exercise the [active milestone](roadmap.md#active-milestone--automation-across-render-and-streaming-blocks) with a stateful insert under two scheduling models. A sequential renderer and a caller receiving irregular blocks must reproduce the same continuous automation without allocating on the processing path.
 
-Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md), [authoring](design/authoring-api.md), [parameter state](design/parameters-state.md) and [dependency policy](dependencies.md). Inspect the embedded gain example. Prefer an example-only or development dependency on the existing workspace kernel; preserve the production dependency boundaries.
+Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md), [parameters and state](design/parameters-state.md), [block delivery](design/composition.md#block-delivery) and the [embedded compressor](design/authoring-api.md#embedded-compressor). Compare `RenderBlock::ramp`, `examples/clap-conformance/dsp/examples/offline_edit.rs` and `tools/device-probe/src/lib.rs`. Check whether the existing API already serves both callers before changing it.
 
-- Prepare the fixed compressor at activation. Use one stable wet/dry parameter and existing event semantics. Keep compression history advancing at zero wet gain. Specify the sample where a control takes effect and the component's latency and tail behavior.
-- Compare output and completed control state with a standalone reference across varied partitions, asymmetrical transients, timed changes, short final blocks and reactivation. Include a negative control for freezing the wet path while dry. Verify reset clears history while retaining the intended control value.
-- Check callback heap activity separately from numerical correctness and document the work bound. Do not add coefficient automation, a plug-in export, general snapshot support or new runtime APIs without a demonstrated gap.
+- Verify a multi-block wet/dry ramp against an independent sample reference under `RenderPlan` and caller-scheduled blocks. Include one-frame blocks, an interior start and end, a transient while dry, short final blocks, and an omitted-anchor negative control. Compare completed parameter values as well as output.
+- If callers duplicate clipping logic, extract only the shared block-local projection. Keep curve choice, timeline ownership and scheduling outside it. Preserve plain and normalized semantics, integer bounds and allocation behavior. Trace existing public callers before changing a contract and migrate affected uses.
+- Run processing heap checks and applicable workspace and probe tests. Do not run live devices or claim new format qualification from Rust tests. Do not add a general sequencer or an automation document model.
 
-Record evidence in the owning design document, run applicable workspace checks and advance the roadmap and this file. This is not format qualification.
+Record the decision and evidence, then advance the roadmap and this file.

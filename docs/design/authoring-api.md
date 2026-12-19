@@ -62,6 +62,16 @@ The runnable [stereo gain example](../../crates/chassis-runtime/examples/embedde
 
 `BoundComponent::new` captures the schema and validates complete defaults once. Use `bound.instantiate()` to create an inactive runtime. Use the same binding for activation and complete or prepared-state loads. It can create multiple runtimes; an independent binding with an equal schema cannot take its place. Only the runtime and active processor need to move to audio. Set up ports and handle state off audio; pass borrowed event and buffer views into each block.
 
+### Embedded compressor
+
+Run `cargo run --locked -p chassis-runtime --example embedded_compressor`. This [direct host and component](../../crates/chassis-runtime/examples/embedded_compressor.rs) use the [standalone stereo compressor](dynamics.md) through a development dependency. Default production runtime builds still have no dependencies. Activation prepares one linked detector at the supplied rate and resolves the stable `mix` parameter. Unsupported compressor rates fail activation.
+
+A set at frame n affects that sample. The processor advances wet history even at zero mix, then linearly blends dry and wet amplitudes. It reads both channels before replacing either. The schema permits one stereo pair, and endpoint channel indices identify left and right regardless of traversal order. A successful block commits the final wet amount. Reset and reactivation clear gain history but retain the completed control. Release changes future gain without producing audio from silence, so both output tail and latency are zero.
+
+`cargo test --release --locked -p chassis-runtime --example embedded_compressor` compares 103 frames at block sizes 1, 17, 31 and 64 against standalone processing. Freezing the wet path gives different results at both dry-to-wet transitions. Tests also cover out-of-order split and paired buffers, state after every block, reset and reactivation. Heap probes cover event assembly and in-place processing, split/paired processing and reset. The example scans four scheduled changes per block; DSP uses one forward parameter cursor, one compressor step and two blends per frame, with no sample scratch. These checks do not establish callback deadline margins or plug-in conformance.
+
+Workspace checks passed with 457 default and 481 all-feature tests, formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete.
+
 ## Component schema authority
 
 `Component::schema()` is the sole component metadata authority. Audio ports, event ports, parameters, audio-I/O policy, and semantic state identity are one validated generation rather than separate trait methods that can drift.

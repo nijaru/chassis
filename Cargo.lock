@@ -104,6 +104,7 @@ dependencies = [
 name = "chassis-runtime"
 version = "0.0.0"
 dependencies = [
+ "chassis-dsp",
  "rtrb",
 ]
 
