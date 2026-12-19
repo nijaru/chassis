@@ -1,9 +1,11 @@
-# Current task — fixed merge without shared publication
+# Current task — serial chain reuse across resets
 
-The [active milestone](roadmap.md#active-milestone--fixed-merge-without-shared-publication) concerns a dependency boundary. `StereoMergePlan` supports embedded processing, reset and offline drain without exchanging any resources, but `composition::parallel` currently requires `shared-preparation` even for those callers.
+Evaluate the [active milestone](roadmap.md#active-milestone--serial-chain-reuse-across-resets) with two independent renders over the same prepared serial effects. Today the caller must drop the chain to reset its borrowed stages, then rebuild scratch and routing. Compare that reference with reusing the prepared path. Reset discards history; it is not a seek, a checkpoint or a return to initial parameter defaults.
 
-Read [architecture](architecture.md#realtime-and-failure-boundaries), [composition](design/composition.md), [runtime](design/runtime.md) and [runtime services](design/runtime-services.md). Trace the fixture in `crates/chassis-runtime/tests/support/linked_composition/live_latency.rs` and the fixed and publication tests in `tests/parallel_merge.rs` under that crate.
+Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md) and [composition](design/composition.md). Trace the sealed stage interface, lifecycle checks, route storage and poison guard in `crates/chassis-runtime/src/composition.rs`, plus serial, routing and realtime tests.
 
-- Expose fixed stereo plan execution in the default runtime. Keep shared delivery, tickets, replacement and retirement behind the existing feature. Preserve the allocation and ownership boundary for replacement; avoid duplicating the execution path.
-- Run fixed-plan coverage by default, including finite echo drain, failed activation and reset. Keep live adoption, stale return, failure and off-audio destruction tests under the feature. Check the default production dependency tree and both rustdoc configurations.
-- Record verification in the owning design document and advance the roadmap and this task file. Do not add a graph or general mixer API.
+- If reuse avoids reconstruction safely, expose an explicit caller-requested reset without changing active ownership or implicitly resetting on block boundaries. Preserve completed controls, routing, sample rate and latency. Refresh tail bounds from completed resets.
+- Verify delayed histories against a fresh reference with matching controls, including routed events and uneven blocks. Check heap activity separately. Bound work by the prepared path and stage reset contracts.
+- Reject failed paths. Distinguish preflight errors from a partial reset or hook panic; never advertise a partially reset chain as usable. Do not promise rollback or reactivate stages automatically.
+
+Record evidence and the decision in the owning design document, run applicable workspace checks and advance the roadmap and this task file.

@@ -1,19 +1,14 @@
 //! Parallel merge replacement with an off-thread, latency-changing edit.
 
 use std::{
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        mpsc::sync_channel,
-    },
+    sync::atomic::{AtomicUsize, Ordering},
     thread,
-    time::Duration,
 };
 
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
-    composition::parallel::{StereoMergeAudio, StereoMergeError, StereoMergePlan},
+    composition::parallel::{StereoMergeError, StereoMergePlan},
     parameters::ParameterValue,
-    prepared::PreparedReturn,
     runtime::{BoundComponent, LatencySamples, TailLength},
 };
 
@@ -21,7 +16,6 @@ use super::chain::{Delay, DelayedGain};
 use super::*;
 
 const BLOCK: usize = FRAMES as usize;
-const WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct Destruction {
@@ -258,9 +252,13 @@ fn merge_rejects_an_active_sidechain_runtime() {
     ));
 }
 
+#[cfg(feature = "shared-preparation")]
 #[test]
 #[allow(clippy::too_many_lines)]
 fn late_plan_keeps_old_alignment_then_both_branches_change_together() {
+    use chassis_runtime::{composition::parallel::StereoMergeAudio, prepared::PreparedReturn};
+    use std::{sync::mpsc::sync_channel, time::Duration};
+    const WAIT: Duration = Duration::from_secs(10);
     let destruction = Destruction::default();
     let control = thread::current().id();
     let initial = prepare(0, 1, 0.5, &destruction, control);

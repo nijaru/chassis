@@ -1,6 +1,7 @@
 //! Public stereo merge publication, rejection and dry-compensation checks.
 
-#![cfg(feature = "shared-preparation")]
+#[cfg(feature = "shared-preparation")]
+use chassis_runtime::{composition::parallel::StereoMergeAudio, prepared::PreparedReturn};
 
 #[path = "../../test-support/heap.rs"]
 mod heap;
@@ -13,11 +14,10 @@ use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
     automation::{ParameterEvent, ParameterEventValue, ParameterEvents},
     buffer::ChannelBuffer,
-    composition::parallel::{StereoMergeAudio, StereoMergeError, StereoMergePlan},
+    composition::parallel::{StereoMergeError, StereoMergePlan},
     parameters::{
         FloatParameter, ParameterDescriptor, ParameterIndex, ParameterStore, ParameterValue,
     },
-    prepared::PreparedReturn,
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
     runtime::{
         BoundComponent, Component, InstanceLifecycleError, LatencySamples, Process, ProcessError,
@@ -142,6 +142,7 @@ fn zero_latency_reset_preserves_completed_controls_and_plan_identity() {
         ParameterIndex::new(0),
         ParameterEventValue::Float(0.25),
     )];
+    let probe = heap::HeapProbe::start();
     plan.process(1, context(1, &change), &mut [[0.; 1]; 2])
         .unwrap();
     assert_eq!(plan.tail(), Ok(TailLength::Infinite));
@@ -151,9 +152,11 @@ fn zero_latency_reset_preserves_completed_controls_and_plan_identity() {
     assert_eq!(plan.latency(), LatencySamples::ZERO);
     let mut audio = [[1.], [-1.]];
     plan.process(1, context(1, &[]), &mut audio).unwrap();
+    probe.assert_empty();
     assert_bits(audio, [[1.25], [-1.25]]);
 }
 
+#[cfg(feature = "shared-preparation")]
 #[test]
 fn incompatible_and_stale_publications_preserve_the_live_plan() {
     let (mut merge, mut publisher) = StereoMergeAudio::connect(prepare(0, 0, 0.5, 8)).unwrap();
@@ -203,6 +206,7 @@ fn incompatible_and_stale_publications_preserve_the_live_plan() {
     assert!(publisher.take_return().is_some());
 }
 
+#[cfg(feature = "shared-preparation")]
 #[test]
 fn superseded_audio_handoff_returns_the_unadopted_plan() {
     let (mut merge, mut publisher) = StereoMergeAudio::connect(prepare(0, 0, 0.5, 8)).unwrap();
@@ -236,7 +240,7 @@ fn superseded_audio_handoff_returns_the_unadopted_plan() {
 
 #[test]
 fn wet_rejection_preserves_audio_and_dry_compensation_position() {
-    let (mut merge, _publisher) = StereoMergeAudio::connect(prepare(0, 2, 0.5, 4)).unwrap();
+    let mut merge = prepare(0, 2, 0.5, 4);
     let bad = [ParameterEvent::set(
         0,
         ParameterIndex::new(0),
@@ -262,6 +266,7 @@ fn wet_rejection_preserves_audio_and_dry_compensation_position() {
     ));
 }
 
+#[cfg(feature = "shared-preparation")]
 #[test]
 fn tail_reads_follow_adoption_even_when_the_new_block_is_rejected() {
     let (mut audio, mut publisher) = StereoMergeAudio::connect(prepare(0, 2, 0.5, 8)).unwrap();

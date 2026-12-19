@@ -6,7 +6,6 @@
 mod compensation;
 pub use compensation::{CompensationError, StereoCompensation};
 
-#[cfg(feature = "shared-preparation")]
 pub mod parallel;
 pub mod routing;
 
@@ -328,7 +327,6 @@ fn stereo_layout(resolved: &ResolvedAudioIoConfiguration) -> Option<StereoLayout
     })
 }
 
-#[cfg(feature = "shared-preparation")]
 fn stereo_endpoints(
     resolved: &ResolvedAudioIoConfiguration,
 ) -> Option<(AudioPortIndex, AudioPortIndex)> {

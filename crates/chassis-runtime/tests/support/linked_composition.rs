@@ -25,7 +25,6 @@ use super::HeapProbe;
 #[path = "linked_composition/chain.rs"]
 mod chain;
 
-#[cfg(feature = "shared-preparation")]
 #[path = "linked_composition/live_latency.rs"]
 mod live_latency;
 

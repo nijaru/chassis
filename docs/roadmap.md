@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — fixed merge without shared publication
+## Active milestone — serial chain reuse across resets
 
-The [current task](next-runtime-slice.md) is to let embedded and offline callers use a fixed stereo merge without enabling cross-thread publication. Keep the replacement endpoint optional.
+The [current task](next-runtime-slice.md) is to evaluate resetting a borrowed serial chain between independent renders without rebuilding routes and scratch. Preserve caller ownership and failure boundaries.
+
+## Completed milestone — fixed merge without shared publication
+
+[Fixed stereo merges](design/composition.md#parallel-stereo-merge) run in the default runtime. Only live replacement requires shared preparation.
 
 ## Completed milestone — parallel merge tail reporting
 
