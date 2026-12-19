@@ -52,7 +52,7 @@ The [authoring guide](docs/design/authoring-api.md) explains which work belongs 
 
 | Crate | Purpose |
 | --- | --- |
-| [chassis-dsp](crates/chassis-dsp) | Component-independent measurement and DSP foundations, including sample peak, RMS, [inter-sample peak estimation](docs/design/measurement.md#inter-sample-peak-estimate), fixed peaking EQ and compression. Optional [spectral analysis and reconstruction](docs/design/spectral.md) |
+| [chassis-dsp](crates/chassis-dsp) | Component-independent measurement and DSP foundations, including sample peak, RMS, [inter-sample peak estimation](docs/design/measurement.md#inter-sample-peak-estimate), fixed peaking EQ, compression and [short-gap interpolation](docs/design/repair.md). Optional [spectral analysis and reconstruction](docs/design/spectral.md) |
 | [chassis-runtime](crates/chassis-runtime) | Format-independent lifecycle, audio/event ports, process buffers, parameters, automation, state, and realtime communication contracts |
 | [chassis-clap](crates/chassis-clap) | CLAP deployment through Clack; mapped audio and coherent parameter/custom-state projection |
 | [clap-conformance](examples/clap-conformance) | One DSP library used in direct embedding and a CLAP export for parameter, automation, and state checks |

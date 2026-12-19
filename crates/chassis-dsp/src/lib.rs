@@ -8,5 +8,6 @@
 pub mod dynamics;
 pub mod eq;
 pub mod meter;
+pub mod repair;
 #[cfg(feature = "spectral")]
 pub mod spectral;

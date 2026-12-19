@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — short PCM gap repair
+## Active milestone — alternate renders through shared processing
 
-The [current task](next-runtime-slice.md) is to evaluate interpolation across a caller-selected short gap in PCM. Separate signal reconstruction from detection, editorial approval and downstream processing.
+The [current task](next-runtime-slice.md) is to compare an original mix with an alternate input through the same stateful bus settings. Verify which history can be reused without changing the reference render.
+
+## Completed milestone — short PCM gap repair
+
+[Four-point cubic interpolation](design/repair.md) reconstructs one to four caller-selected samples from finite neighbors. It can overshoot and cannot recover hidden transients. Detection, audition and approval stay outside the SDK.
 
 ## Completed milestone — automation across render and streaming blocks
 

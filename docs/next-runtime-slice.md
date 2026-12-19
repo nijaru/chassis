@@ -1,11 +1,11 @@
-# Current task — short PCM gap repair
+# Current task — alternate renders through shared processing
 
-Evaluate the [active milestone](roadmap.md#active-milestone--short-pcm-gap-repair) for restoring a caller-selected damaged interval and for reconstructing a short missing span of otherwise continuous PCM. The application identifies the gap and chooses whether to use the result. Do not add click detection, a repair workflow, a document model or a quality score.
+Exercise the [active milestone](roadmap.md#active-milestone--alternate-renders-through-shared-processing) with a caller comparing two input versions under identical downstream settings. One use is auditioning a [local PCM repair](design/repair.md); another is rendering a mix with one source excluded. Keep version identity, routing, audition, level matching and choice of edit in the caller.
 
-Read [DSP and analysis](architecture.md#dsp-and-analysis), [dependency policy](dependencies.md) and [licensing](licensing.md). Compare established short-gap methods against a simple linear baseline before committing to an algorithm. Decide whether a standalone reusable kernel is warranted. Keep the known-good context distinct from the half-open write interval and define failure behavior for insufficient context, invalid values and unsupported lengths.
+Read [stateful preview checkpoints](design/composition.md#stateful-preview-checkpoints) and the [compressor contract](design/dynamics.md). Use the existing sample kernels and caller-owned buffers before proposing new APIs.
 
-- Withhold known samples from constant, sloped, tonal and transient signals. Compare reconstructed samples and boundary discontinuities against the original and the baseline. Include a counterexample where reconstruction is unreliable. Do not equate synthetic error metrics with listening quality.
-- Verify independence from the corrupted samples, unchanged bits outside the write interval, channel isolation, deterministic results and no partial writes on rejection. Distinguish local PCM edits from subsequent stateful processing, which may change later output.
-- Implement only if evidence supports a small general-purpose contract. Otherwise document why direct application logic or an existing library is preferable. Keep selection, audition and acceptance out of the SDK.
+- Compare independently rendered original and alternate mixes through a linked stereo compressor. Prove why subtracting a stem after nonlinear processing does not reproduce a render without it. Include a linear control where subtraction does work.
+- Share only demonstrably identical prefix history, clone it before the first changed input, and compare both branches with full fresh renders under different block schedules. If a source is excluded from the beginning, do not borrow downstream history accumulated with it present.
+- Check local input write boundaries separately from downstream differences during release. Preserve original inputs and repeat comparisons in either order. Keep this an execution example unless a concrete reusable gap emerges; no mixer, document model, automatic detector or generic runtime snapshots.
 
-Record the decision and checks in the owning design document and advance the roadmap and this file.
+Record evidence in the owning design document, run applicable checks, and advance the roadmap and this file.
