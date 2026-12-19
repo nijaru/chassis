@@ -18,6 +18,19 @@ Choose a power-of-two length `N` from 2 through 65,536 and let `H = N/2`. Frame 
 
 Setup allocates plans, the window, input history, bins, FFT scratch and (for synthesis) one overlap. Forward and inverse reuse the same bins and scratch. Storage does not grow with selection duration. Callbacks borrow slices synchronously. Reset or discard the plan if a visitor unwinds. Neither callback deadlines nor realtime safety have been qualified. See [backend review](../dependencies.md#optional-spectral-backend).
 
+## Bounded previews
+
+The [preview example](../../crates/chassis-dsp/examples/spectral_preview.rs) applies attenuation based on the original frame number. For a nonempty selection `[a,b)`, let `p = floor(a/H)` and `q = floor((b−1)/H)`. Output hop k combines frames k and k+1, which together read hops k−1 through k+1. The smallest whole-hop input covering all required windows is therefore:
+
+```text
+start = max(0, (p−1)H)
+end   = min(source_length, (q+2)H)
+```
+
+Start the visitor at frame `start/H`, finish the transform, then keep local output `[a−start,b−start)`. The artificial outer overlaps cannot affect that crop. Empty selections need no input. At most two additional hops beyond the intersected output hops are read, regardless of source duration. This only works for edits that depend on each frame and its absolute coordinates. A stateful edit or earlier IIR stage needs its own history or replay.
+
+Run `cargo run --locked -p chassis-dsp --features spectral --example spectral_preview`. With H=32 the selection `[391,478)` needs only `[352,512)`. Five partitions match the full crop exactly. Omitting either neighboring transient, restarting frame numbering or transforming the isolated selection changes the result. Tests also compare every interval of short sources and verify constant span length after shifting the selection by up to one million hops. Release example tests and workspace checks passed (454 default, 478 all-feature tests, formatting, Clippy, rustdoc, cargo-deny and cargo-machete).
+
 ## Evidence
 
 `cargo test --release --locked -p chassis-dsp --features spectral --test spectral` runs the [numerical checks](../../crates/chassis-dsp/tests/spectral.rs). Independent [SciPy ShortTimeFFT](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.ShortTimeFFT.html) 1.18.1 with the same sine window, `phase_shift=None`, `N=64` and `H=32` produced matching complex bin 3 across five frames of `cos(0.37 n)` for 97 samples (absolute tolerance `1e−12`). SciPy inversion at lengths 32, 33, 64 and 97 had maximum sample error below `5e−16`.

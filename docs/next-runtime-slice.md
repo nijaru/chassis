@@ -1,10 +1,15 @@
-# Current task — spectral preview equivalence
+# Current task — mixed-rate source alignment
 
-Exercise the [active milestone](roadmap.md#active-milestone--spectral-preview-equivalence) with a caller-owned example using the optional [spectral contract](design/spectral.md). A user previews a short region of a longer processed signal. Replaying the entire signal is a reference, not the desired cost for this finite-support edit.
+Evaluate the [active milestone](roadmap.md#active-milestone--mixed-rate-source-alignment) for a caller rendering 44.1 and 48 kHz PCM into one 48 kHz stream. The [alignment example](../crates/chassis-runtime/examples/aligned_inputs.rs) already covers sources at a common rate. Determine what additional reusable timing or conversion work is actually missing. Keep file decoding, clip placement, summing, selection and playback policy in applications.
 
-- Apply a deterministic time-varying bin attenuation keyed to the original frame grid. Use a source with transients just outside the requested interval. Keep mask semantics and selection ownership in the example.
-- Derive the smallest hop-aligned source span sufficient for those output samples, including lookbehind and lookahead. Retain absolute frame identity, clip reads at source boundaries and crop output exactly. Only claim bounded context for frame-local edits, not an arbitrary stateful visitor.
-- Compare to a full render for off-grid, empty, first, last, single-sample and partial-hop intervals under varied input partitions. Include a negative control showing why transforming a cold selection is wrong. Verify bounded input work as source duration grows.
-- Prefer existing APIs. Only extract reusable arithmetic if the example exposes a real execution contract. Do not add a timeline, edit document, file backend or mask format.
+## Establish a reference
 
-Record evidence in the spectral contract, run applicable workspace checks and advance the roadmap and this file.
+Read [DSP and analysis](architecture.md#dsp-and-analysis), [composition](design/composition.md), [dependency policy](dependencies.md) and [licensing](licensing.md). Compare established rate conversion libraries and an independent reference. Do not write a general resampler or adopt a dependency merely to wrap it. Consider both distribution models, optionality, platform support and offline resource costs.
+
+## Verify alignment
+
+- Define the source-to-output time origin, output frame count and rounding, backend delay compensation, end padding and cropping. Keep conversion delay distinct from downstream processor latency. Do not infer variable-speed or time-stretch support.
+- Check known impulses at shared physical times and off-grid positions, passband tones, silence, empty and short sources, uneven partitions and final partial blocks. Compare an overlap preview to a full-render crop with equivalent history. Include a negative control for uncorrected timing.
+- If existing libraries and caller scheduling suffice, document the direct path and evidence. Only implement SDK code if a reusable contract is missing. Do not introduce a project timeline, graph, device backend or realtime claim.
+
+Record the decision and checks in the owning design document, then advance the roadmap and this file.

@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — spectral preview equivalence
+## Active milestone — mixed-rate source alignment
 
-The [current task](next-runtime-slice.md) is to verify a bounded preview of a spectral edit against a full render. Keep selection and edit policy in the caller.
+The [current task](next-runtime-slice.md) is to evaluate how a caller aligns independently converted PCM sources before shared processing. Separate sample-rate conversion and its timing from application placement, playback choices and mixing.
+
+## Completed milestone — spectral preview equivalence
+
+The [bounded preview example](design/spectral.md#bounded-previews) matches full-render crops for frame-local edits. It uses the existing transform without moving source selection or mask policy into the SDK.
 
 ## Completed milestone — spectral reconstruction
 

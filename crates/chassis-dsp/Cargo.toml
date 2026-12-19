@@ -13,5 +13,10 @@ spectral = ["dep:rustfft"]
 [dependencies]
 rustfft = { version = "=6.4.1", optional = true, default-features = false }
 
+[[example]]
+name = "spectral_preview"
+test = true
+required-features = ["spectral"]
+
 [lints]
 workspace = true
