@@ -1,24 +1,27 @@
-# Current task — sequential rendering
+# Current task — prepared execution timing
 
-Implement [step 4 of composition and rendering](roadmap.md#active-milestone--composition-and-rendering). Serial chains and parallel merges now process caller-owned blocks with setup-prepared routes. Callers still translate source positions into block-local offsets, choose latency trimming and tail limits, and decide how many silent blocks drain a tail.
+Implement [step 4a](roadmap.md#active-milestone--composition-and-rendering) before writing the render driver. A scheduler or outer processor borrowing a `SerialChain` cannot inspect the stages to learn their current tails. Do not require it to drop and rebuild the chain, retain a second copy of the topology or run a silent probe block.
 
-## Start from the working callers
+## Deliver one observable contract
 
-Read the [composition contract](design/composition.md), [runtime processing](design/runtime.md), and the [offline edit example](../examples/clap-conformance/dsp/examples/offline_edit.rs). Trace how callers currently partition a source range, supply block-relative events, preserve final state, and handle delayed output.
+Read [prepared timing](design/composition.md#prepared-timing), [runtime processing](design/runtime.md) and the existing `InstanceRuntime` configuration, `active_latency()` and `active_tail()` accessors. Trace one direct caller and one chain with two independently activated stages.
 
-## Implement and verify
+- Expose the chain's accepted rate, frame ceiling, fixed latency and current conservative tail through the public API. Reuse completed runtime snapshots. Keep fixed facts separate from changing bounds; define overflow and poisoned-chain behavior. Do not add a second processor trait or require a renderer.
+- Exercise the API from a scheduler that chooses its own block sizes and an outer processor that needs to report timing. Check unequal maxima, two delayed stages, zero, finite and infinite tails, a control that changes a tail after processing, preflight rejection and stage failure. Verify queries neither advance history nor allocate or reclaim on the callback.
+- Keep existing manual contexts, prepared routes and direct single-instance processing usable. Leave the replaceable merge's publication and reclamation protocol alone.
 
-- Add an optional sequential render driver over one active instance and a prepared serial chain without requiring a device, wall clock or host. The caller owns the source and output buffers, render range, latency-trimming policy, cancellation and tail cutoff. Keep callback streaming and composition API behavior unchanged.
-- Translate source positions into block-local offsets for routed controls/notes, preserve final base and routed state, and accept arbitrary legal block partitions including a short final block. Do not invent history on seek or random access; keep that caller policy explicit.
-- Handle output latency distinctly from tail: allow latency trimming or reporting without adding latency again to already delayed output. Drain only within caller bounds and return a non-success status for cancellation or an unbounded tail rather than looping forever. Release prepared resources without allocating or destroying them on a simulated callback path.
-- Exercise offline and callback-mode equivalence on the existing bit-exact chain/merge fixtures and routing tests. Include cancellation, zero/short blocks, bounded infinite-tail refusal, exact final state and representative callback bounds.
-
-Reproduce the current references:
+Run the workspace checks and these focused references:
 
 ```sh
-cargo run --locked -p chassis-conformance-dsp --example offline_edit
-cargo test --locked -p chassis-runtime --all-features --test realtime_alloc linked_composition
+cargo test --locked -p chassis-runtime --test serial_chain
 cargo test --locked -p chassis-runtime --test routing
+cargo test --locked -p chassis-runtime --all-features --test realtime_alloc linked_composition
 ```
 
-**Done when** a working caller uses the public render driver instead of writing its own block loop, partition, position, latency and tail bookkeeping; equivalent schedules and final state are checked; bounded cancellation and infinite-tail behavior are explicit; and callback/reclamation bounds are verified. Record the public contract and exact checks in [composition](design/composition.md), then advance this file to the next roadmap milestone. Keep media decoding, devices, editable timelines, transport policy and plug-in hosting out of this slice.
+**Stop** when callers can inspect timing without reaching into stages and the checks pass. Record the public behavior and evidence in [composition](design/composition.md), mark 4a complete and advance this file to 4b.
+
+## Next — sequential buffer rendering (4b)
+
+Use one instance and a prepared chain with caller-owned buffers, range, history, transport and policies. Replace a caller's block loop. Start with `cargo run --locked -p chassis-conformance-dsp --example offline_edit` and its tests, including the missing-anchor negative control. Follow [block delivery](design/composition.md#block-delivery).
+
+Compare audio, output positions, valid frame counts and final state across legal partitions, zero and short blocks, boundary notes, crossing ramps and routed controls. With equivalent history, compare a preview against a crop of compensated full output. Test cancellation, finite cutoff and infinite-tail refusal. Retain separate realtime and reclamation checks. No file, device, editable timeline, random seek, graph scheduler or host is needed.

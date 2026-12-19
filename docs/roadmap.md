@@ -10,16 +10,17 @@ The pre-alpha [composition paths](design/composition.md) provide reusable serial
 
 ## Active milestone — composition and rendering
 
-Steps 1–3 are implemented. Step 4 is the [current task](next-runtime-slice.md). Each step should leave a usable public path and a reference check for the next step.
+Steps 1–3 are implemented. Step 4 starts with [prepared timing](next-runtime-slice.md), then uses it for sequential rendering. Each step should leave a usable public path and a reference check for the next step.
 
 | Step | What the SDK should do | How to tell it works |
 | --- | --- | --- |
 | 1. Serial processing — done | Prepare a chain at setup and run it on caller-owned blocks. Keep each instance’s state and history separate. | [`SerialChain`](design/composition.md) is used by the chain fixture and example. Offline and callback callers share routing code; timed edits, short blocks and no callback allocation are checked. |
 | 2. Parallel paths — done | Split and merge audio, compensate unequal latency and prepare replacements off the callback. | [`StereoMergePlan`](design/composition.md#parallel-stereo-merge) swaps matched branches and compensation atomically. Impulses, stale and failed publications, two post-switch blocks, callback allocation and off-audio retirement are checked. |
 | 3. Native note and control routing — done | Route timed controls to repeated instances and native note events from a source to an instrument. Exercise a sidechain before generalizing port routing. | [`ParameterRoutes`](design/composition.md#control-note-and-sidechain-routes) isolate repeated instances; [`RoutedInstance`](design/composition.md#control-note-and-sidechain-routes) preserves note identity, offsets, ordering and sink bounds; explicit sidechain routing is validated. MIDI remains native runtime input. |
-| 4. Sequential rendering — next | Drive one instance or a prepared chain from buffers. Translate positions, handle the last block and drain according to caller limits. | Equivalent block partitions produce the expected audio, length and final state. Cover latency trimming, cancellation and bounded handling of infinite tails without a device or wall clock. |
+| 4a. Prepared timing — next | Let a scheduler inspect an active instance or borrowed chain without owning its stages. | Verify rate, frame ceiling, summed latency and changing tail bounds without processing or releasing the chain. |
+| 4b. Sequential rendering | Drive one instance or a prepared chain from buffers. Translate positions, handle the last block and drain according to caller limits. | Equivalent block partitions produce the expected audio, length and final state. Cover latency trimming, cancellation and bounded handling of infinite tails without a device or wall clock. |
 
-**Milestone exit:** an application can render and stream the same processing description with independent instances, without duplicating routing or compensation. Demonstrate this through public APIs. Verify callback work and reclamation separately from offline correctness. Keep timeline, edit history, transport policy and render choices with the caller.
+**Milestone exit:** an application can render and stream the same processing description with independent instances, without duplicating routing or compensation. Demonstrate this through public APIs. Verify callback work and reclamation separately from offline correctness. Keep timeline, edit history, transport policy and render choices with the caller. Check both a DAW-style caller that owns scheduling and a plug-in that embeds processing without the renderer. Use small public-API fixtures, not a DAW implementation or another format adapter.
 
 ## Supporting work and later milestones
 
@@ -31,7 +32,7 @@ Check numerical accuracy against an independent reference and document setup, al
 
 ### Audio applications
 
-Build on buffer rendering for optional file decoding and encoding. Exercise streaming on a real device with rate changes, underruns, recovery and teardown. Keep third-party hosting separate from plug-in export. Decide which integration to implement first from a concrete application workflow; none is required for the active milestone.
+Possible integrations include file decoding and encoding, third-party plug-in hosting, and device streaming with rate changes, underruns, recovery and teardown. For a DAW workload, first identify where scheduling independent sources or aligning paths requires duplicated execution logic. Do not assume a built-in graph or a particular mixer layout. Keep third-party hosting separate from plug-in export. Decide which integration to implement first from a concrete application workflow; none is required for the active milestone.
 
 ### Plug-in deployment
 

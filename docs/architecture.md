@@ -4,6 +4,13 @@
 
 Chassis is a modular Rust audio SDK. Developers should be able to write DSP, run it in applications, or deploy it as plug-ins. A meter should work on a slice of samples. An effect should run in an offline tool or a host. A larger application should be able to use either without adopting a Chassis project model, event loop, or global engine.
 
+Use two opposite integration tests for changes to execution:
+
+- **DAW:** the application can schedule independent instances, supply audio, automation, events and transport, and use reported timing to align paths in its own mixer. It owns the session, musical time map, routing edits, scheduling and history on seek. It can use prepared subchains without surrendering control of the rest of the graph.
+- **Plug-in:** a single processor can be exported directly. A product can also use a prepared chain internally and report its timing through the outer processor. Neither case requires a project, audio device, file access or offline driver. The format adapter translates host calls; the product chooses its sound and exposed controls.
+
+These are design requirements, not claims of a complete DAW engine or support for loading third-party plug-ins. Keep standalone sample processing usable without either integration. Applications own musical interpretation, media catalogs and command or agent interfaces.
+
 The [qualified baseline](design/sdk-baseline.md) covers the component runtime and CLAP export. Independent [measurements](design/measurement.md) are available outside that baseline. Pre-alpha [composition paths](design/composition.md) now run runtime instances serially or as a parallel merge, with setup-prepared control, note and sidechain routes, without imposing a graph, device or render timeline. The layers below describe where capabilities belong, not what has shipped or what to build next. See the [roadmap](roadmap.md) for priorities.
 
 ## Layers and packages
@@ -27,6 +34,8 @@ A shared facility needs a defined numerical and resource contract. For example, 
 ### Composition and execution
 
 Separate editable intent from prepared execution. The application owns track and clip identities, edits, undo and the source timeline. Composition resolves connections against accepted ports and activations, prepares routing, scratch and compensation off the callback, and executes ordinary processors. Two uses of the same component need distinct instance identities and histories. A saved component preset is neither a routing document nor a checkpoint of a running plan.
+
+Keep block execution independent of the driver. A prepared path should expose the limits and timing it alone can observe; a caller should not need to reconstruct its topology to schedule it. Reuse [composition contracts](design/composition.md#execution-boundary) across drivers, not a required graph representation. An offline driver must not become the only way to use automation or compensation.
 
 Serial composition runs active stereo instances in order over prepared disjoint scratch and leaves each instance owned by the caller. The [parallel stereo merge](design/composition.md#parallel-stereo-merge) implements bounded two-branch replacement with matched dry compensation and off-audio retirement. For a parallel dry/wet merge, align the faster branch to the slower one. If reactivation changes latency, prepare the replacement and matching compensation together. A failed preparation leaves the old plan usable; a successful switch must not mix new latency with old compensation. Retire displaced resources off audio. State explicitly whether histories reset, transfer or overlap. The [live merge fixture](design/validation.md#live-parallel-merge-in-a-direct-embedding) demonstrates a reset, not a gapless graph edit.
 
