@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — mixed-rate source alignment
+## Active milestone — stateful preview checkpoints
 
-The [current task](next-runtime-slice.md) is to evaluate how a caller aligns independently converted PCM sources before shared processing. Separate sample-rate conversion and its timing from application placement, playback choices and mixing.
+The [current task](next-runtime-slice.md) is to verify that restoring independent DSP histories shortens preview replay without changing the mix. Keep checkpoint storage and invalidation in the caller.
+
+## Completed evaluation — mixed-rate source alignment
+
+[Fixed-ratio conversion](design/rate-conversion.md) can remain in the application. An impulse sweep identified a block-size-dependent timing discrepancy and verified an aligned 44.1 → 48 kHz configuration.
 
 ## Completed milestone — spectral preview equivalence
 

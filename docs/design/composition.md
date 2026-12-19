@@ -62,6 +62,8 @@ Reuse ordinary processing for input and silent drain. Report consumed input, pre
 
 ## Independent callers
 
+For [mixed-rate sources](rate-conversion.md), the caller supplies converted PCM and accounts for converter delay once before applying processor timing. The runtime does not change sample rates.
+
 The [aligned inputs example](../../crates/chassis-runtime/examples/aligned_inputs.rs) places two PCM sources on a common frame clock. A one-frame processor followed by two frames of compensation aligns with a three-frame processor. Gain changes apply before delay. The same adapter runs under `RenderPlan` and three-frame streaming calls, including a call crossing the source end. Only the caller knows placement, summing and the preview selection. This proves fixed-delay alignment, not a policy for arbitrary tails or changing latencies.
 
 The [embedded processor fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs) owns a fixed `StereoMergePlan` inside a runtime activation. It reports the known pure-delay tail and forwards stereo blocks and reset without using the renderer or replacement endpoints.
