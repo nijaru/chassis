@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — integrated loudness
+## Active milestone — fixed compressor
 
-The [current task](next-runtime-slice.md) is to evaluate a reusable integrated loudness measurement for mono and stereo PCM. Establish a reference and decide whether to integrate an existing implementation before adding code. Applications own targets and gain or limiting policy.
+The [current task](next-runtime-slice.md) is a standalone compressor for mono and linked stereo streams. Verify gain behavior and history across preview boundaries without adding a mastering workflow.
+
+## Completed evaluation — integrated loudness
+
+[Direct use of an established meter](design/measurement.md#integrated-loudness) covers completed mono and stereo programs. No SDK dependency or wrapper is required.
 
 ## Completed milestone — inter-sample peak measurement
 

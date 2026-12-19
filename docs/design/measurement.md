@@ -32,6 +32,36 @@ At 20 kHz and 44.1 kHz sampling, the ideal sinusoidal grid loss at 8× is about 
 
 `cargo test --release --locked -p chassis-dsp --test true_peak` checks [independently synthesized signals](../../crates/chassis-dsp/tests/true_peak.rs). Mono counterparts of [EBU Tech 3341](https://tech.ebu.ch/docs/tech/tech3341.pdf) cases 15–19 meet their −0.4/+0.2 dB tolerances. Selected high-frequency tones and short transients stay within 0.15 dB of analytic amplitudes or a direct 128× sinc reference. Tests also cover boundary impulses, lookahead, finalization, partitions, invalid input, channel isolation and heap activity. No official meter test suite was run. Workspace checks passed with 447 default and 463 all-feature tests, formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete.
 
+## Integrated loudness
+
+For completed mono and stereo programs, use [ebur128 0.1.11](https://docs.rs/ebur128/0.1.11/ebur128/struct.EbuR128.html) directly in the application. Its streaming input, per-program history and final query already match both headless rendering and workstation analysis. Chassis adds no dependency or duplicate interface. Revisit this if multiple callers need a shared contract the library cannot provide.
+
+### Input and result
+
+- Construct one `EbuR128` per program with the actual channel count, sample rate and `Mode::I`. Feed consecutive complete interleaved frames with `add_frames_f32` or `add_frames_f64`. Reject non-finite input before processing and propagate backend errors. Do not normalize, pad or reset between blocks.
+- Query `loudness_global()` after the last frame. Keep negative infinity separate from finite LUFS: it means no qualifying block, not a −70 LUFS measurement. Silence, below-gate material and programs shorter than 400 ms have no measurable integrated loudness. A caller can use duration to distinguish short input. Do not compute a gain from a missing result.
+- [BS.1770-5, Annex 1](https://www.itu.int/rec/R-REC-BS.1770/en) applies K-weighting (shelf then high-pass) independently per channel. Sum the mean squares with unit weights for mono or left/right. Duplicating mono into stereo adds about 3.01 LU; do not duplicate unless that is the intended program. Use complete 400 ms blocks every 100 ms. Apply the −70 LUFS absolute gate, then also gate at 10 LU below the loudness of the absolute-gated mean energy. Average retained energies, not decibel readings. Ignore incomplete trailing blocks.
+- This is an offline recommendation. Ordinary integrated mode retains block energies (up to ten more per second); ingestion can allocate and the final query scans history. Histogram mode trades precision for bounded history and was not tested. Neither callback suitability nor certification is claimed.
+
+### Evaluation
+
+A disposable Rust driver generated 1 kHz f64 sine waves at 44.1, 48 and 96 kHz with per-channel peak `10^(dBFS/20)`. One submission and chunks of 997 frames including the remainder agreed within 1e−9 LU or both returned negative infinity. At 48 kHz, FFmpeg 9.1's `ebur128` filter read the same raw f64le samples with the appropriate channel count. Results below are LUFS, stereo with identical channels unless noted.
+
+| Input | Rust | FFmpeg |
+| --- | ---: | ---: |
+| 3 s at −23 dBFS, mono | −26.004 | −26.0 |
+| 3 s at −23 dBFS | −22.993 | −23.0 |
+| 10 s at −36 dBFS alone | −35.993 | −36.0 |
+| 10 s at −23 then 10 s at −36 dBFS | −23.056 | −23.1 |
+| 10 s at −23 then 10 s at −30 dBFS | −25.213 | −25.2 |
+| 10/60/10 s at −36/−23/−36 dBFS | −23.014 | −23.0 |
+| 400 ms at −23 dBFS, with or without another 4,799 frames at 0 dBFS | −22.994 | −23.0 |
+| One frame short of 400 ms, or 1 s at −1000 dBFS | −∞ | −70.0 |
+
+The −36 dBFS passage qualifies alone but its steady blocks fall below the relative gate after the louder passage. The −30 dBFS passage remains included. The 80 s sequence met [EBU Tech 3341](https://tech.ebu.ch/docs/tech/tech3341.pdf) case 3's −23 ±0.1 LUFS at all three rates. These checks do not cover surround layouts, arbitrary rates or the full EBU suite.
+
+The screened Rust crate is MIT; the test build resolved bitflags 1.3.2, dasp_frame and dasp_sample 0.11.0 and smallvec 1.16.7 under MIT or Apache-2.0 terms. These permit both distribution models with applicable notices. The crate includes unsafe platform code (including x86 floating-point environment handling); this was not a safety audit. FFmpeg was an external reference only. Neither backend is distributed by Chassis.
+
 ## RMS
 
 `chassis_dsp::meter::rms` measures one block; `RmsMeter` accumulates across blocks with no allocation.

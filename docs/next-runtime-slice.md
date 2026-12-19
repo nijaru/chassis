@@ -1,15 +1,15 @@
-# Current task — integrated loudness
+# Current task — fixed compressor
 
-Evaluate [integrated loudness](roadmap.md#active-milestone--integrated-loudness) for a completed mono or stereo PCM program. A render caller needs a program-level measurement alongside [inter-sample peak](design/measurement.md#inter-sample-peak-estimate); it decides how to apply gain or a ceiling. Keep targets, file operations, preview policy and publication outside the SDK.
+Implement the [active milestone](roadmap.md#active-milestone--fixed-compressor) in `chassis-dsp`. A render processes independent sources before summing; a stereo insert must preserve the image when a transient hits only one side. Both need continuous gain history across arbitrary blocks.
 
-## Establish a reference and choose an implementation
+## Define the signal path
 
-- Read [DSP and analysis](architecture.md#dsp-and-analysis), [dependency policy](dependencies.md) and [licensing](licensing.md). Check current ITU-R BS.1770 and EBU Tech 3341 integrated loudness guidance and reference material.
-- Review established implementations before choosing a backend. Account for both distribution models, safety, dependency isolation, supported rates and layouts, gating accuracy and memory growth. Do not require a loudness backend for existing kernels or wrap a library solely to rename it.
-- Define channel weights, K-weighting, gating blocks and overlap, absolute and relative gates, silence, non-finite samples, short programs and incomplete final blocks. Separate offline storage and finalization from any claimed callback bounds.
+Read [DSP and analysis](architecture.md#dsp-and-analysis), [fixed EQ](design/equalization.md), [dependencies](dependencies.md) and [licensing](licensing.md). Compare established compressor designs before choosing a simple fixed feed-forward peak detector and gain law. Specify threshold units, ratio, knee, attack and release convention, channel linking, initialization, supported settings, latency and finite-input assumptions. Keep channel history independent except for an explicitly shared stereo gain.
 
-## Verify the decision
+## Verify the smallest useful path
 
-Compare independently generated reference cases against an established meter. Include mono versus dual mono, a loud passage followed by a quiet passage that changes the gate decision, silence, and equivalent arbitrary partitions. If a shared path is justified and rights are clear, implement and test the smallest reusable contract. Otherwise record the concrete blocker or why a direct consumer dependency is better. Do not add normalization, compression, a limiter or a complete broadcast meter.
+- Compare steady levels and time-dependent gain against independently calculated expectations. Include silence, unity ratio, threshold crossings, an asymmetric stereo transient, reset, arbitrary partitions and allocation checks.
+- Put a loud transient immediately before a preview. Verify that replaying history reproduces the full render crop and cold processing does not. Applications own selection, replay scheduling, gain targets and reports.
+- Keep automation, lookahead limiting, automatic makeup, presets, sidechain routing and component wrappers out of this slice. Do not promise peak containment from a compressor.
 
-Record the evidence in the measurement contract, run applicable workspace checks, then advance the roadmap and this file.
+Document the signal contract and evidence, run applicable workspace checks and advance the roadmap and this file.
