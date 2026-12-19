@@ -127,6 +127,13 @@ impl<P: Processor, S> StereoMergePlan<P, S> {
         self.dry.delay()
     }
 
+    /// Read the wet runtime's cached restart request without calling DSP.
+    /// Reset preserves the request. A failed activation reports false.
+    #[must_use]
+    pub fn restart_requested(&self) -> bool {
+        self.wet.restart_requested()
+    }
+
     /// Return the larger of the completed wet tail and the dry delay.
     /// This bound includes latency and is not a countdown.
     ///

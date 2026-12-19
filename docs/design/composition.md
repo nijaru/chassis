@@ -12,7 +12,7 @@ Only an explicit `SerialChain::reset()` resets the borrowed instances. It visits
 
 Exclusive borrows keep the checked activations under chain control. A poisoned chain rejects reset before touching any stage. A reset error or unwind stops the pass and poisons the chain: earlier stages stay reset, later stages remain untouched and a panicking hook ends the affected activation. Drop the chain and inspect the individual instances before recovery.
 
-The chain never reactivates instances; callers inspect `restart_requested` on the borrowed instances after dropping it. Callers can inspect [prepared timing](#prepared-timing) while the chain holds the stage borrows.
+While holding the stage borrows the chain exposes [prepared timing](#prepared-timing) and `SerialChain::restart_requested()`. The latter checks at most one cached runtime flag per stage and stops on the first request. It includes requests from frozen controls. A poisoned chain reports false even if an earlier stage completed a request. Drop the chain to inspect or reactivate individual instances.
 
 A chain-level shape error leaves histories unchanged and the chain usable. Once a stage runs, any admission or DSP error may follow earlier stage advancement, so the chain poisons itself and leaves caller audio unchanged. Drop it rather than retrying or assuming rollback. Panics propagate after the runtime marks that stage activation failed.
 
@@ -31,6 +31,10 @@ Process after the path, leaving source placement and automation unchanged. `proc
 The default runtime supplies a fixed dry/wet merge in [composition::parallel](../../crates/chassis-runtime/src/composition/parallel.rs). No publisher, delivery slot or queue dependency is needed. A `StereoMergePlan` owns one active main stereo wet instance, fixed scratch and dry delay storage matching that activation's latency snapshot. Its input feeds both branches and its output sums processed wet with compensated dry audio. The dry branch uses `StereoCompensation` from zero to the wet latency. Only after wet success does the merge advance the dry ring, summing into wet scratch before copying the result back. This needs one stereo scratch buffer, not a second dry copy.
 
 Both `StereoMergePlan::tail()` and `StereoMergeAudio::tail()` report the larger of the completed wet tail and the dry delay. An infinite wet tail dominates. This snapshot includes compensation; it is neither a sum nor a countdown. A failed or inactive wet activation returns its lifecycle error instead of a stale bound. Reading the live endpoint never adopts a plan. After adoption even a rejected block leaves the new plan’s timing visible if its wet activation remains usable.
+
+Forward `StereoMergePlan::restart_requested()` from an enclosing processor to report a wet restart request. Like the serial query, this reads runtime state without calling product hooks. Reset preserves a latched request; a failed activation reports false. These flags do not indicate processing success. Check process results separately.
+
+`StereoMergeAudio::restart_requested()` reads only the live plan in constant time. Pending and stale plans have no effect. Adoption switches the query to the replacement even if block validation then fails. This does not revoke a request already latched by an enclosing runtime or change that runtime’s activation latency. The caller owns restart scheduling.
 
 The `shared-preparation` feature adds [live replacement](../../crates/chassis-runtime/src/composition/parallel/shared.rs) around the same boxed plan and execution path. A replacement may change latency or tail but must preserve the wet activation's complete `ProcessConfig` and stereo profile. `StereoMergePublisher` issues explicit revision tickets and queues at most one complete plan. Publication is bounded and reuses the [prepared-resource protocol](../../crates/chassis-runtime/src/prepared/shared.rs), including its ticket gate and `PreparedReturn` ownership. Incompatible, busy, closed or stale results stay on the control side with the complete plan still owned.
 
@@ -111,6 +115,8 @@ The repair changes only left input samples 173 and 174. Sharing history through 
 The application owns alternate inputs, summing and selection. No mixer or snapshot service is needed. Both branch orders and unequal block partitions match independent renders exactly in this fixture. Release example and workspace checks passed (465 default, 489 all-feature tests, formatting, Clippy, rustdoc, cargo-deny and cargo-machete).
 
 ## Verification
+
+Restart tests cover a later serial stage, a poisoned chain with an earlier completed request, embedded wet-to-outer forwarding, reset and live adoption. Release serial, merge and realtime tests passed in both feature configurations, including heap probes around queries. Workspace tests passed (480 default, 499 all features), as did formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete. The default runtime has no production dependencies.
 
 The [serial fixture](../../crates/chassis-runtime/tests/support/linked_composition/chain.rs) primed two delay histories and a routed trim, reset in place and matched a fresh chain with the same completed controls under different partitions. Both matched hand-placed stereo impulses. Heap counters covered reset and processing. [Failure tests](../../crates/chassis-runtime/tests/serial_chain.rs) distinguish shape rejection, stage failure and a middle-stage reset panic. Release serial, routing and realtime tests passed, as did workspace tests (479 default, 498 all features), formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete.
 

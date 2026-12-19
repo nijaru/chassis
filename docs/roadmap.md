@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — restart visibility through composition
+## Active milestone — reuse note routes across resets
 
-The [current task](next-runtime-slice.md) is to let enclosing processors and schedulers observe a child activation’s restart request without dismantling a working path. Reactivation policy stays with the caller.
+The [current task](next-runtime-slice.md) is to reset an instrument between independent passes while keeping its prepared note routing and event storage. Keep transport and musical policy outside the runtime.
+
+## Completed milestone — restart visibility through composition
+
+[Serial and parallel paths](design/composition.md) expose child restart requests without releasing stage borrows, entering DSP or adopting pending replacements.
 
 ## Completed milestone — serial chain reuse across resets
 

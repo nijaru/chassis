@@ -31,6 +31,7 @@ struct TrackedDelay<'a> {
 
 struct TrackedDelayedGain<'a> {
     inner: DelayedGain,
+    request: bool,
     destruction: &'a Destruction,
     control: thread::ThreadId,
 }
@@ -53,6 +54,7 @@ impl<'a> Component for TrackedDelay<'a> {
             .activate(config, parameters, state)
             .map(|inner| TrackedDelayedGain {
                 inner,
+                request: false,
                 destruction: self.destruction,
                 control: self.control,
             })
@@ -60,6 +62,10 @@ impl<'a> Component for TrackedDelay<'a> {
 }
 
 impl Processor for TrackedDelayedGain<'_> {
+    fn restart_requested(&self) -> bool {
+        self.request
+    }
+
     fn latency(&self) -> LatencySamples {
         self.inner.latency()
     }
@@ -69,13 +75,16 @@ impl Processor for TrackedDelayedGain<'_> {
     }
 
     fn reset(&mut self) {
+        self.request = false;
         self.inner.reset();
     }
 }
 
 impl Process<f64> for TrackedDelayedGain<'_> {
     fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
-        self.inner.process(block)
+        self.inner.process(block)?;
+        self.request = block.frame_count() == 2;
+        Ok(())
     }
 }
 
@@ -155,6 +164,10 @@ impl<'a> Component for Embedded<'a> {
 }
 
 impl Processor for EmbeddedProcessor<'_> {
+    fn restart_requested(&self) -> bool {
+        self.0.restart_requested()
+    }
+
     fn reset(&mut self) {
         self.0.reset().expect("outer activation owns a live plan");
     }
@@ -205,6 +218,7 @@ fn embedded_plan_reports_and_processes_through_an_outer_activation() {
         .unwrap();
     assert_eq!(outer.active_latency(), Some(LatencySamples::new(3)));
     let probe = HeapProbe::start();
+    assert!(!outer.restart_requested());
     let context = |frames| {
         ProcessContext::new(
             ProcessMode::Realtime,
@@ -215,12 +229,15 @@ fn embedded_plan_reports_and_processes_through_an_outer_activation() {
     outer
         .process_stereo_in_place(context(2), &mut [[1., 0.], [0., -1.]])
         .unwrap();
+    assert!(outer.restart_requested());
     outer.reset().unwrap();
+    assert!(outer.restart_requested());
     let mut silence = [[0.; 3]; 2];
     outer
         .process_stereo_in_place(context(3), &mut silence)
         .unwrap();
     probe.assert_empty();
+    assert!(outer.restart_requested());
     assert_eq!(silence, [[0.; 3]; 2]);
     assert_eq!(outer.active_latency(), Some(LatencySamples::new(3)));
     let mut samples = [[1.0, 0., 0., 0., 0.], [0., -1., 0., 0., 0.]];
@@ -239,6 +256,7 @@ fn embedded_plan_reports_and_processes_through_an_outer_activation() {
     assert_eq!(samples, [[0., 0., 0., 1.5, 0.], [0., 0., 0., 0., -1.5]]);
     assert_eq!(destruction.control.load(Ordering::Relaxed), 0);
     outer.deactivate().unwrap();
+    assert!(!outer.restart_requested());
     assert_eq!(destruction.control.load(Ordering::Relaxed), 1);
     assert_eq!(destruction.elsewhere.load(Ordering::Relaxed), 0);
 }

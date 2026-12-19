@@ -65,6 +65,10 @@ impl Component for Gain {
 }
 
 impl Processor for GainProcessor {
+    fn restart_requested(&self) -> bool {
+        self.tail == TailLength::Infinite
+    }
+
     fn latency(&self) -> LatencySamples {
         self.latency
     }
@@ -146,7 +150,9 @@ fn zero_latency_reset_preserves_completed_controls_and_plan_identity() {
     plan.process(1, context(1, &change), &mut [[0.; 1]; 2])
         .unwrap();
     assert_eq!(plan.tail(), Ok(TailLength::Infinite));
+    assert!(plan.restart_requested());
     plan.reset().unwrap();
+    assert!(plan.restart_requested());
     assert_eq!(plan.tail(), Ok(TailLength::ZERO));
     assert_eq!(plan.revision(), 17);
     assert_eq!(plan.latency(), LatencySamples::ZERO);
@@ -211,15 +217,20 @@ fn incompatible_and_stale_publications_preserve_the_live_plan() {
 fn superseded_audio_handoff_returns_the_unadopted_plan() {
     let (mut merge, mut publisher) = StereoMergeAudio::connect(prepare(0, 0, 0.5, 8)).unwrap();
     let first = publisher.begin_preparation().unwrap();
-    publisher
-        .try_publish(first, prepare(first.revision(), 3, 0.25, 8))
+    let mut pending = prepare(first.revision(), 3, 0.25, 8);
+    pending
+        .process(1, context(1, &[]), &mut [[0.; 1]; 2])
         .unwrap();
+    assert!(pending.restart_requested());
+    publisher.try_publish(first, pending).unwrap();
+    assert!(!merge.restart_requested());
     let current = publisher.begin_preparation().unwrap();
     assert_eq!(merge.tail(), Ok(TailLength::ZERO));
 
     let mut audio = [[1.0; 4]; 2];
     merge.process(4, context(4, &[]), &mut audio).unwrap();
     assert_eq!(merge.revision(), 0);
+    assert!(!merge.restart_requested());
     assert_eq!(merge.tail(), Ok(TailLength::ZERO));
     assert_bits(audio, [[1.5; 4]; 2]);
     let Some(PreparedReturn::Unadopted(plan)) = publisher.take_return() else {
@@ -269,18 +280,24 @@ fn wet_rejection_preserves_audio_and_dry_compensation_position() {
 #[cfg(feature = "shared-preparation")]
 #[test]
 fn tail_reads_follow_adoption_even_when_the_new_block_is_rejected() {
-    let (mut audio, mut publisher) = StereoMergeAudio::connect(prepare(0, 2, 0.5, 8)).unwrap();
+    let (mut audio, mut publisher) = StereoMergeAudio::connect(prepare(0, 2, 0.25, 8)).unwrap();
+    audio
+        .process(1, context(1, &[]), &mut [[0.; 1]; 2])
+        .unwrap();
+    assert!(audio.restart_requested());
     let ticket = publisher.begin_preparation().unwrap();
     publisher
         .try_publish(ticket, prepare(ticket.revision(), 5, 0.5, 8))
         .unwrap();
     let probe = heap::HeapProbe::start();
-    assert_eq!(audio.tail(), Ok(TailLength::FiniteSamples(2)));
+    assert!(audio.restart_requested());
+    assert_eq!(audio.tail(), Ok(TailLength::Infinite));
     assert!(
         audio
             .process(2, context(2, &[]), &mut [[0.; 1]; 2])
             .is_err()
     );
+    assert!(!audio.restart_requested());
     assert_eq!(audio.tail(), Ok(TailLength::FiniteSamples(5)));
     probe.assert_empty();
 }
@@ -390,6 +407,7 @@ fn reset_cannot_revive_a_failed_wet_activation() {
         plan.process(1, context(1, &[]), &mut audio),
         Err(StereoMergeError::Wet(_))
     ));
+    assert!(!plan.restart_requested());
     assert_eq!(plan.tail(), Err(InstanceLifecycleError::ActivationFailed));
     assert_eq!(plan.reset(), Err(InstanceLifecycleError::ActivationFailed));
     assert!(plan.process(1, context(1, &[]), &mut audio).is_err());

@@ -21,6 +21,9 @@ use chassis_runtime::{
     transport::TransportSnapshot,
 };
 
+#[path = "../../test-support/heap.rs"]
+mod heap;
+
 struct Gain(InstanceRuntime<GainProcessor>);
 
 struct GainDefinition(u32);
@@ -57,6 +60,10 @@ impl Component for GainDefinition {
 }
 
 impl Processor for GainProcessor {
+    fn restart_requested(&self) -> bool {
+        self.tail == TailLength::FiniteSamples(7)
+    }
+
     fn latency(&self) -> LatencySamples {
         self.latency
     }
@@ -225,6 +232,7 @@ fn block_validation_does_not_poison_and_stage_failure_does() {
         }
     ));
     assert_eq!(audio, before);
+    assert!(!chain.restart_requested());
     assert!(matches!(chain.reset(), Err(SerialChainError::Poisoned)));
     assert!(matches!(chain.latency(), Err(SerialChainError::Poisoned)));
     assert!(matches!(chain.tail(), Err(SerialChainError::Poisoned)));
@@ -233,6 +241,7 @@ fn block_validation_does_not_poison_and_stage_failure_does() {
         Err(SerialChainError::Poisoned)
     ));
     drop(chain);
+    assert!(first.0.restart_requested());
     assert_eq!(
         first.0.parameters().get("gain"),
         Some(&ParameterValue::Float(0.5))
@@ -243,6 +252,36 @@ fn block_validation_does_not_poison_and_stage_failure_does() {
     );
     first.0.deactivate().unwrap();
     second.0.deactivate().unwrap();
+}
+
+#[test]
+fn later_stage_request_survives_reset_and_subsequent_processing() {
+    let mut first = make_gain(48_000.0, 8);
+    let mut second = make_timed_gain(48_000.0, 4, 1);
+    let gain = second.0.schema().parameter_index("gain").unwrap();
+    let mut chain = SerialChain::new(gain_stages(&mut first, &mut second)).unwrap();
+    let probe = heap::HeapProbe::start();
+    assert!(!chain.restart_requested());
+    for value in [0.5, 1.0] {
+        let edit = [ParameterEvent::set(
+            0,
+            gain,
+            ParameterEventValue::Float(value),
+        )];
+        let contexts = [
+            context(ProcessMode::Realtime, 1, &[]),
+            context(ProcessMode::Realtime, 1, &edit),
+        ];
+        chain.process(1, &contexts, &mut [[1.]; 2]).unwrap();
+        assert!(chain.restart_requested());
+        chain.reset().unwrap();
+        assert!(chain.restart_requested());
+        assert_eq!(chain.latency().unwrap(), LatencySamples::new(1));
+    }
+    probe.assert_empty();
+    drop(chain);
+    assert!(!first.0.restart_requested());
+    assert!(second.0.restart_requested());
 }
 
 #[test]

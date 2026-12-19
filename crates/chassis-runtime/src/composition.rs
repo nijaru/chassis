@@ -33,6 +33,7 @@ mod sealed {
     pub trait Sealed<S> {
         fn stage_latency(&self) -> Option<super::LatencySamples>;
         fn stage_tail(&self) -> Option<super::TailLength>;
+        fn stage_restart_requested(&self) -> bool;
         fn reset_stage(&mut self) -> Result<(), super::InstanceLifecycleError>;
     }
 }
@@ -97,6 +98,10 @@ where
 {
     fn stage_latency(&self) -> Option<LatencySamples> {
         self.active_latency()
+    }
+
+    fn stage_restart_requested(&self) -> bool {
+        self.restart_requested()
     }
 
     fn reset_stage(&mut self) -> Result<(), InstanceLifecycleError> {
@@ -713,6 +718,19 @@ where
             total = sum;
         }
         Ok(TailLength::FiniteSamples(total))
+    }
+
+    /// Whether any stage in this usable chain requests reactivation.
+    ///
+    /// Reads at most one cached flag per stage without calling DSP. Reset does
+    /// not clear requests. A poisoned chain reports no normal restart request.
+    #[must_use]
+    pub fn restart_requested(&self) -> bool {
+        !self.failed
+            && self
+                .stages
+                .iter()
+                .any(|stage| stage.stage_restart_requested())
     }
 
     /// Reset all stages in order, retaining completed controls, routing and scratch.

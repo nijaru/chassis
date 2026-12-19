@@ -108,6 +108,14 @@ impl<P: Processor, S> StereoMergeAudio<P, S> {
         self.live.latency()
     }
 
+    /// Read only the live plan's restart request, without adopting a replacement.
+    /// Adoption switches to the new plan's flag; an enclosing runtime may have
+    /// independently latched the old request.
+    #[must_use]
+    pub fn restart_requested(&self) -> bool {
+        self.live.restart_requested()
+    }
+
     /// Read the live plan's completed tail without adopting a pending plan.
     ///
     /// # Errors
