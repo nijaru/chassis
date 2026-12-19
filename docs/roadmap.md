@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — alternate renders through shared processing
+## Active milestone — independent source tails
 
-The [current task](next-runtime-slice.md) is to compare an original mix with an alternate input through the same stateful bus settings. Verify which history can be reused without changing the reference render.
+The [current task](next-runtime-slice.md) is to align independently placed sources whose processors have unequal latency and audible finite tails. Verify that shorter branches drain while other sources continue and that only complete output is reported.
+
+## Completed milestone — alternate renders through shared processing
+
+[Alternate renders](design/composition.md#alternate-renders) reuse only unchanged prefix history. Local repair and source exclusion match fresh renders through linked compression. Subtracting the isolated stem after the bus does not.
 
 ## Completed milestone — short PCM gap repair
 

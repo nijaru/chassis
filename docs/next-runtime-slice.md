@@ -1,11 +1,11 @@
-# Current task — alternate renders through shared processing
+# Current task — independent source tails
 
-Exercise the [active milestone](roadmap.md#active-milestone--alternate-renders-through-shared-processing) with a caller comparing two input versions under identical downstream settings. One use is auditioning a [local PCM repair](design/repair.md); another is rendering a mix with one source excluded. Keep version identity, routing, audition, level matching and choice of edit in the caller.
+Extend the [active milestone](roadmap.md#active-milestone--independent-source-tails) from fixed-delay [independent inputs](design/composition.md#independent-callers) to independently placed sources with different end times, processing latency and audible finite tails. The application owns source ranges, summing, selection and publication. The SDK owns timing and valid processing ranges.
 
-Read [stateful preview checkpoints](design/composition.md#stateful-preview-checkpoints) and the [compressor contract](design/dynamics.md). Use the existing sample kernels and caller-owned buffers before proposing new APIs.
+Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md), [composition](design/composition.md) and `crates/chassis-runtime/examples/aligned_inputs.rs`. Trace `RenderPlan` drain and cancellation behavior before changing any contract.
 
-- Compare independently rendered original and alternate mixes through a linked stereo compressor. Prove why subtracting a stem after nonlinear processing does not reproduce a render without it. Include a linear control where subtraction does work.
-- Share only demonstrably identical prefix history, clone it before the first changed input, and compare both branches with full fresh renders under different block schedules. If a source is excluded from the beginning, do not borrow downstream history accumulated with it present.
-- Check local input write boundaries separately from downstream differences during release. Preserve original inputs and repeat comparisons in either order. Keep this an execution example unless a concrete reusable gap emerges; no mixer, document model, automatic detector or generic runtime snapshots.
+- Use a deterministic fixture with delayed direct sound and a later echo. Include a short source whose echo overlaps another active source and a source whose echo extends beyond the last input. Compare to hand-placed impulses and separately rendered branches. Preserve intentional placement offsets and compensate each processor latency exactly once.
+- Verify output length, final samples, an overlap preview and a tail-only preview across uneven partitions, including a block straddling a source end. Do not renew a tail budget from successive snapshots. Check a short drain budget and cancellation return incomplete status rather than a successful mix.
+- Prefer existing APIs. If execution arithmetic is duplicated, identify the shared SDK responsibility before extracting anything. Do not introduce a timeline, general mixer, new effect catalog or file backend. Separate callback bounds from offline evidence.
 
-Record evidence in the owning design document, run applicable checks, and advance the roadmap and this file.
+Record evidence and any contract changes, run applicable checks and advance the roadmap and this file.
