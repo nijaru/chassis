@@ -28,6 +28,8 @@ Fix a core defect when it blocks a workflow. Extract a runtime-independent DSP o
 
 ### DSP and analysis
 
+A fixed peaking EQ is a concrete consumer need, not an available API or a prerequisite for the reset work. Evaluate it as a standalone filter on caller-owned samples, with independent history per channel. Verify the response against a numerical reference and compare whole-buffer processing with partitioned blocks. The application chooses settings and owns [source placement, alignment policy and summing](architecture.md#composition-and-execution).
+
 Check numerical accuracy against an independent reference and document setup, allocation and callback costs. Keep batch and streaming use independent of component state. Review existing libraries and [dependency policy](dependencies.md) before adopting a numerical backend.
 
 ### Audio applications

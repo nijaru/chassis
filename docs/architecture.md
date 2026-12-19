@@ -9,7 +9,7 @@ Use two opposite integration tests for changes to execution:
 - **DAW:** the application can schedule independent instances, supply audio, automation, events and transport, and use reported timing to align paths in its own mixer. It owns the session, musical time map, routing edits, scheduling and history on seek. It can use prepared subchains without surrendering control of the rest of the graph.
 - **Plug-in:** a single processor can be exported directly. A product can also use a prepared chain internally and report its timing through the outer processor. Neither case requires a project, audio device, file access or offline driver. The format adapter translates host calls; the product chooses its sound and exposed controls.
 
-These are design requirements, not claims of a complete DAW engine or support for loading third-party plug-ins. Keep standalone sample processing usable without either integration. Applications own musical interpretation, media catalogs and command or agent interfaces.
+These are design requirements, not claims of a complete DAW engine or support for loading third-party plug-ins. Keep standalone sample processing usable without either integration. Applications own file and selection policy, media catalogs, musical interpretation, model management, and CLI or agent workflows.
 
 The [qualified baseline](design/sdk-baseline.md) covers the component runtime and CLAP export. Independent [measurements](design/measurement.md) are available outside that baseline. Pre-alpha [composition paths](design/composition.md) now run runtime instances serially or as a parallel merge, with setup-prepared control, note and sidechain routes, without imposing a graph, device or render timeline. The layers below describe where capabilities belong, not what has shipped or what to build next. See the [roadmap](roadmap.md) for priorities.
 
@@ -19,7 +19,7 @@ The [qualified baseline](design/sdk-baseline.md) covers the component runtime an
 | --- | --- | --- |
 | Audio foundations | Sample and buffer operations, time conversions, reusable DSP kernels and measurements | Component identity, activation, persistence or a backend |
 | Component runtime | One definition and instance, timed controls and events, semantic state, prepared resources and processing | A graph, device, plug-in format, editor or executor |
-| Composition | Connections between instances, intermediate storage, execution order, event routing and latency alignment | A project document, device clock or particular scheduler |
+| Composition | Connections between instances, intermediate storage, execution order, event routing and compensation within prepared paths | A project document, device clock or particular scheduler |
 | Rendering and playback | Feeding sequential blocks, translating positions, managing preparation and reporting completion or failure | An editor or a required plug-in host; offline work also needs no device |
 | Integrations | Plug-in export and hosting, devices, media, MIDI and editor attachment, each at its own boundary | Unrelated backends |
 
@@ -33,7 +33,7 @@ A shared facility needs a defined numerical and resource contract. For example, 
 
 ### Composition and execution
 
-Separate editable intent from prepared execution. The application owns track and clip identities, edits, undo and the source timeline. Composition resolves connections against accepted ports and activations, prepares routing, scratch and compensation off the callback, and executes ordinary processors. Two uses of the same component need distinct instance identities and histories. A saved component preset is neither a routing document nor a checkpoint of a running plan.
+Separate editable intent from prepared execution. The application owns track and clip identities, edits, undo and the source timeline. For independent sources it chooses placement, which paths to align, and how to sum them. Chassis supplies reusable DSP primitives, block execution, timing information and reset semantics. For example, a caller can use reported latencies to align two independently processed inputs; the dry/wet merge compensates its own branches, so the caller must not apply that internal delay a second time. Composition resolves connections against accepted ports and activations, prepares routing, scratch and compensation off the callback, and executes ordinary processors. Two uses of the same component need distinct instance identities and histories. A saved component preset is neither a routing document nor a checkpoint of a running plan.
 
 Keep block execution independent of the driver. A prepared path should expose the limits and timing it alone can observe; a caller should not need to reconstruct its topology to schedule it. Reuse [composition contracts](design/composition.md#execution-boundary) across drivers, not a required graph representation. An offline driver must not become the only way to use automation or compensation.
 
