@@ -11,7 +11,7 @@ mod stereo;
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
     automation::{ParameterEvent, ParameterEventValue},
-    composition::{SerialChain, StereoStage},
+    composition::StereoCompensation,
     parameters::ParameterValue,
     process::{ProcessConfig, ProcessMode},
     render::{RenderPlan, RenderStatus},
@@ -79,11 +79,12 @@ fn run(mode: ProcessMode, end: usize) -> Vec<f64> {
     // These fixtures have known, unequal fixed delays. Compensate the faster
     // signal after its processor, not by moving the source or its edits.
     let latency = slow.active_latency().unwrap();
-    let mut compensation = delayed((latency.get() - fast.active_latency().unwrap().get()) as usize);
-    let mut branch =
-        SerialChain::new([&mut fast as &mut dyn StereoStage<f64>, &mut compensation]).unwrap();
-    assert_eq!(branch.latency().unwrap(), latency);
-    let max_frames = branch
+    let mut compensation =
+        StereoCompensation::new(fast.active_latency().unwrap(), latency).unwrap();
+    let max_frames = fast
+        .active_config()
+        .unwrap()
+        .process()
         .max_frames()
         .min(slow.active_config().unwrap().process().max_frames());
     let delay = latency.get() as usize;
@@ -112,19 +113,16 @@ fn run(mode: ProcessMode, end: usize) -> Vec<f64> {
         let empty = context(mode, frames, &[]);
         let mut left = [a; 2];
         let mut right = [b; 2];
-        branch
-            .process(
-                frames,
-                &[context(mode, frames, event.as_slice()), empty],
-                &mut left.each_mut().map(|c| &mut c[..dest.len()]),
-            )
+        let mut planes = left.each_mut().map(|c| &mut c[..dest.len()]);
+        fast.process_stereo_in_place(context(mode, frames, event.as_slice()), &mut planes)
             .unwrap();
+        compensation.process_in_place(planes).unwrap();
         slow.process_stereo_in_place(empty, &mut right.each_mut().map(|c| &mut c[..dest.len()]))
             .unwrap();
         for (i, sample) in dest.iter_mut().enumerate() {
             *sample = left[0][i] + right[0][i];
         }
-        let tail = branch.tail().unwrap();
+        let tail = compensation.compensated_tail(fast.active_tail().unwrap());
         assert_eq!(slow.active_tail(), Some(tail));
         tail
     };
@@ -154,7 +152,6 @@ fn run(mode: ProcessMode, end: usize) -> Vec<f64> {
         output.drain(..delay);
         output
     };
-    drop(branch);
     assert_eq!(
         fast.parameters().get("gain"),
         Some(&ParameterValue::Float(0.5))
@@ -163,7 +160,7 @@ fn run(mode: ProcessMode, end: usize) -> Vec<f64> {
         slow.parameters().get("gain"),
         Some(&ParameterValue::Float(1.0))
     );
-    for instance in [&mut fast, &mut compensation, &mut slow] {
+    for instance in [&mut fast, &mut slow] {
         instance.deactivate().unwrap();
     }
     output

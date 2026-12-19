@@ -1,8 +1,8 @@
 //! Offline placement and summing of two fixed, finite echo paths.
 
 use super::{
-    Delay, MAX, ProcessMode, RenderPlan, RenderStatus, SerialChain, StereoStage, TailLength,
-    activate, context, delayed,
+    Delay, MAX, ProcessMode, RenderPlan, RenderStatus, StereoCompensation, TailLength, activate,
+    context,
 };
 use chassis_runtime::render::RenderReport;
 use std::ops::Range;
@@ -103,19 +103,20 @@ fn mix(
     let mut fast = activate(A.effect());
     let mut slow = activate(B.effect());
     let latency = slow.active_latency().unwrap();
-    let mut compensation = delayed((latency.get() - fast.active_latency().unwrap().get()) as usize);
-    let mut aligned =
-        SerialChain::new([&mut fast as &mut dyn StereoStage<f64>, &mut compensation]).unwrap();
-    assert_eq!(aligned.latency().unwrap(), latency);
+    let mut compensation =
+        StereoCompensation::new(fast.active_latency().unwrap(), latency).unwrap();
     let end = A.end().max(B.end());
     // Both paths run through `end`. The earlier path has already processed
     // silence since its clip ended. Count compensation in its tail only once.
-    let last = (A.end() + finite(aligned.tail().unwrap()))
+    let last = (A.end() + finite(compensation.compensated_tail(fast.active_tail().unwrap())))
         .max(B.end() + finite(slow.active_tail().unwrap()));
     let remaining = TailLength::FiniteSamples(u64::try_from(last - end).unwrap());
     let plan = RenderPlan {
         source: 0..end,
-        max_frames: aligned
+        max_frames: fast
+            .active_config()
+            .unwrap()
+            .process()
             .max_frames()
             .min(slow.active_config().unwrap().process().max_frames()),
         latency,
@@ -129,13 +130,9 @@ fn mix(
             let mut b = B.input(block.input.clone());
             let ctx = context(ProcessMode::Offline, block.frames, &[]);
             let n = block.frames as usize;
-            aligned
-                .process(
-                    block.frames,
-                    &[ctx; 2],
-                    &mut a.each_mut().map(|c| &mut c[..n]),
-                )
-                .unwrap();
+            let mut planes = a.each_mut().map(|c| &mut c[..n]);
+            fast.process_stereo_in_place(ctx, &mut planes).unwrap();
+            compensation.process_in_place(planes).unwrap();
             slow.process_stereo_in_place(ctx, &mut b.each_mut().map(|c| &mut c[..n]))
                 .unwrap();
             for (dst, i) in block.output.clone().zip(block.skip..n) {
@@ -147,8 +144,7 @@ fn mix(
             Ok::<_, ()>(remaining)
         })
         .unwrap();
-    drop(aligned);
-    for instance in [&mut fast, &mut compensation, &mut slow] {
+    for instance in [&mut fast, &mut slow] {
         instance.deactivate().unwrap();
     }
     if report.status != RenderStatus::Complete {

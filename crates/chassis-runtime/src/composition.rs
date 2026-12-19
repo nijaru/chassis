@@ -1,7 +1,10 @@
-//! Reusable serial execution for active stereo runtime instances.
+//! Stereo execution, routing and latency compensation.
 //!
 //! Composition borrows caller-owned instances. It does not own component state,
 //! create instances, or impose a graph or render timeline.
+
+mod compensation;
+pub use compensation::{CompensationError, StereoCompensation};
 
 #[cfg(feature = "shared-preparation")]
 pub mod parallel;

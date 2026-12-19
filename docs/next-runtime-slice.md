@@ -1,11 +1,11 @@
-# Current task — prepared delay compensation
+# Current task — parallel merge tail reporting
 
-Evaluate the [active milestone](roadmap.md#active-milestone--prepared-delay-compensation) for two callers: the dry path of a prepared parallel merge and a caller aligning independent sources. The latter currently activates a complete gain/delay component solely to hold back a faster signal. Determine whether a smaller shared fixed-delay operation can replace that work without losing timing, reset or failure guarantees.
+Implement the [active milestone](roadmap.md#active-milestone--parallel-merge-tail-reporting) for a fixed embedded merge and the live audio endpoint of a replaceable merge. Both expose latency today, but a caller cannot inspect the wet instance's completed tail. The embedded fixture currently infers the answer from a known pure delay.
 
-Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md) and [composition](design/composition.md). Inspect `crates/chassis-runtime/src/composition/parallel.rs` and the `aligned_inputs` and `support/source_tails` examples. Distinguish processor latency from intentional placement and audible repeats.
+Read [architecture](architecture.md#realtime-and-failure-boundaries), [runtime](design/runtime.md), [composition](design/composition.md) and `crates/chassis-runtime/tests/support/linked_composition/live_latency.rs`. Trace `InstanceRuntime::active_tail`, lifecycle failure and the publication/adoption boundary before choosing the API.
 
-- Trace setup allocation, zero delay, in-place and separate samples, exact lengths, advancement across arbitrary partitions, silent drain and reset. Preserve preflight rejection without advancing history, bounded callback work and off-callback reclamation. Do not add a required DSP dependency to the runtime.
-- If the same execution contract fits both uses, share it and migrate the callers. Otherwise document the specific mismatch. Do not add a mixer, timeline, variable delay effect or automatic routing policy.
-- Verify impulses and unequal tails, independent channels, wraparound and reset, no processing heap activity, and existing merge replacement and failure tests. Keep the serial-chain timing evidence even if the example no longer needs a compensation component.
+- Report the parallel maximum of the wet tail and the compensated dry delay, not their sum. Propagate infinity, distinguish missing or failed activations from silence and preserve the existing latency snapshot contract. Do not change publication or reclaim plan storage on audio.
+- Replace the embedded fixture's inferred bound. Verify wet tails longer than latency, changing completed controls, zero delay, infinity, reset, failed processing and replacement. Check that pending or stale plans do not affect reported live timing. Check heap activity separately from ordinary correctness.
+- Demonstrate finite drain with a delayed wet output beyond the dry signal. Avoid a countdown interpretation of repeated tail snapshots. Do not add general graph scheduling, mixer policy or new format claims.
 
-Record the decision and evidence, run applicable workspace checks and advance the roadmap and this file.
+Record evidence in the owning design document, run applicable workspace checks and advance the roadmap and this file.

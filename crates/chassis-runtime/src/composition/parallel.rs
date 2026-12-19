@@ -1,8 +1,8 @@
 //! Replaceable stereo dry/wet merges over a bounded publication slot.
 
-use core::{fmt, mem, num::NonZeroU32};
+use core::{fmt, num::NonZeroU32};
 
-use super::{StereoStage, stereo_endpoints};
+use super::{StereoCompensation, StereoStage, stereo_endpoints};
 use crate::{
     prepared::{
         PreparationError, PreparationTicket, PreparedPublisher, PreparedReturn,
@@ -138,10 +138,8 @@ pub struct StereoMergePlan<P: Processor, S> {
     revision: u64,
     wet: InstanceRuntime<P>,
     config: ProcessConfig,
-    latency: LatencySamples,
-    scratch: [Vec<S>; 2],
-    dry_lines: [Vec<S>; 2],
-    dry_position: usize,
+    scratch: Vec<S>,
+    dry: StereoCompensation<S>,
 }
 
 impl<P: Processor, S> StereoMergePlan<P, S> {
@@ -154,7 +152,7 @@ impl<P: Processor, S> StereoMergePlan<P, S> {
     /// Return the wet latency, which is also the dry compensation.
     #[must_use]
     pub const fn latency(&self) -> LatencySamples {
-        self.latency
+        self.dry.delay()
     }
 
     /// Return the maximum block size accepted by this plan.
@@ -193,20 +191,15 @@ where
         let scratch_len = capacity
             .checked_mul(2)
             .ok_or(StereoMergeError::ScratchAllocation)?;
-        let dry_len =
-            usize::try_from(latency.get()).map_err(|_| StereoMergeError::ScratchAllocation)?;
-        let wet_scratch = allocate(scratch_len)?;
-        let dry_scratch = allocate(scratch_len)?;
-        let dry_left = allocate(dry_len)?;
-        let dry_right = allocate(dry_len)?;
+        let scratch = allocate(scratch_len)?;
+        let dry = StereoCompensation::new(LatencySamples::ZERO, latency)
+            .map_err(|_| StereoMergeError::ScratchAllocation)?;
         Ok(Box::new(Self {
             revision,
             wet,
             config,
-            latency,
-            scratch: [wet_scratch, dry_scratch],
-            dry_lines: [dry_left, dry_right],
-            dry_position: 0,
+            scratch,
+            dry,
         }))
     }
 
@@ -218,12 +211,8 @@ where
     /// A failed wet activation cannot be reset. Dry history changes only after
     /// the wet reset succeeds. A wet hook panic propagates and ends the activation.
     pub fn reset(&mut self) -> Result<(), InstanceLifecycleError> {
-        let silence = S::default();
         self.wet.reset()?;
-        for line in &mut self.dry_lines {
-            line.fill(silence);
-        }
-        self.dry_position = 0;
+        self.dry.reset();
         Ok(())
     }
 
@@ -269,8 +258,7 @@ where
         }
         let capacity = usize::try_from(self.config.max_frames().get())
             .map_err(|_| StereoMergeError::ScratchAllocation)?;
-        let (wet_buffers, dry_buffers) = self.scratch.split_at_mut(1);
-        let (wet_left, wet_right) = wet_buffers[0].split_at_mut(capacity);
+        let (wet_left, wet_right) = self.scratch.split_at_mut(capacity);
         self.wet
             .process_serial_stereo(
                 frame_count,
@@ -279,41 +267,16 @@ where
                 [&mut wet_left[..frames], &mut wet_right[..frames]],
             )
             .map_err(StereoMergeError::Wet)?;
-        let (dry_left, dry_right) = dry_buffers[0].split_at_mut(capacity);
-        let dry_left = &mut dry_left[..frames];
-        let dry_right = &mut dry_right[..frames];
-        dry_left.copy_from_slice(left);
-        dry_right.copy_from_slice(right);
-        Self::delay_dry(
-            &mut self.dry_lines,
-            &mut self.dry_position,
-            [dry_left, dry_right],
-        );
-        for (dry, wet) in dry_left.iter_mut().zip(&wet_left[..frames]) {
-            *dry = *dry + *wet;
+        // Advance dry history only after wet success. Stage the sum in wet
+        // scratch so caller storage remains untouched until the mix is complete.
+        for i in 0..frames {
+            let [l, r] = self.dry.process_frame([left[i], right[i]]);
+            wet_left[i] = l + wet_left[i];
+            wet_right[i] = r + wet_right[i];
         }
-        for (dry, wet) in dry_right.iter_mut().zip(&wet_right[..frames]) {
-            *dry = *dry + *wet;
-        }
-        left.copy_from_slice(dry_left);
-        right.copy_from_slice(dry_right);
+        left.copy_from_slice(&wet_left[..frames]);
+        right.copy_from_slice(&wet_right[..frames]);
         Ok(())
-    }
-
-    fn delay_dry(dry_lines: &mut [Vec<S>; 2], position: &mut usize, channels: [&mut [S]; 2]) {
-        let length = dry_lines[0].len();
-        if length == 0 {
-            return;
-        }
-        let frames = channels[0].len();
-        for (index, samples) in channels.into_iter().enumerate() {
-            let line = &mut dry_lines[index];
-            for (offset, sample) in samples.iter_mut().enumerate() {
-                let slot = (*position + offset) % length;
-                mem::swap(sample, &mut line[slot]);
-            }
-        }
-        *position = (*position + frames) % length;
     }
 }
 
@@ -391,7 +354,7 @@ impl<P: Processor, S> StereoMergeAudio<P, S> {
     /// Return the currently active plan's wet latency and dry compensation.
     #[must_use]
     pub const fn latency(&self) -> LatencySamples {
-        self.live.latency
+        self.live.latency()
     }
 
     /// Adopt at most one whole pending plan, then process and mix one block.
