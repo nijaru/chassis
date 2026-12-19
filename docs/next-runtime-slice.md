@@ -1,15 +1,15 @@
-# Current task — fixed peaking EQ
+# Current task — inter-sample peak measurement
 
-Implement the [active milestone](roadmap.md#active-milestone--fixed-peaking-eq) in `chassis-dsp`. Two independent PCM paths need different fixed EQ settings while preserving history across arbitrary block boundaries. Keep the kernel usable on samples without a runtime, channel layout or project model.
+Evaluate the [active milestone](roadmap.md#active-milestone--inter-sample-peak-measurement) for two callers: a headless render measuring a completed stream and a workstation inspecting blocks. Both need to detect peaks missed by [sample peak](design/measurement.md#sample-peak). Applications own ceilings, gain changes, channel aggregation and reporting.
 
-## Establish the numerical contract
+## Establish the reference first
 
-Read [DSP and analysis](architecture.md#dsp-and-analysis), [dependency policy](dependencies.md) and [licensing](licensing.md). Review established implementations and the peaking EQ definition before selecting an approach. Document the gain and Q conventions, supported sample rates and frequencies, precision and behavior for invalid or numerically unstable settings. Do not copy outside code without review.
+Read [DSP and analysis](architecture.md#dsp-and-analysis), [dependencies](dependencies.md) and [licensing](licensing.md). Check current ITU-R BS.1770 guidance, available reference signals and established implementations. Compare an existing library with a small independent kernel before adding a dependency or accepting code or coefficients. Specify supported rates, interpolation, latency, edges, end-of-stream flushing, peak units and measurable tolerances. Separate an estimate from a qualified standards claim.
 
-## Implement and verify
+## Verify the smallest useful path
 
-- Prepare fixed settings off the callback. Keep history independent per channel and provide a reset to silence without changing the settings. Do not add an EQ plug-in, preset system or animated coefficient changes.
-- Check unity, boost and cut at center and away from center against an independent response reference. Cover near-boundary settings, invalid inputs and numerical stability. Verify whole-buffer versus partitioned processing including empty and short blocks, reset and isolation between channels.
-- Exercise distinct settings on two streams and verify a replayed preview against a full crop. Check allocation behavior separately. Keep placement, summing and audition policy in the caller.
+- Start with an analytic signal whose sampled peak misses a known maximum. Include silence, isolated impulses at both boundaries, short inputs, varied phases and an independent reference comparison.
+- If the method and rights are clear, expose a standalone `chassis-dsp` path. Compare completed batch and partitioned streams, reset, independent channel history and finalization. Check callback bounds and allocation separately from numerical accuracy.
+- If reference or rights questions prevent implementation, document the exact blocker rather than shipping an unverified meter. Do not add a limiter, loudness policy, general resampler or file backend.
 
-**Stop** when a public buffer caller and reference tests demonstrate the filter. Record the contract and checks, run workspace verification and advance the roadmap and this file based on the next demonstrated need.
+Record the decision and evidence in the measurement contract, run applicable workspace checks and advance the roadmap and this task file.

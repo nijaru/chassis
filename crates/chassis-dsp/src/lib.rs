@@ -5,4 +5,5 @@
 //! Utilities in this crate operate on caller-owned samples and require no
 //! component, runtime, deployment format, or backend.
 
+pub mod eq;
 pub mod meter;

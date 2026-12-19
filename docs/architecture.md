@@ -11,7 +11,7 @@ Use two opposite integration tests for changes to execution:
 
 These are design requirements, not claims of a complete DAW engine or support for loading third-party plug-ins. Keep standalone sample processing usable without either integration. Applications own file and selection policy, media catalogs, musical interpretation, model management, and CLI or agent workflows.
 
-The [qualified baseline](design/sdk-baseline.md) covers the component runtime and CLAP export. Independent [measurements](design/measurement.md) are available outside that baseline. Pre-alpha [composition paths](design/composition.md) now run runtime instances serially or as a parallel merge, with setup-prepared control, note and sidechain routes, without imposing a graph, device or render timeline. The layers below describe where capabilities belong, not what has shipped or what to build next. See the [roadmap](roadmap.md) for priorities.
+The [qualified baseline](design/sdk-baseline.md) covers the component runtime and CLAP export. Independent [measurements](design/measurement.md) and [fixed peaking EQ](design/equalization.md) are available outside that baseline. Pre-alpha [composition paths](design/composition.md) now run runtime instances serially or as a parallel merge, with setup-prepared control, note and sidechain routes, without imposing a graph, device or render timeline. The layers below describe where capabilities belong, not what has shipped or what to build next. See the [roadmap](roadmap.md) for priorities.
 
 ## Layers and packages
 

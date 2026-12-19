@@ -1,0 +1,151 @@
+//! Independent response, state and heap checks for the public filter.
+
+#[path = "../../test-support/heap.rs"]
+mod heap;
+
+use chassis_dsp::eq::{EqError, PeakingEq};
+use heap::HeapProbe;
+use std::f64::consts::{PI, TAU};
+
+// Analog peaking prototype evaluated at the bilinear prewarped frequency.
+// Returns the complex response, without using any digital coefficients.
+fn reference(rate: f64, center: f64, q: f64, db: f64, hz: f64) -> (f64, f64) {
+    let w = (PI * hz / rate).tan() / (PI * center / rate).tan();
+    let a = 10_f64.powf(db / 40.0);
+    let real = 1.0 - w * w;
+    let numerator = w * a / q;
+    let denominator = w / (q * a);
+    let norm = real * real + denominator * denominator;
+    (
+        (real * real + numerator * denominator) / norm,
+        real * (numerator - denominator) / norm,
+    )
+}
+
+#[test]
+fn measured_impulse_response_matches_prewarped_prototype() {
+    for (rate, center, q, db) in [
+        (44_100., 250., 0.7, 12.),
+        (48_000., 1_200., 4., -18.),
+        (96_000., 32_000., 2., 6.),
+    ] {
+        let mut impulse = vec![0.; 8192];
+        impulse[0] = 1.;
+        PeakingEq::new(rate, center, q, db)
+            .unwrap()
+            .process(&mut impulse);
+        for hz in [0., center * 0.5, center, center * 1.25, rate * 0.5] {
+            let mut measured = (0., 0.);
+            for (n, &sample) in (0_u32..).zip(&impulse) {
+                let (sin, cos) = (-TAU * hz * f64::from(n) / rate).sin_cos();
+                measured.0 += sample * cos;
+                measured.1 += sample * sin;
+            }
+            let expected = reference(rate, center, q, db, hz);
+            assert!(
+                (measured.0 - expected.0).hypot(measured.1 - expected.1) < 1e-10,
+                "{center} Hz, {db} dB at {hz} Hz: {measured:?} vs {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_settings_are_not_clamped() {
+    for bad in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+        assert_eq!(
+            PeakingEq::new(bad, 1000., 1., 0.).unwrap_err(),
+            EqError::SampleRate
+        );
+        assert_eq!(
+            PeakingEq::new(48_000., 1000., 1., bad).unwrap_err(),
+            EqError::Gain
+        );
+        assert_eq!(
+            PeakingEq::new(48_000., 1000., bad, 0.).unwrap_err(),
+            EqError::Q
+        );
+        assert_eq!(
+            PeakingEq::new(48_000., bad, 1., 0.).unwrap_err(),
+            EqError::Center
+        );
+    }
+    for center in [-1., 0., 0.1, 23_999.9, 24_000., 25_000.] {
+        assert_eq!(
+            PeakingEq::new(48_000., center, 1., 0.).unwrap_err(),
+            EqError::Center
+        );
+    }
+    for q in [-1., 0., 0.049, 101.] {
+        assert_eq!(
+            PeakingEq::new(48_000., 1000., q, 0.).unwrap_err(),
+            EqError::Q
+        );
+    }
+    for db in [-49., 49.] {
+        assert_eq!(
+            PeakingEq::new(48_000., 1000., 1., db).unwrap_err(),
+            EqError::Gain
+        );
+    }
+    assert_eq!(
+        PeakingEq::new(0., 1000., 1., 0.).unwrap_err(),
+        EqError::SampleRate
+    );
+}
+
+#[test]
+fn supported_corners_keep_the_impulse_bounded() {
+    let mut samples = vec![0.; 65_536];
+    for center in [1., 25_000., 49_999.] {
+        for q in [0.05, 100.] {
+            for gain in [-48., 48.] {
+                samples.fill(0.);
+                samples[0] = 1.;
+                PeakingEq::new(100_000., center, q, gain)
+                    .unwrap()
+                    .process(&mut samples);
+                let ceiling = 10_f64.powf(48.0 / 20.0);
+                assert!(samples.iter().all(|s| s.abs() <= ceiling));
+            }
+        }
+    }
+}
+
+#[test]
+fn bypass_preserves_bits_and_opposite_bands_cancel() {
+    let mut samples = [-0., 0., 1., -0.75, 0.25, 0., 0., 0.];
+    let original = samples;
+    let band = |db| PeakingEq::new(48_000., 500., 1., db).unwrap();
+    band(0.).process(&mut samples);
+    assert_eq!(samples.map(f64::to_bits), original.map(f64::to_bits));
+    band(12.).process(&mut samples);
+    band(-12.).process(&mut samples);
+    for (sample, expected) in samples.into_iter().zip(original) {
+        assert!((sample - expected).abs() < 1e-13);
+    }
+}
+
+#[test]
+fn channels_reset_and_partition_without_heap_activity() {
+    let mut left = PeakingEq::new(48_000., 1000., 1., 6.).unwrap();
+    let mut right = left.clone();
+    let mut silence = [0.; 13];
+    let mut input = [0.; 13];
+    input[0] = 1.;
+    input[10] = -0.5;
+    let mut full = input;
+    let mut split = input;
+    let probe = HeapProbe::start();
+    left.process(&mut full);
+    right.process(&mut silence);
+    left.reset();
+    split[0] = left.process_sample(split[0]);
+    left.process(&mut []);
+    for block in split[1..].chunks_mut(5) {
+        left.process(block);
+    }
+    probe.assert_empty();
+    assert_eq!(silence, [0.; 13]);
+    assert_eq!(full.map(f64::to_bits), split.map(f64::to_bits));
+}

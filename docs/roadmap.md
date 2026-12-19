@@ -8,9 +8,13 @@ The [M4 baseline](design/sdk-baseline.md) qualified component authoring, direct 
 
 The pre-alpha [composition paths](design/composition.md) provide reusable serial stage routing, setup-prepared scratch, a parallel dry/wet merge with matched replacement compensation, explicit control/native-note routes and one caller stereo sidechain route. They are outside the M4 baseline. The [sequential driver](design/composition.md#block-delivery) handles block positions, last-block sizing, latency trimming and bounded tail draining. Applications supply buffers and processing calls.
 
-## Active milestone — fixed peaking EQ
+## Active milestone — inter-sample peak measurement
 
-The [current task](next-runtime-slice.md) is a standalone peaking filter for independent audio paths. Verify its frequency response and streaming behavior without a component runtime. The application chooses settings and owns [placement, alignment policy and summing](architecture.md#composition-and-execution). This filter is not yet available.
+The [current task](next-runtime-slice.md) is to evaluate true-peak measurement for headless renders and workstation meters. Start with a reference and an explicit error budget. Do not relabel sample peak or promise standards conformance without evidence.
+
+## Completed milestone — fixed peaking EQ
+
+The [standalone peaking filter](design/equalization.md) processes independent sample streams with fixed settings. The application chooses bands and owns [placement, alignment policy and summing](architecture.md#composition-and-execution).
 
 ## Completed milestone — composition and rendering
 
