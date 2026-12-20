@@ -32,6 +32,8 @@ The [block peak experiment](../../crates/chassis-dsp/tests/presentation.rs) sche
 
 For one ordered producer, keep the last four completed readings. Hold the newest retained reading ending at or before the request. Show nothing if none qualifies, including when producer lead has evicted every eligible reading. A seek starts empty with a fresh generation; shutdown clears the history and rejects further writes. This is a display policy, not an ordered event transport or an exact offline renderer.
 
+The [threaded fixture](../../crates/chassis-runtime/tests/presentation.rs) publishes the entire four-peak history as one telemetry snapshot. It uses one writer and one fresh channel per playback. Only in this fixed-hop experiment does publication number times 128 equal the completed sample count. A failed write disables further publication for that playback rather than silently shifting time. A contended read shows nothing. Seeking switches the reader to a different channel; shutdown detaches it. Old writers cannot reach the new storage. The control owner retains storage until all borrows end.
+
 ## When to share execution code
 
 A shared timestamp does not require a shared processing loop. If visual demand drives audio, a paused display can stop the audio stream. If every block must wait for presentation, a slow display can miss the audio deadline. Share execution code only when progress, cancellation, failure and resource-release rules agree.

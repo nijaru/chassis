@@ -1,11 +1,11 @@
-# Current task — concurrent measurement delivery
+# Current task — measurement timing across variable audio blocks
 
-[Milestone](roadmap.md) · [Selection policy](design/media-execution.md#independent-schedules) · [Schedule reference](../crates/chassis-dsp/tests/presentation.rs)
+[Milestone](roadmap.md) · [Selection policy](design/media-execution.md#independent-schedules) · [Threaded fixture](../crates/chassis-runtime/tests/presentation.rs)
 
-Test whether a real reader can observe coherent, time-stamped measurements without delaying audio. Start with the existing runtime telemetry publication rules. A snapshot of bounded history is an alternative to a queue; do not assume a single latest reading suffices.
+Feed identical audio in different callback partitions. Keep peak windows on a 128-sample grid, not on callback boundaries. Compare values and availability at equal completed positions with an independent offline reference.
 
-- Compare quiescent reads against the schedule reference. Under contention, specify bounded failure or hold behavior. Reject torn, future and stale-generation readings.
-- Stall the reader while the producer advances. Exercise seek, late publication, reader disconnect and shutdown. Destroy shared storage off audio.
-- Verify concurrency separately from numerical output and callback heap bounds. Use controlled interleavings, not sleeps. Document memory ordering, work bounds and any target assumptions.
+- Include callbacks smaller and larger than a hop, an incomplete final window and a seek mid-window. Do not combine generations or publish partial windows as complete.
+- Check stalls and eviction. State whether a reader can observe intermediate hops during a callback. Bound publications by the accepted block limit and verify heap behavior separately.
+- Keep timing independent of callback count. Document when publication count is a valid proxy and when a caller would need explicit timestamps.
 
-Keep the experiment private to tests until a caller needs a shared API. Record checks and advance this task. No device, graphics backend or clock synchronization is required.
+Keep the experiment in tests. Record checks and advance the task; do not introduce a general scheduler or public transport without a demonstrated need.

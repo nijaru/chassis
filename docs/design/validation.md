@@ -54,6 +54,10 @@ The [independent schedule test](../../crates/chassis-dsp/tests/presentation.rs) 
 
 The thread-local heap probe observed no allocations or frees during the paired audio calls. The producer scans at most one extra block for peak and overwrites one fixed-size copyable reading. It has no wait, retry or resource release path. The display scans four slots. These bounds apply to the simulation, not a cross-thread implementation.
 
+Run `cargo test --release --locked -p chassis-runtime --test presentation` for the threaded version. Rendezvous outside processing hold the reader back for 378 blocks and allow exact comparisons at quiescent points. A separate race checks four correlated slots against the returned publication number. The [telemetry unit tests](../../crates/chassis-runtime/src/telemetry.rs) force contention independently of thread scheduling. Neither race testing nor heap counting proves a deadline or exhausts possible interleavings.
+
+The producer heap probe recorded no allocations or frees. Beyond processing 128 samples it scans one block, rotates four peaks and attempts one publication. On targets with 32- and 64-bit atomics, the writer claims an odd sequence by acquire-release comparison, release-stores the slots and then the even sequence. Readers acquire-load both sequence observations and the slots. Seeing a newer slot orders its preceding odd claim before the final sequence check; equal even observations exclude that overlap because the counter cannot wrap. Readers discard scratch after eight failed attempts. Test synchronization and channel destruction are outside the measured path.
+
 ## Pre-release qualification scope
 
 The [SDK baseline](sdk-baseline.md) is qualified at `90dd4b6` for the declared targets and headless workflows. The crates and CHSS bytes remain pre-alpha; no version, release or host-session compatibility is approved. A host run qualifies only the named integration. It cannot replace the headless checks.
