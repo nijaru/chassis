@@ -26,6 +26,12 @@ The [headless example](../../crates/chassis-dsp/examples/audio_visual.rs) render
 
 This is a single-threaded timing proof, not a live queue, codec, GPU backend or callback qualification. An offline application can deliberately use future context or end padding instead. It must specify that different rule when comparing results.
 
+## Independent schedules
+
+The [block peak experiment](../../crates/chassis-dsp/tests/presentation.rs) schedules audio and display requests separately on one thread. A latest-value snapshot such as runtime telemetry cannot answer a request at sample 129 after blocks ending at 128 and 256 have both arrived. Its publication counter also describes writes, not playback generations.
+
+For one ordered producer, keep the last four completed readings. Hold the newest retained reading ending at or before the request. Show nothing if none qualifies, including when producer lead has evicted every eligible reading. A seek starts empty with a fresh generation; shutdown clears the history and rejects further writes. This is a display policy, not an ordered event transport or an exact offline renderer.
+
 ## When to share execution code
 
 A shared timestamp does not require a shared processing loop. If visual demand drives audio, a paused display can stop the audio stream. If every block must wait for presentation, a slow display can miss the audio deadline. Share execution code only when progress, cancellation, failure and resource-release rules agree.

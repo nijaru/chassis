@@ -6,7 +6,7 @@ Chassis is a modular Rust SDK for signal processing. It provides audio DSP, an a
 
 Evaluate execution changes against three use cases:
 
-- **Audiovisual application:** a [visual preset](../crates/chassis-runtime/tests/visual_state.rs) needs no audio processor. The [headless display](design/media-execution.md) uses completed audio measurements at irregular presentation positions. Independent live scheduling remains unproven.
+- **Audiovisual application:** a [visual preset](../crates/chassis-runtime/tests/visual_state.rs) needs no audio processor. The [headless display](design/media-execution.md) uses completed audio measurements at irregular presentation positions. [Independent schedules](design/media-execution.md#independent-schedules) have been simulated, not qualified on live devices.
 - **DAW:** the application can schedule independent instances, supply audio, automation, events and transport, and use reported timing to align paths in its own mixer. It owns the session, musical time map, routing edits, scheduling and history on seek. It can use prepared subchains without surrendering control of the rest of the graph.
 - **Plug-in:** a single processor can be exported directly. A product can also use a prepared chain internally and report its timing through the outer processor. Neither case requires a project, audio device, file access or offline driver. The format adapter translates host calls; the product chooses its sound and exposed controls.
 

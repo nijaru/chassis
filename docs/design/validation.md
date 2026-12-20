@@ -50,6 +50,10 @@ cargo test --locked -p chassis-dsp --features spectral-simd --test spectral --ex
 
 These checks use one simulated timeline. They do not test concurrent publication, independent device clocks, GPU presentation or callback deadlines.
 
+The [independent schedule test](../../crates/chassis-dsp/tests/presentation.rs) compares 400 blocks of 128 samples with and without metering, bit for bit. It checks presentation against full history with an explicit eviction cutoff, including 378 blocks without a request, repeated positions, seek and shutdown. Run `cargo test --release --locked -p chassis-dsp --test presentation`.
+
+The thread-local heap probe observed no allocations or frees during the paired audio calls. The producer scans at most one extra block for peak and overwrites one fixed-size copyable reading. It has no wait, retry or resource release path. The display scans four slots. These bounds apply to the simulation, not a cross-thread implementation.
+
 ## Pre-release qualification scope
 
 The [SDK baseline](sdk-baseline.md) is qualified at `90dd4b6` for the declared targets and headless workflows. The crates and CHSS bytes remain pre-alpha; no version, release or host-session compatibility is approved. A host run qualifies only the named integration. It cannot replace the headless checks.

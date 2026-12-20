@@ -1,14 +1,11 @@
-# Current task — independent audio and visual progress
+# Current task — concurrent measurement delivery
 
-[Milestone](roadmap.md) · [Timing contract](design/media-execution.md) · [Starting example](../crates/chassis-dsp/examples/audio_visual.rs)
+[Milestone](roadmap.md) · [Selection policy](design/media-execution.md#independent-schedules) · [Schedule reference](../crates/chassis-dsp/tests/presentation.rs)
 
-First reproduce a lost measurement: publish two windows, then request a presentation between their availability times. A single latest-value slot has already overwritten the only eligible result. Compare a bounded handoff with an unbounded reference using deterministic schedules, not wall-clock sleeps.
+Test whether a real reader can observe coherent, time-stamped measurements without delaying audio. Start with the existing runtime telemetry publication rules. A snapshot of bounded history is an alternative to a queue; do not assume a single latest reading suffices.
 
-## Acceptance checks
+- Compare quiescent reads against the schedule reference. Under contention, specify bounded failure or hold behavior. Reject torn, future and stale-generation readings.
+- Stall the reader while the producer advances. Exercise seek, late publication, reader disconnect and shutdown. Destroy shared storage off audio.
+- Verify concurrency separately from numerical output and callback heap bounds. Use controlled interleavings, not sleeps. Document memory ordering, work bounds and any target assumptions.
 
-- Vary producer lead, display stalls, skipped and repeated requests, shutdown and overrun. Specify when to hold or show no result. Never show future data. This policy is for replaceable measurements, not ordered events.
-- Seek back to a previously used position. Reject old-generation results even if they arrive after the seek.
-- Compare audio with presentation disabled. Bound work and storage. Check for callback allocation, blocking, retries and resource destruction separately. Keep FFT and display work off the audio callback.
-- If the experiment introduces concurrent publication, verify it separately from the schedule simulation. Reuse existing telemetry only if its delivery and ownership rules fit.
-
-Record the result and advance this task. A public queue, scheduler or graphics backend is not required.
+Keep the experiment private to tests until a caller needs a shared API. Record checks and advance this task. No device, graphics backend or clock synchronization is required.
