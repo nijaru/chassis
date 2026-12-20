@@ -2,11 +2,11 @@
 
 Chassis currently provides standalone audio DSP, component execution, sequential rendering and CLAP export. [Media time](design/media-execution.md) and [standalone controls](design/component-schema.md#semantic-controls-versus-audio-topology) also work without audio processing. See the [workspace](../README.md#workspace) for available packages and the [validation record](design/validation.md) for what has been qualified.
 
-## Active milestone — measurement timing across variable audio blocks
+## Active milestone — stateful playback after a seek
 
-The [concurrent display test](design/validation.md#headless-media-checks) delivered four recent peaks through existing telemetry without a new queue. It assumes one publication every 128 samples.
+The [measurement checks](design/validation.md#headless-media-checks) now cover fixed sample windows across variable callbacks, concurrent readers and generation changes. Existing meters and telemetry suffice for that experiment.
 
-[Next experiment](next-runtime-slice.md): keep measurement time independent of callback boundaries. Compare different block partitions against a fixed-hop reference before deciding whether any reusable API is missing.
+[Next experiment](next-runtime-slice.md): compare a stateful path after a seek with the corresponding range of a continuous render. Establish what replay or restored history must include before considering another execution API.
 
 ## Later decisions
 

@@ -1,11 +1,11 @@
-# Current task — measurement timing across variable audio blocks
+# Current task — stateful playback after a seek
 
-[Milestone](roadmap.md) · [Selection policy](design/media-execution.md#independent-schedules) · [Threaded fixture](../crates/chassis-runtime/tests/presentation.rs)
+[Milestone](roadmap.md) · [Execution boundaries](architecture.md#composition-and-execution) · [Kernel checkpoint example](../crates/chassis-dsp/examples/checkpoint_preview.rs)
 
-Feed identical audio in different callback partitions. Keep peak windows on a 128-sample grid, not on callback boundaries. Compare values and availability at equal completed positions with an independent offline reference.
+Exercise a prepared runtime path, not just a cloned kernel. Use a continuous render as the reference for a range beginning inside a stateful response. Compare reset plus replay with different callback partitions and an independently driven offline range.
 
-- Include callbacks smaller and larger than a hop, an incomplete final window and a seek mid-window. Do not combine generations or publish partial windows as complete.
-- Check stalls and eviction. State whether a reader can observe intermediate hops during a callback. Bound publications by the accepted block limit and verify heap behavior separately.
-- Keep timing independent of callback count. Document when publication count is a valid proxy and when a caller would need explicit timestamps.
+- Seek back to a previously visited position. Show that a cold start at the numeric position can give the wrong output. Include a control change before the selection and automation crossing its start.
+- Account for parameter state, DSP history and any delay or compensation history separately. Identify what reset actually restores. Compare the first selected sample, the rest of the range and any bounded drain.
+- Keep source replay and checkpoint validity with the caller. Verify bounded callback behavior separately. Reuse existing examples and test support before adding interfaces.
 
-Keep the experiment in tests. Record checks and advance the task; do not introduce a general scheduler or public transport without a demonstrated need.
+Record results and advance this task. No project timeline, public checkpoint format or live replacement API is required.
