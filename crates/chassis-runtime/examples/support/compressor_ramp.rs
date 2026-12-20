@@ -5,7 +5,11 @@ use super::{
     ParameterEventValue, ParameterEvents, ProcessConfig, ProcessContext, ProcessMode, RATE,
     TransportSnapshot, fixed, heap::HeapProbe,
 };
-use chassis_runtime::render::{Ramp, RenderBlock, RenderPlan, RenderStatus};
+use chassis_runtime::{
+    composition::StereoCompensation,
+    render::{Ramp, RenderBlock, RenderPlan, RenderStatus},
+    runtime::{InstanceRuntime, LatencySamples, TailLength},
+};
 use std::num::NonZeroU32;
 
 const START: usize = 11;
@@ -22,10 +26,9 @@ fn input() -> [[f64; LENGTH]; 2] {
     audio
 }
 
-fn run(offline: bool, omit_anchor: bool) -> [[f64; LENGTH]; 2] {
+fn prepared() -> InstanceRuntime<super::Active> {
     let component = BoundComponent::new(Insert).unwrap();
     let mut runtime = component.instantiate();
-    let mix = runtime.parameters().index(super::MIX).unwrap();
     let max_frames = NonZeroU32::new(MAX_FRAMES).unwrap();
     runtime
         .activate(
@@ -34,6 +37,13 @@ fn run(offline: bool, omit_anchor: bool) -> [[f64; LENGTH]; 2] {
             DEFAULT_EFFECT_CONFIGURATION,
         )
         .unwrap();
+    runtime
+}
+
+fn run(offline: bool, omit_anchor: bool) -> [[f64; LENGTH]; 2] {
+    let mut runtime = prepared();
+    let mix = runtime.parameters().index(super::MIX).unwrap();
+    let max_frames = NonZeroU32::new(MAX_FRAMES).unwrap();
     let latency = runtime.active_latency().unwrap();
     let mut audio = input();
     let ramp = Ramp::Plain(mix);
@@ -116,4 +126,106 @@ fn original_ramp_survives_both_schedulers() {
         let wrong = run(offline, true);
         assert_ne!(wrong[0][20].to_bits(), expected[0][20].to_bits());
     }
+}
+
+const SEEK: usize = 37;
+const DELAY: usize = 5;
+
+// The insert has no tail, but its caller aligns it to a slower path.
+// Keep raw output positions so both the startup gap and drain are observable.
+fn playback(
+    runtime: &mut InstanceRuntime<super::Active>,
+    delay: &mut StereoCompensation<f64>,
+    from: usize,
+    schedule: &[usize],
+) -> [[f64; LENGTH + DELAY]; 2] {
+    let mix = runtime.parameters().index(super::MIX).unwrap();
+    let [mut left, mut right] = input();
+    let mut output = [[0.; LENGTH + DELAY]; 2];
+    let mut start = from;
+    for &size in schedule.iter().cycle() {
+        let end = (start + size).min(LENGTH);
+        let frames = u32::try_from(end - start).unwrap();
+        let probe = HeapProbe::start();
+        let mut points = [ParameterEvent::set(0, mix, ParameterEventValue::Float(0.)); 2];
+        let mut count = 0;
+        for point in Ramp::Plain(mix).project(start, 0..frames, START..=END, level) {
+            points[count] = point;
+            count += 1;
+        }
+        let events = ParameterEvents::new(&points[..count], frames, 2).unwrap();
+        let context =
+            ProcessContext::new(ProcessMode::Realtime, &TransportSnapshot::UNKNOWN, events);
+        runtime
+            .process_stereo_in_place(
+                context,
+                &mut [&mut left[start..end], &mut right[start..end]],
+            )
+            .unwrap();
+        for i in start..end {
+            [output[0][i], output[1][i]] = delay.process_frame([left[i], right[i]]);
+        }
+        probe.assert_empty();
+        start = end;
+        if start == LENGTH {
+            break;
+        }
+    }
+    assert_eq!(runtime.active_tail(), Some(TailLength::ZERO));
+    let probe = HeapProbe::start();
+    for i in LENGTH..LENGTH + DELAY {
+        [output[0][i], output[1][i]] = delay.process_frame([0.; 2]);
+    }
+    probe.assert_empty();
+    output
+}
+
+#[test]
+fn replay_rebuilds_detector_and_delayed_output_after_seek() {
+    let offline = run(true, false);
+    let mut runtime = prepared();
+    let target = LatencySamples::new(u32::try_from(DELAY).unwrap());
+    let mut delay = StereoCompensation::new(runtime.active_latency().unwrap(), target).unwrap();
+    let continuous = playback(&mut runtime, &mut delay, 0, &[64, 39]);
+    for (raw, reference) in continuous.iter().zip(offline) {
+        assert_eq!(&raw[..DELAY], &[0.; DELAY]);
+        assert_eq!(&raw[DELAY..], &reference);
+    }
+
+    let mix = runtime.parameters().index(super::MIX).unwrap();
+    for (from, schedule) in [(SEEK, &[1, 17, 29][..]), (0, &[1]), (0, &[13, 31, 2, 47])] {
+        // Abandon a louder pass with a detector peak that the test input
+        // cannot overwrite, and leave its output pending in the delay.
+        let mut loud = [[9.], [-9.]];
+        runtime
+            .process_stereo_in_place(super::context(1, &[]), &mut loud)
+            .unwrap();
+        delay.process_frame(loud.map(|channel| channel[0]));
+        let probe = HeapProbe::start();
+        runtime.reset().unwrap();
+        delay.reset();
+        probe.assert_empty();
+        assert_eq!(
+            runtime.parameters().get_event_value(mix),
+            Some(ParameterEventValue::Float(1.))
+        );
+        // Reset clears DSP history, not the completed control. Restore the
+        // caller's initial mix before replay; a cold start gets the correct
+        // automation anchor but not the earlier stereo transient.
+        runtime
+            .parameters_mut()
+            .set_event_value(mix, ParameterEventValue::Float(0.))
+            .unwrap();
+        let raw = playback(&mut runtime, &mut delay, from, schedule);
+        let first = SEEK + DELAY;
+        if from == SEEK {
+            assert_ne!(raw[0][first].to_bits(), continuous[0][first].to_bits());
+        } else {
+            for ((actual, reference), rendered) in raw.iter().zip(&continuous).zip(&offline) {
+                assert_eq!(&actual[..first], &reference[..first]);
+                assert_eq!(&actual[first..], &rendered[SEEK..]);
+            }
+        }
+    }
+    runtime.deactivate().unwrap();
 }

@@ -1,11 +1,11 @@
-# Current task — stateful playback after a seek
+# Current task — switching between aligned stateful paths
 
-[Milestone](roadmap.md) · [Execution boundaries](architecture.md#composition-and-execution) · [Kernel checkpoint example](../crates/chassis-dsp/examples/checkpoint_preview.rs)
+[Milestone](roadmap.md) · [Seek evidence](design/validation.md#stateful-playback-after-a-seek) · [Parallel merge](design/composition.md#parallel-stereo-merge)
 
-Exercise a prepared runtime path, not just a cloned kernel. Use a continuous render as the reference for a range beginning inside a stateful response. Compare reset plus replay with different callback partitions and an independently driven offline range.
+Compare two independently prepared paths with different latency and stateful responses. Use continuous renders of each as references. Select between them at a common presentation position after a seek, then switch back. Keep switching policy in the test caller.
 
-- Seek back to a previously visited position. Show that a cold start at the numeric position can give the wrong output. Include a control change before the selection and automation crossing its start.
-- Account for parameter state, DSP history and any delay or compensation history separately. Identify what reset actually restores. Compare the first selected sample, the rest of the range and any bounded drain.
-- Keep source replay and checkpoint validity with the caller. Verify bounded callback behavior separately. Reuse existing examples and test support before adding interfaces.
+- Reconstruct history and align both paths before selection. Vary callback partitions and place a switch inside a block. Compare the samples on both sides of each switch and drain with the corresponding reference slices.
+- Show what goes wrong when a path starts cold or compensation is stale. Separate switching between warm paths from replacing a reset plan. Verify failed preparation leaves the previous audio and timing intact.
+- Bound process work and storage independently of replay length. Keep preparation, replay setup and retirement off audio. Do not infer click-free behavior from sample alignment.
 
-Record results and advance this task. No project timeline, public checkpoint format or live replacement API is required.
+Reuse existing fixtures. Record results and advance this task; no public graph, preset workflow or transition API is required.

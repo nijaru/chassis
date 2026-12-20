@@ -2,11 +2,11 @@
 
 Chassis currently provides standalone audio DSP, component execution, sequential rendering and CLAP export. [Media time](design/media-execution.md) and [standalone controls](design/component-schema.md#semantic-controls-versus-audio-topology) also work without audio processing. See the [workspace](../README.md#workspace) for available packages and the [validation record](design/validation.md) for what has been qualified.
 
-## Active milestone — stateful playback after a seek
+## Active milestone — switching between aligned stateful paths
 
-The [measurement checks](design/validation.md#headless-media-checks) now cover fixed sample windows across variable callbacks, concurrent readers and generation changes. Existing meters and telemetry suffice for that experiment.
+The [seek experiment](design/validation.md#stateful-playback-after-a-seek) matched a continuous render by restoring controls and replaying history. Starting at the selected sample with the correct automation value was not enough.
 
-[Next experiment](next-runtime-slice.md): compare a stateful path after a seek with the corresponding range of a continuous render. Establish what replay or restored history must include before considering another execution API.
+[Next experiment](next-runtime-slice.md): compare independently warmed paths at the same presentation position. Determine what switching requires beyond existing compensation and prepared replacement, without assuming a graph or a seamless transition.
 
 ## Later decisions
 

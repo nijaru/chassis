@@ -96,6 +96,12 @@ Local Apple Silicon macOS, Rust 1.100.1. Both locked workspace suites passed (40
 
 Reproduce with `cargo test --locked -p chassis-conformance-dsp --example offline_edit` and `cargo test --locked -p chassis-runtime --all-features --test realtime_alloc linked_composition`.
 
+### Stateful playback after a seek
+
+Run `cargo test --release --locked -p chassis-runtime --example embedded_compressor`. The [seek fixture](../../crates/chassis-runtime/examples/support/compressor_ramp.rs) compares a continuous stereo pass with an independently partitioned offline render. A transient at frame 10 drives a linked detector before a wet ramp over frames 11–75. Starting cold at frame 37 with the correct ramp anchor changes the first selected sample.
+
+After a louder pass, resetting the active insert clears the detector but preserves the completed mix of 1. The caller separately restores the starting mix of 0 and resets five frames of stereo compensation. Replaying from zero with single-frame and irregular calls matched the continuous prefix and the offline selection through the last drained frame. The insert itself reports zero tail. The heap probe observed no allocations or frees during measured reset, block processing or compensation drain. Replay cost grows with the prefix; the test does not put an unbounded seek inside one callback or establish a universal preroll length.
+
 ### Live parallel merge in a direct embedding
 
 The [allocation fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs), enabled by `shared-preparation`, uses caller-owned SPSC lanes to replace one active branch and its dry delay together. The old plan keeps processing while a worker is late. The caller prepares a newer activation with a different reported latency, installs both branches at the next block boundary, and discards the now-stale worker result. The upstream gain instance is not replaced: timed steps and their committed values carry across the edit.
