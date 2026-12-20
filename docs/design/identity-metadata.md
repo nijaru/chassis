@@ -15,7 +15,7 @@ Changing a Rust type, crate name, directory, wrapper backend, or Chassis version
 Use one stable reverse-domain product ID, for example:
 
 ```text
-com.nijaru.invisibull
+com.example.filter
 com.example.synth
 ```
 
@@ -113,27 +113,27 @@ Illustrative only:
 
 ```toml
 [workspace.metadata.chassis.vendor]
-id = "com.nijaru"
-name = "Nijaru"
-au-manufacturer = "NijR"
+id = "com.example"
+name = "Example Audio"
+au-manufacturer = "ExAu"
 
 [package.metadata.chassis]
-id = "com.nijaru.invisibull"
-name = "Invisibull"
+id = "com.example.filter"
+name = "Example Filter"
 ```
 
 Resolved manifest concept:
 
 ```text
-canonical: com.nijaru.invisibull
-clap:      com.nijaru.invisibull
+canonical: com.example.filter
+clap:      com.example.filter
 vst3:
   processor: <frozen 128-bit id>
   controller: <frozen id if separate>
 au:
   type:         aufx
-  manufacturer: NijR
-  subtype:      Invi
+  manufacturer: ExAu
+  subtype:      Filt
 bundle ids: ...
 ```
 
