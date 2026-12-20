@@ -1,11 +1,11 @@
-# Current task — switching between aligned stateful paths
+# Current task — automation across processing schedules
 
-[Milestone](roadmap.md) · [Seek evidence](design/validation.md#stateful-playback-after-a-seek) · [Parallel merge](design/composition.md#parallel-stereo-merge)
+[Milestone](roadmap.md) · [Block delivery](design/composition.md#block-delivery) · [Existing ramp example](../crates/chassis-runtime/examples/support/compressor_ramp.rs)
 
-Compare two independently prepared paths with different latency and stateful responses. Use continuous renders of each as references. Select between them at a common presentation position after a seek, then switch back. Keep switching policy in the test caller.
+The existing compressor ramp rises from zero to one over 64 intervals. Compare less convenient ramps with an independent sample-domain reference before generalizing the exact agreement seen there.
 
-- Reconstruct history and align both paths before selection. Vary callback partitions and place a switch inside a block. Compare the samples on both sides of each switch and drain with the corresponding reference slices.
-- Show what goes wrong when a path starts cold or compensation is stale. Separate switching between warm paths from replacing a reset plan. Verify failed preparation leaves the previous audio and timing intact.
-- Bound process work and storage independently of replay length. Keep preparation, replay setup and retirement off audio. Do not infer click-free behavior from sample alignment.
+- Use non-power-of-two durations, rising and falling segments, held regions and a selection beginning inside a ramp. Compare realtime projection and sequential offline delivery under single-frame, irregular and maximum-size calls.
+- Check event positions, endpoints and completed values separately from interpolated values and audio. Quantify rounding against the reference; do not mask missing anchors or shifted controls with a broad tolerance.
+- Reuse the prepared insert and heap probes. Correct any demonstrated contract defect and document the numerical limits. Do not introduce a new timeline or automation service.
 
-Reuse existing fixtures. Record results and advance this task; no public graph, preset workflow or transition API is required.
+Record checks and advance this task.

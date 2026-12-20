@@ -128,6 +128,9 @@ fn original_ramp_survives_both_schedulers() {
     }
 }
 
+#[path = "warm_switch.rs"]
+mod warm_switch;
+
 const SEEK: usize = 37;
 const DELAY: usize = 5;
 

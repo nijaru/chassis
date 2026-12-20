@@ -102,6 +102,14 @@ Run `cargo test --release --locked -p chassis-runtime --example embedded_compres
 
 After a louder pass, resetting the active insert clears the detector but preserves the completed mix of 1. The caller separately restores the starting mix of 0 and resets five frames of stereo compensation. Replaying from zero with single-frame and irregular calls matched the continuous prefix and the offline selection through the last drained frame. The insert itself reports zero tail. The heap probe observed no allocations or frees during measured reset, block processing or compensation drain. Replay cost grows with the prefix; the test does not put an unbounded seek inside one callback or establish a universal preroll length.
 
+### Switching aligned paths
+
+The [warm switch fixture](../../crates/chassis-runtime/examples/support/warm_switch.rs) replays two prepared stereo compressors to source frame 37. One path has five frames of input delay and twice the drive; the other delays its output to match. Both advance through every block, including an attack at frame 61 while the first path is inaudible. The caller selects the second path over [48, 84) in source frames. Both switches fit inside one 64-frame call.
+
+Single-frame, irregular and 64-frame schedules matched the corresponding slices of two uninterrupted standalone renders through the five-frame drain. A cold second path and a one-frame compensation error each changed the selected samples. Preparing a four-frame target failed without changing the live pair. This is a hard switch between warm histories, not a click-free transition or a transfer of history to a reset replacement.
+
+The heap probe observed no allocation or release inside the paired calls. Each call processes two inserts with two fixed stereo scratch buffers of 64 frames each. Preparation, rejection and teardown occur outside those calls. Replay still costs work proportional to the prefix. Run `cargo test --release --locked -p chassis-runtime --all-features --example embedded_compressor --test realtime_alloc` to include the separate replacement and retirement checks.
+
 ### Live parallel merge in a direct embedding
 
 The [allocation fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs), enabled by `shared-preparation`, uses caller-owned SPSC lanes to replace one active branch and its dry delay together. The old plan keeps processing while a worker is late. The caller prepares a newer activation with a different reported latency, installs both branches at the next block boundary, and discards the now-stale worker result. The upstream gain instance is not replaced: timed steps and their committed values carry across the edit.
