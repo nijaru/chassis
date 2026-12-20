@@ -33,7 +33,7 @@ fn prepared() -> InstanceRuntime<super::Active> {
     runtime
         .activate(
             &component,
-            ProcessConfig::new(RATE, None, max_frames, 2).unwrap(),
+            ProcessConfig::new(RATE, None, max_frames, super::MAX_EVENTS).unwrap(),
             DEFAULT_EFFECT_CONFIGURATION,
         )
         .unwrap();
@@ -127,6 +127,9 @@ fn original_ramp_survives_both_schedulers() {
         assert_ne!(wrong[0][20].to_bits(), expected[0][20].to_bits());
     }
 }
+
+#[path = "ramp_precision.rs"]
+mod ramp_precision;
 
 #[path = "warm_switch.rs"]
 mod warm_switch;

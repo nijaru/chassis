@@ -96,6 +96,12 @@ Local Apple Silicon macOS, Rust 1.100.1. Both locked workspace suites passed (40
 
 Reproduce with `cargo test --locked -p chassis-conformance-dsp --example offline_edit` and `cargo test --locked -p chassis-runtime --all-features --test realtime_alloc linked_composition`.
 
+### Fractional automation
+
+The [fractional ramp test](../../crates/chassis-runtime/examples/support/ramp_precision.rs) compares a plain wet mix against integer ratios evaluated at each source sample. The rise spans 31 intervals, the fall 37. Run `cargo test --release --locked -p chassis-runtime --example embedded_compressor`.
+
+Across realtime and sequential offline processing, three schedules (one frame, irregular, 64 frames) and two starts (zero and frame 23 after replay), point offsets, kinds, anchors, endpoints, holds and completed values matched exactly. Equal partitions produced equal audio in both modes. Single-frame delivery matched the sample reference exactly. The largest observed absolute differences from the reference were 1.11 × 10⁻¹⁶ in interpolated mix and 6.94 × 10⁻¹⁸ in audio (rounded). Clipping introduces rounded intermediate anchors; different partitions need not be bit-identical. These numbers describe this signal and plain curve, not arbitrary mappings or DSP. The block heap probe observed no allocations or frees.
+
 ### Stateful playback after a seek
 
 Run `cargo test --release --locked -p chassis-runtime --example embedded_compressor`. The [seek fixture](../../crates/chassis-runtime/examples/support/compressor_ramp.rs) compares a continuous stereo pass with an independently partitioned offline render. A transient at frame 10 drives a linked detector before a wet ramp over frames 11–75. Starting cold at frame 37 with the correct ramp anchor changes the first selected sample.

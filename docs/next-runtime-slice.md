@@ -1,11 +1,11 @@
-# Current task — automation across processing schedules
+# Current task — runnable stateful range rendering
 
-[Milestone](roadmap.md) · [Block delivery](design/composition.md#block-delivery) · [Existing ramp example](../crates/chassis-runtime/examples/support/compressor_ramp.rs)
+[Milestone](roadmap.md) · [Embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) · [Block delivery](design/composition.md#block-delivery)
 
-The existing compressor ramp rises from zero to one over 64 intervals. Compare less convenient ramps with an independent sample-domain reference before generalizing the exact agreement seen there.
+Make the tested seek and automation behavior usable from a runnable Rust example, not only test fixtures. Reuse the existing stereo insert and sequential renderer. Keep the application in charge of the range, source and sink.
 
-- Use non-power-of-two durations, rising and falling segments, held regions and a selection beginning inside a ramp. Compare realtime projection and sequential offline delivery under single-frame, irregular and maximum-size calls.
-- Check event positions, endpoints and completed values separately from interpolated values and audio. Quantify rounding against the reference; do not mask missing anchors or shifted controls with a broad tolerance.
-- Reuse the prepared insert and heap probes. Correct any demonstrated contract defect and document the numerical limits. Do not introduce a new timeline or automation service.
+- Stream a synthetic source longer than the scratch buffer. Render a selection beginning inside a ramp after an earlier loud transient. Reconstruct history without retaining the entire prefix and emit only selected samples.
+- Compare against a continuous pass using a different partition schedule. Check selected length, first and last samples, and the documented rounding limits. Demonstrate why cold-starting the range is different.
+- Keep the invocation and explanation short. Prefer sharing example code over duplicating test drivers. No codec, project model or new public abstraction is required.
 
 Record checks and advance this task.
