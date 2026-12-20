@@ -40,7 +40,7 @@ For a first direct embedding, use [the stereo gain example](crates/chassis-runti
 cargo run --locked -p chassis-runtime --example embedded_gain
 ```
 
-For a stateful stereo insert, run `cargo run --locked -p chassis-runtime --example embedded_compressor`. The [example](crates/chassis-runtime/examples/embedded_compressor.rs) keeps the detector running while dry and compares timed wet/dry changes against standalone processing.
+For a stateful stereo insert, run `cargo run --locked -p chassis-runtime --example embedded_compressor`. The [example](crates/chassis-runtime/examples/embedded_compressor.rs) keeps the detector running while dry and compares timed wet/dry changes against standalone processing. Its [range render](crates/chassis-runtime/examples/support/range_render.rs) replays earlier audio in 64-frame scratch, then saves only the selection. Starting cold misses the earlier peak even with the correct wet mix.
 
 For two independently placed sources, run `cargo run --locked -p chassis-runtime --example aligned_inputs`. The [example](crates/chassis-runtime/examples/aligned_inputs.rs) compares an offline mix, a streaming loop and a preview against the same expected samples.
 

@@ -104,6 +104,10 @@ Across realtime and sequential offline processing, three schedules (one frame, i
 
 ### Stateful playback after a seek
 
+Run `cargo run --locked -p chassis-runtime --example embedded_compressor`. The [range render](../../crates/chassis-runtime/examples/support/range_render.rs) discards 1,061 frames of replay using 64 frames of stereo scratch. The selection starts 26 intervals into a 64-interval wet ramp, after a right-channel peak at frame 1,034. Both channels of all 90 frames in `1061..1151` matched a differently partitioned 1,200-frame continuous pass exactly, including the first and last frames. Starting cold changed the first left sample. This insert has no latency or tail; exact equality here is specific to this ramp and signal.
+
+The example passed all seven release tests. Workspace tests passed with default and all features (502 and 526), along with formatting, all-target all-feature Clippy, cargo-deny and cargo-machete.
+
 Run `cargo test --release --locked -p chassis-runtime --example embedded_compressor`. The [seek fixture](../../crates/chassis-runtime/examples/support/compressor_ramp.rs) compares a continuous stereo pass with an independently partitioned offline render. A transient at frame 10 drives a linked detector before a wet ramp over frames 11–75. Starting cold at frame 37 with the correct ramp anchor changes the first selected sample.
 
 After a louder pass, resetting the active insert clears the detector but preserves the completed mix of 1. The caller separately restores the starting mix of 0 and resets five frames of stereo compensation. Replaying from zero with single-frame and irregular calls matched the continuous prefix and the offline selection through the last drained frame. The insert itself reports zero tail. The heap probe observed no allocations or frees during measured reset, block processing or compensation drain. Replay cost grows with the prefix; the test does not put an unbounded seek inside one callback or establish a universal preroll length.

@@ -1,11 +1,9 @@
-# Current task — runnable stateful range rendering
+# Current task — interrupted range renders
 
-[Milestone](roadmap.md) · [Embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) · [Block delivery](design/composition.md#block-delivery)
+[Milestone](roadmap.md) · [Range example](../crates/chassis-runtime/examples/support/range_render.rs) · [Block delivery](design/composition.md#block-delivery)
 
-Make the tested seek and automation behavior usable from a runnable Rust example, not only test fixtures. Reuse the existing stereo insert and sequential renderer. Keep the application in charge of the range, source and sink.
+Extend the range example's tests to cancel at a block boundary inside the wet ramp. Check the render status, consumed and written counts, and the exact prefix delivered to the sink.
 
-- Stream a synthetic source longer than the scratch buffer. Render a selection beginning inside a ramp after an earlier loud transient. Reconstruct history without retaining the entire prefix and emit only selected samples.
-- Compare against a continuous pass using a different partition schedule. Check selected length, first and last samples, and the documented rounding limits. Demonstrate why cold-starting the range is different.
-- Keep the invocation and explanation short. Prefer sharing example code over duplicating test drivers. No codec, project model or new public abstraction is required.
+Resume at the first unwritten source frame on the same active insert. Compare the joined result against uninterrupted playback under a different schedule. Also cancel during discarded replay: no selected samples should reach the sink. Keep the zero-latency, zero-tail constraint explicit. Do not assume a stopped processor, a failed sink or a drained effect can resume the same way.
 
-Record checks and advance this task.
+Run the release example tests and workspace checks, record evidence and advance this task.

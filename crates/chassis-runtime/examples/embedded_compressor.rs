@@ -9,6 +9,9 @@ mod heap;
 #[path = "support/compressor_ramp.rs"]
 mod compressor_ramp;
 
+#[path = "support/range_render.rs"]
+mod range_render;
+
 use std::num::NonZeroU32;
 
 use chassis_dsp::dynamics::{Compressor, CompressorError};
@@ -143,6 +146,20 @@ fn context(frames: u32, events: &[ParameterEvent]) -> ProcessContext<'_> {
     )
 }
 
+fn prepared() -> chassis_runtime::runtime::InstanceRuntime<Active> {
+    let component = BoundComponent::new(Insert).unwrap();
+    let mut runtime = component.instantiate();
+    let max_frames = NonZeroU32::new(MAX_FRAMES).unwrap();
+    runtime
+        .activate(
+            &component,
+            ProcessConfig::new(RATE, None, max_frames, MAX_EVENTS).unwrap(),
+            DEFAULT_EFFECT_CONFIGURATION,
+        )
+        .unwrap();
+    runtime
+}
+
 fn verify(chunk: usize) {
     let component = BoundComponent::new(Insert).unwrap();
     let mut runtime = component.instantiate();
@@ -245,11 +262,17 @@ fn verify(chunk: usize) {
     runtime.deactivate().unwrap();
 }
 
-fn main() {
+#[cfg_attr(test, test)]
+fn linked_history_automation_and_lifecycle() {
     for chunk in [1, 17, 31, 64] {
         verify(chunk);
     }
     println!("Embedded compressor matches the continuously running standalone path.");
+}
+
+fn main() {
+    linked_history_automation_and_lifecycle();
+    range_render::verify();
 }
 
 #[test]
@@ -296,6 +319,6 @@ fn split_and_paired_views_can_arrive_out_of_order() {
 }
 
 #[test]
-fn linked_history_automation_and_lifecycle() {
-    main();
+fn replay_matches_continuous_range() {
+    range_render::verify();
 }

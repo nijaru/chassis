@@ -1,9 +1,8 @@
 //! The same insert under a sequential renderer and an independent callback schedule.
 
 use super::{
-    BoundComponent, DEFAULT_EFFECT_CONFIGURATION, Insert, LENGTH, MAX_FRAMES, ParameterEvent,
-    ParameterEventValue, ParameterEvents, ProcessConfig, ProcessContext, ProcessMode, RATE,
-    TransportSnapshot, fixed, heap::HeapProbe,
+    LENGTH, MAX_FRAMES, ParameterEvent, ParameterEventValue, ParameterEvents, ProcessContext,
+    ProcessMode, RATE, TransportSnapshot, fixed, heap::HeapProbe, prepared,
 };
 use chassis_runtime::{
     composition::StereoCompensation,
@@ -24,20 +23,6 @@ fn input() -> [[f64; LENGTH]; 2] {
     let mut audio = [[0.05; LENGTH], [-0.025; LENGTH]];
     audio[1][START - 1] = -1.;
     audio
-}
-
-fn prepared() -> InstanceRuntime<super::Active> {
-    let component = BoundComponent::new(Insert).unwrap();
-    let mut runtime = component.instantiate();
-    let max_frames = NonZeroU32::new(MAX_FRAMES).unwrap();
-    runtime
-        .activate(
-            &component,
-            ProcessConfig::new(RATE, None, max_frames, super::MAX_EVENTS).unwrap(),
-            DEFAULT_EFFECT_CONFIGURATION,
-        )
-        .unwrap();
-    runtime
 }
 
 fn run(offline: bool, omit_anchor: bool) -> [[f64; LENGTH]; 2] {
