@@ -2,14 +2,14 @@
 
 Chassis is a modular Rust SDK for signal processing, starting with audio. Write an effect, instrument or event processor once, run it on caller-owned buffers, and export it as a CLAP plug-in. The same component handles timed controls, state and resources in realtime and sequential offline processing.
 
-Use [sample measurements](docs/design/measurement.md), [fixed peaking EQ](docs/design/equalization.md) and [compression](docs/design/dynamics.md) without the component runtime. The pre-alpha [composition paths](docs/design/composition.md) run stereo runtime instances serially, provide a feature-gated parallel dry/wet merge with matched replacement, and route controls, notes and one explicit stereo sidechain. The [sequential render driver](docs/design/composition.md#block-delivery) schedules caller-owned buffers, clips automation and accounts for latency and bounded tails. The [architecture](docs/architecture.md) also describes future capabilities; Chassis does not yet supply a graph engine, rendering service, media or device backend, or third-party plug-in host.
+Use [meters](docs/design/measurement.md), [gain envelopes](docs/design/gain.md), [EQ](docs/design/equalization.md) and [compression](docs/design/dynamics.md) directly on samples. The runtime supports [serial chains and parallel dry/wet processing](docs/design/composition.md) by default. Enable `shared-preparation` for live replacement of a prepared merge. The [sequential render driver](docs/design/composition.md#block-delivery) accounts for latency and tails on caller-owned buffers.
 
-**Pre-alpha / work in progress.** The crates are unpublished, and the public APIs and CHSS state format are not stable. Pre-alpha APIs may be replaced aggressively when doing so produces a simpler, safer, more general design.
+**Pre-alpha.** The crates are unpublished. Public APIs and the CHSS state format can change.
 
-For audiovisual work, [convert media timestamps](crates/chassis-time), [load controls without an audio processor](crates/chassis-runtime/tests/visual_state.rs), or run the [headless audio-reactive example](crates/chassis-dsp/examples/audio_visual.rs). This is a timing and state foundation, not a GPU or video backend.
+The [headless example](crates/chassis-dsp/examples/audio_visual.rs) uses [rational time conversion](crates/chassis-time) to draw a text level display from synthetic audio. It simulates presentation requests on one thread. Chassis does not provide a live synchronization service, graphics backend or video decoder.
 
 ```sh
-cargo run -p chassis-dsp --features spectral --example audio_visual
+cargo run --locked -p chassis-dsp --features spectral --example audio_visual
 ```
 
 ## Build and test
@@ -59,23 +59,24 @@ The [authoring guide](docs/design/authoring-api.md) explains which work belongs 
 | Crate | Purpose |
 | --- | --- |
 | [chassis-time](crates/chassis-time) | Exact rational media time conversion with explicit rounding |
-| [chassis-dsp](crates/chassis-dsp) | Component-independent measurement and DSP foundations, including sample peak, RMS, [inter-sample peak estimation](docs/design/measurement.md#inter-sample-peak-estimate), fixed peaking EQ, compression and [short-gap interpolation](docs/design/repair.md). Optional [spectral analysis and reconstruction](docs/design/spectral.md) |
-| [chassis-runtime](crates/chassis-runtime) | Format-independent lifecycle, audio/event ports, process buffers, parameters, automation, state, and realtime communication contracts |
+| [chassis-dsp](crates/chassis-dsp) | Component-independent measurement and DSP foundations, including sample peak, RMS, [inter-sample peak estimation](docs/design/measurement.md#inter-sample-peak-estimate), [gain envelopes](docs/design/gain.md), fixed peaking EQ, compression and [short-gap interpolation](docs/design/repair.md). Optional [spectral analysis and reconstruction](docs/design/spectral.md) |
+| [chassis-runtime](crates/chassis-runtime) | [Standalone controls and state](docs/design/component-schema.md#semantic-controls-versus-audio-topology), audio component lifecycle, ports, buffers, automation and realtime communication |
 | [chassis-clap](crates/chassis-clap) | CLAP deployment through Clack; mapped audio and coherent parameter/custom-state projection |
 | [clap-conformance](examples/clap-conformance) | One DSP library used in direct embedding and a CLAP export for parameter, automation, and state checks |
 | [clap-delayed-probe](examples/clap-delayed-probe) | Fixed-delay component for latency/PDC qualification |
 | [clap-note-probe](examples/clap-note-probe) | Output-only native-note instrument for ordering, expression, and voice-feedback qualification |
 | [clap-midi-probe](examples/clap-midi-probe) | Zero-audio MIDI 1/SysEx and MIDI 2/UMP processor for routing, ownership, and backpressure qualification |
 
-For supported events, state, controls and host limitations, see the [qualified SDK baseline](docs/design/sdk-baseline.md) and [qualification evidence](docs/design/validation.md#pre-release-qualification-scope). The [roadmap](docs/roadmap.md) distinguishes the initial component core from future SDK capabilities.
+For supported events, state, controls and host limitations, see the [qualified SDK baseline](docs/design/sdk-baseline.md) and [qualification evidence](docs/design/validation.md#pre-release-qualification-scope). The M4 qualification applies to `90dd4b6`, not later revisions.
 
 ## Design
 
-`Component` defines the schema, state policy, and processor factory. `BoundComponent<C>` keeps that definition and one immutable schema on the control side. `InstanceRuntime<P>` owns durable parameter and semantic state and coordinates activation. `Processor` owns active DSP history. The same processor model is usable through CLAP, directly inside another Rust application, and for sequential offline processing. A graph or standalone application can later compose that model without becoming a required Chassis subsystem.
+`Component` defines the schema, state policy, and processor factory. `BoundComponent<C>` keeps that definition and one immutable schema on the control side. `InstanceRuntime<P>` owns durable parameter and semantic state and coordinates activation. `Processor` owns active DSP history. The same processor model is usable through CLAP, directly inside another Rust application, and for sequential offline processing.
 
-DSP implements `Process<S>` with a borrowed `ProcessBlock<'_, S>`. Safe channel enum views support in-place, separate input/output, and cross-channel algorithms without callback-owned collections. Setup-resolved typed parameter handles provide base/effective trajectories from the block's consumed controls. Complete persistence belongs to the instance runtime. A `ClapExport` supplies a component factory and one `ClapDescriptor` without adding CLAP to the DSP library.
+DSP implements `Process<S>` with a borrowed `ProcessBlock<'_, S>`. Safe channel enum views support in-place, separate input/output, and cross-channel algorithms without callback-owned collections. Setup-resolved typed parameter handles provide base/effective trajectories from the block's consumed controls. For presets without an audio processor, see the [standalone state test](crates/chassis-runtime/tests/visual_state.rs). A `ClapExport` supplies a component factory and one `ClapDescriptor` without adding CLAP to the DSP library.
 
 - [Architecture](docs/architecture.md)
+- [Media time and window availability](docs/design/media-execution.md)
 - [Implementation roadmap](docs/roadmap.md)
 - [Current execution plan](docs/next-runtime-slice.md)
 - [Parameters, automation, and state](docs/design/parameters-state.md)

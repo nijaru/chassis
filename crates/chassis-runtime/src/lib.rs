@@ -3,8 +3,9 @@
 //! Format-independent component definitions, instance lifecycle, and processing.
 //!
 //! Domain modules expose deliberate pre-alpha contracts without plugin-format
-//! or platform dependencies. Durable state belongs to an instance runtime;
-//! active DSP history belongs to its processor.
+//! or platform dependencies. [`schema::SemanticSchema`] validates standalone
+//! controls and presets without a processor. For audio components, the instance
+//! owns durable state and its active processor owns DSP history.
 
 pub mod audio;
 pub mod automation;

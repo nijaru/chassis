@@ -22,27 +22,10 @@ A time base does not synchronize clocks. Independent devices require measured co
 - **Control:** share [parameter descriptors and semantic state](component-schema.md) without audio ports. A base value is not a sample ramp or a GPU uniform upload. The destination resolves scheduling and interpolation. A replaceable measurement may coalesce; ordered events such as note releases cannot silently use that policy.
 - **Visual:** demand can skip or repeat presentations. This is not permission to skip history updates in a stateful effect. An application must advance that history, restore it or explicitly choose a discontinuity. Treat logical image identity, storage, submitted work and a surface acquisition as distinct lifetimes. Future backends own completion and retirement. Neither GPU handles nor a surface loop belong in the audio runtime.
 
-The [headless example](../../crates/chassis-dsp/examples/audio_visual.rs) renders a monochrome level display from a 48 kHz signal at 30000/1001 fps. It simulates a shared origin and samples **complete** at the request position. It consumes every audio interval, summarizes borrowed bins into an owned value, and holds the latest available result. A second pass checks against full analysis. At the first nonzero request, 1,601 samples have elapsed. The window centered at 1,536 needs samples through 2,048 exclusive; choosing it would read ahead. The eligible center is 1,024. A deliberately skipped or repeated request must not change later pixels.
+The [headless example](../../crates/chassis-dsp/examples/audio_visual.rs) renders a monochrome level display from a 48 kHz signal at 30000/1001 fps. It assumes a shared origin and counts only samples whose intervals have ended by the requested position. It consumes every audio interval, summarizes borrowed bins into an owned value, and holds the latest available result. A second pass checks against full analysis. At the first nonzero request, 1,601 samples have elapsed. The window centered at 1,536 needs samples through 2,048 exclusive; choosing it would read ahead. The eligible center is 1,024. A deliberately skipped or repeated request must not change later pixels.
 
 This is a single-threaded timing proof, not a live queue, codec, GPU backend or callback qualification. An offline application can deliberately use future context or end padding instead. It must specify that different rule when comparing results.
 
-## Architectural audit
+## When to share execution code
 
-| Existing boundary | Decision and reason |
-| --- | --- |
-| DSP, measurements, gain and repair | Keep direct slice and native sample APIs. Add timing at the operation that knows window support, not an external callback counter. |
-| Identity, parameters, controls and CHSS | Separate validated semantic schema and document admission from audio topology and binding. Keep dense lookups local. Preserve custom validation, bounded migrations and wire format. No generic graph identity or serialized GPU resources. |
-| Automation, modulation, MIDI, events and transport | Keep sample scheduling in audio. A shared parameter type does not imply identical event delivery. |
-| Buffers, process, prepared resources, telemetry and lifecycle | Keep audio aliasing, publication, restart, failure and reclamation contracts. A completed audio block is not a GPU fence. |
-| Composition and rendering | Retain serial and parallel audio paths and sequential drain. Do not infer demand scheduling, visual dependency graphs or a master clock from audio routing. |
-| Deployment | Keep CLAP semantics and host lifetimes in the adapter. Device streaming, plug-in hosting, graphics and presentation are separate integration decisions. |
-
-A single generic processor would either require a display to keep up with every audio block or let display demand starve audio. Separate domains do risk duplicated scheduling code. Reconsider sharing execution only after independent implementations exhibit the same progress, cancellation, failure and resource-release rules. A shared name such as “frame” is insufficient.
-
-## External comparisons
-
-These are design references, not dependencies or compatibility claims.
-
-- [JUCE playhead](https://docs.juce.com/master/classjuce_1_1AudioPlayHead.html) describes a callback-start observation. [GStreamer synchronization](https://gstreamer.freedesktop.org/documentation/additional/design/synchronisation.html) distinguishes a clock, segment mapping and running time. [FFmpeg AVFrame](https://ffmpeg.org/doxygen/trunk/structAVFrame.html) associates presentation timestamps with time-base units.
-- [TouchDesigner cooking](https://docs.derivative.ca/Cook) depends on downstream demand. [Jitter jit.world](https://docs.cycling74.com/reference/jit.world/) allows manual or automatic render scheduling. Neither model makes visual demand a safe driver for continuous audio.
-- [wgpu surface textures](https://docs.rs/wgpu/latest/wgpu/struct.SurfaceTexture.html) separate acquiring a renderable surface image from presenting it. That lifetime is not the lifetime of a persistent effect or its history.
+A shared timestamp does not require a shared processing loop. If visual demand drives audio, a paused display can stop the audio stream. If every block must wait for presentation, a slow display can miss the audio deadline. Share execution code only when progress, cancellation, failure and resource-release rules agree.

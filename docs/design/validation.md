@@ -37,6 +37,19 @@ MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly miri test --locked -p chassis-
 MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-tree-borrows" cargo +nightly miri test --locked -p chassis-clap --lib raw_audio::tests
 ```
 
+### Headless media checks
+
+At `c0898ad`, the [time conversion tests](../../crates/chassis-time/src/lib.rs), [standalone preset tests](../../crates/chassis-runtime/tests/visual_state.rs) and [window timing tests](../../crates/chassis-dsp/tests/spectral.rs) passed. The [display example](../../crates/chassis-dsp/examples/audio_visual.rs) matched a complete analysis under skipped and repeated requests with both portable and native spectral features. It also showed that selecting by window center alone can read future audio.
+
+```sh
+cargo test --locked -p chassis-time
+cargo test --locked -p chassis-runtime --test visual_state
+cargo test --locked -p chassis-dsp --features spectral --test spectral --example audio_visual
+cargo test --locked -p chassis-dsp --features spectral-simd --test spectral --example audio_visual
+```
+
+These checks use one simulated timeline. They do not test concurrent publication, independent device clocks, GPU presentation or callback deadlines.
+
 ## Pre-release qualification scope
 
 The [SDK baseline](sdk-baseline.md) is qualified at `90dd4b6` for the declared targets and headless workflows. The crates and CHSS bytes remain pre-alpha; no version, release or host-session compatibility is approved. A host run qualifies only the named integration. It cannot replace the headless checks.

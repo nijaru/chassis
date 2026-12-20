@@ -199,7 +199,7 @@ Do not reintroduce constructor families whose differences only reflect the histo
 
 Once an instance is created, compatibility-sensitive schema is fixed for that instance generation.
 
-Activation and complete state admission require the original binding even when another definition has identical descriptors: equality of state identity, ports and parameters does not prove equality of validation, migration or preparation policy. A change to the immutable definition requires a new binding and new runtimes.
+Activation and admission of state for a bound audio instance require the original binding even when another definition has identical descriptors: equality of state identity, ports and parameters does not prove equality of validation, migration or preparation policy. A change to the immutable definition requires a new binding and new runtimes.
 
 Explicit dynamic reconfiguration exists within one immutable policy by deactivating and selecting another accepted audio configuration on reactivation. Immutable schema/policy changes are not silently accepted as ordinary activation changes.
 

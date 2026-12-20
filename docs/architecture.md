@@ -2,17 +2,17 @@
 
 ## Scope
 
-Chassis is a modular Rust SDK for audio, visual and control processing. Audio is the first implemented execution domain. Visual support currently consists of shared time and state contracts and a headless synchronization example, not a graphics runtime. Developers should be able to write DSP, run it in applications, or deploy it as plug-ins. A meter should work on a slice of samples. An effect should run in an offline tool or a host. A larger application should be able to use either without adopting a Chassis project model, event loop, or global engine.
+Chassis is a modular Rust SDK for signal processing. It provides audio DSP, an audio and event runtime, CLAP export, and tools for media time and control state. A meter works on a slice of samples. An effect can run in an offline tool or a host. Neither requires a Chassis project model, event loop or global engine.
 
-Use three integration tests for changes to execution:
+Evaluate execution changes against three use cases:
 
-- **Audiovisual application:** a visual operator can load a preset without an audio processor. An audio analysis stream can drive irregular presentation requests without surrendering its clock or borrowing across calls. [Media execution and time](design/media-execution.md) defines the boundaries and records the design audit.
+- **Audiovisual application:** a [visual preset](../crates/chassis-runtime/tests/visual_state.rs) needs no audio processor. The [headless display](design/media-execution.md) uses completed audio measurements at irregular presentation positions. Independent live scheduling remains unproven.
 - **DAW:** the application can schedule independent instances, supply audio, automation, events and transport, and use reported timing to align paths in its own mixer. It owns the session, musical time map, routing edits, scheduling and history on seek. It can use prepared subchains without surrendering control of the rest of the graph.
 - **Plug-in:** a single processor can be exported directly. A product can also use a prepared chain internally and report its timing through the outer processor. Neither case requires a project, audio device, file access or offline driver. The format adapter translates host calls; the product chooses its sound and exposed controls.
 
 These are design requirements, not claims of a complete DAW engine or support for loading third-party plug-ins. Keep standalone sample processing usable without any integration. Applications own file and selection policy, media catalogs, musical interpretation, model management, and CLI or agent workflows.
 
-The [qualified baseline](design/sdk-baseline.md) covers the component runtime and CLAP export. Independent [measurements](design/measurement.md), [gain envelopes](design/gain.md), [fixed peaking EQ](design/equalization.md) and [compression](design/dynamics.md) are available outside that baseline. Pre-alpha [composition paths](design/composition.md) now run runtime instances serially or as a parallel merge, with setup-prepared control, note and sidechain routes, without imposing a graph, device or render timeline. The layers below describe where capabilities belong, not what has shipped or what to build next. See the [roadmap](roadmap.md) for priorities.
+See the [workspace](../README.md#workspace) for available packages, the [qualified baseline](design/sdk-baseline.md) for revision-specific evidence and the [roadmap](roadmap.md) for priorities.
 
 ## Layers and packages
 
@@ -60,9 +60,10 @@ Keep format, toolkit, device, codec, and OS concepts at their integration bounda
 
 | Owner | Authority |
 | --- | --- |
+| `SemanticSchema` / `SemanticState` | Validated descriptors, optional persistence identity and standalone editable values; the caller supplies custom validation and migrations |
 | `Component` | Immutable schema, custom-state defaults/validation, state migrations, and activation factory |
 | `BoundComponent<C>` | Control-side definition, one immutable schema, and complete state admission |
-| `ComponentSchema` | Audio/event/parameter metadata, whole-audio-I/O policy, semantic state identity, stable-to-dense lookup |
+| `ComponentSchema` | Semantic schema plus audio/event topology and whole-audio-I/O policy |
 | `InstanceRuntime<P>` | Validated schema generation, durable parameter/custom state, held external modulation, accepted activation, lifecycle coordination |
 | `Processor` | Exclusive active DSP history and prepared resources |
 | Deployment/application layer | Host/device/editor/graph orchestration and faithful projections |
