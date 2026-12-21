@@ -6,6 +6,10 @@ Chassis currently provides standalone audio DSP, component execution, sequential
 
 The [runnable range example](design/validation.md#stateful-playback-after-a-seek) now reproduces a continuous selection by replaying the source. The [next task](next-runtime-slice.md) is to check what a caller can keep after cancellation and how to resume without duplicating output or losing detector history.
 
+## Developer workflow check
+
+After the interrupted render, test the SDK from a fresh consumer checkout. Use only the public authoring docs to embed a small effect, automate a parameter, restore state and package the same component as CLAP. Compare direct and exported output on the same input. Record undocumented steps, platform assumptions and validation failures before choosing the next API change. A successful build alone does not qualify a format or a host.
+
 ## Later decisions
 
 - **Audio applications:** prioritize reproducible gaps in processing, routing and deployment. Keep independent source scheduling, mixing policy and project state with applications. Device streaming and third-party plug-in hosting are possible integrations, not current SDK services.

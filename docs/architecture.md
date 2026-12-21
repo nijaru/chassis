@@ -52,7 +52,7 @@ The application chooses the render range, latency trimming, tail cutoff and canc
 
 ### Integration boundaries
 
-The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. CLAP is the first integration baseline, not the end of desktop plug-in deployment. [VST3 is the next plug-in format to evaluate](roadmap.md#plug-in-deployment). Compare a reviewed wrapper with a native adapter against the shared semantics and lifecycle. A wrapper target is not supported merely because it builds; a focused probe can test core assumptions before either route is adopted.
+The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. See [plug-in deployment](roadmap.md#plug-in-deployment) for format priorities. Compare a reviewed wrapper with a native adapter against the shared semantics and lifecycle. A wrapper target is not supported merely because it builds; a focused probe can test core assumptions before either route is adopted.
 
 Keep format, toolkit, device, codec, and OS concepts at their integration boundaries. Do not wrap a dependency merely to hide its name; wrap where Chassis must own stronger semantic or lifecycle guarantees.
 

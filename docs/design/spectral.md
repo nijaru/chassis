@@ -14,7 +14,7 @@ Choose a power-of-two length `N` from 2 through 65,536 and let `H = N/2`. Frame 
 
 ## Window positions
 
-`Spectrum::timing()` and the first argument to each `Transform` edit expose the same `WindowTiming`. Migrate edits from `|bins|` to `|timing, bins|` (or `|_, bins|`). Do not count visitor calls. Each channel starts its own sample origin at zero after construction, reset or finish. The center advances by `H`; the signed logical window includes padding. The half-open input range excludes padding and may end before the final center. If `requires_finish()` is true, reaching that range's end alone is insufficient: the caller must signal EOF. A stream must fit the next hop position in `u64`; overflow panics rather than wrapping.
+`Spectrum::timing()` and the first argument to each `Transform` edit expose the same `WindowTiming`. Do not count visitor calls. Each channel starts its own sample origin at zero after construction, reset or finish. The center advances by `H`; the signed logical window includes padding. The half-open input range excludes padding and may end before the final center. If `requires_finish()` is true, reaching that range's end alone is insufficient: the caller must signal EOF. A stream must fit the next hop position in `u64`; overflow panics rather than wrapping.
 
 See [media execution](media-execution.md) for how a presentation uses completed measurements without looking ahead.
 

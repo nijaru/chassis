@@ -245,7 +245,7 @@ Run the [isolated queue probe](../../tools/vst3-probe/README.md) with `cargo +1.
 
 The [process cases](../../tools/vst3-probe/tests/support/processor_cases.rs) call the actual `IAudioProcessor` vtable through a local Rust host. They negotiate offline stereo f64, reject f32, enforce the setup frame limit, and pass host-owned `ProcessData`, audio buses and `IParameterChanges`. Both block partitions match the shared output bit-for-bit with either disjoint or exact in-place buffers and save the expected canonical runtime state. Successful calls in that matrix had zero measured calling-thread allocations and deallocations.
 
-The process cases do not qualify the full `IComponent` lifecycle, bus layouts beyond stereo, zero-frame flush, cross-thread host behavior, deadlines, a C++ host, a DAW, or a packaged VST3. The next probe adds the state stream boundary.
+The process cases do not qualify the full `IComponent` lifecycle, bus layouts beyond stereo, zero-frame flush, cross-thread host behavior, deadlines, a C++ host, a DAW, or a packaged VST3.
 
 ### VST3 state stream probe
 

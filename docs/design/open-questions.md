@@ -16,12 +16,10 @@ Use the resource-backed workload to resolve these questions. An executor impleme
 
 ## Bounds and failure policy
 
-How should larger observation streams report their capacity outcomes? The transient publisher already returns explicit backpressure and preserves ownership. Existing event bounds and [CLAP control reservations/refusal](parameters-state.md#bounded-clap-product-controls) already have explicit policies; preserve them rather than reopening their ownership. Essential events and replaceable observations need not have the same loss/failure policy. Make outcomes visible without realtime logging, blocking, or hidden allocation. Clarify which failures end a run and which permit continued valid processing.
-
-Additional event targeting, portable activity/sleep hints, larger observation streams, and richer I/O policies are not automatic core gates. The supported subset must remain explicit; no silent flattening of note identity, MIDI information, source ordering, or labeled layouts.
+Which larger observation streams may replace old values, which require backpressure, and which failures invalidate continued processing? Distinguish these from the existing [CLAP control reservations and refusal policy](parameters-state.md#bounded-clap-product-controls).
 
 ## Compatibility and extension decisions
 
 For the [reviewed M4 surface](sdk-baseline.md#three-independent-compatibility-decisions), which trait obligations, exhaustive recovery decisions and diagnostics can we preserve across revisions? Which CHSS readers, migration paths, fixtures and limits can we support independently of Rust source compatibility? A named-host session requires separate evidence.
 
-VST3 is the next format under consideration. The [wrapper screen](../research/vst3-wrapper-screen.md) and [native probes](validation.md#cross-format-differential-gate) inform the projection choice; which native implementation, dependency/packaging route and host/platform matrix can we maintain? Editor attachment/toolkits, devices/standalone, further formats, graphs/PDC, hosting, and media/offline job infrastructure still require separate scope decisions. Their boundaries must preserve the existing semantic authority.
+For VST3, which implementation, dependency and packaging route can preserve the shared semantics, and which host/platform matrix can we maintain? Compare the [wrapper screen](../research/vst3-wrapper-screen.md) with the [native probes](validation.md#cross-format-differential-gate).
