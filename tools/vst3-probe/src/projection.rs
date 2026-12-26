@@ -121,7 +121,7 @@ pub struct Projection<P: Processor> {
     output: AudioPortIndex,
 }
 
-impl<P: Process<f64>> Projection<P> {
+impl<P: Processor> Projection<P> {
     pub fn new(runtime: InstanceRuntime<P>) -> Self {
         // Setup for the known trim/bypass fixture and its exact stereo layout.
         let trim = runtime
@@ -140,11 +140,14 @@ impl<P: Process<f64>> Projection<P> {
         }
     }
 
-    pub fn process(
+    pub fn process<S>(
         &mut self,
         queue: Option<HostQueue<'_>>,
-        [left, right]: [&mut [f64]; 2],
-    ) -> Result<(), Error> {
+        [left, right]: [&mut [S]; 2],
+    ) -> Result<(), Error>
+    where
+        P: Process<S>,
+    {
         let frames = u32::try_from(left.len()).map_err(|_| Error::AudioShape)?;
         if frames == 0 || frames > MAX_FRAMES || left.len() != right.len() {
             return Err(Error::AudioShape);

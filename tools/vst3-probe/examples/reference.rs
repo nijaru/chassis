@@ -1,19 +1,118 @@
 //! Direct render and state references for the separately loaded module.
-use chassis_conformance_dsp::ConformanceEffect;
+#[path = "../../../examples/clap-conformance/dsp/qualification/trim.rs"]
+mod trim;
+use chassis_conformance_dsp::{ConformanceEffect, ConformanceProcessor};
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
-    automation::{ParameterEvent, ParameterEvents},
+    automation::{ParameterEvent, ParameterEventValue, ParameterEvents},
     parameters::ParameterValue,
     process::{ProcessConfig, ProcessContext, ProcessMode},
-    runtime::BoundComponent,
+    runtime::{BoundComponent, Process},
     state::StateLimits,
     transport::TransportSnapshot,
 };
-use std::{env, error::Error, fs, num::NonZeroU32, path::PathBuf};
+use std::{
+    env,
+    error::Error,
+    fs,
+    io::Write,
+    num::NonZeroU32,
+    path::{Path, PathBuf},
+};
+
+// Use a single block of independent plain steps as the reference for every
+// partition of the module's normalized trajectory. Never cast the rendered audio.
+fn reference<S: Copy + Into<f64>>(
+    bound: &BoundComponent<ConformanceEffect>,
+    path: &Path,
+    sample: impl Fn(f64) -> S,
+) -> Result<(Vec<u8>, Vec<u8>), Box<dyn Error>>
+where
+    ConformanceProcessor: Process<S>,
+{
+    let mut instance = bound.instantiate();
+    let trim = instance.parameters().float_parameter("trim")?.index();
+    let limits = StateLimits::default();
+    let config = ProcessConfig::new(48000., None, NonZeroU32::new(16).unwrap(), 16)?;
+    let dry = trim::dry_stereo().map(|channel| channel.map(&sample));
+    let render =
+        |instance: &mut chassis_runtime::runtime::InstanceRuntime<ConformanceProcessor>,
+         events: &[ParameterEvent]| {
+            let mut audio = dry;
+            instance.process_stereo_in_place(
+                ProcessContext::new(
+                    ProcessMode::Offline,
+                    &TransportSnapshot::UNKNOWN,
+                    ParameterEvents::new(events, 16, 16)?,
+                ),
+                &mut audio,
+            )?;
+            Ok::<_, Box<dyn Error>>(audio)
+        };
+    instance
+        .parameters_mut()
+        .set("trim", ParameterValue::Float(0.3))?;
+    instance.activate(bound, config, DEFAULT_EFFECT_CONFIGURATION)?;
+    let rounded = render(&mut instance, &[])?;
+    instance.deactivate()?;
+    instance
+        .parameters_mut()
+        .set("trim", ParameterValue::Float(trim::INITIAL_GAIN))?;
+    let before = instance.encode_state(limits)?;
+    instance.activate(bound, config, DEFAULT_EFFECT_CONFIGURATION)?;
+    let events: [_; 16] = std::array::from_fn(|i| {
+        ParameterEvent::set(
+            u32::try_from(i).unwrap(),
+            trim,
+            ParameterEventValue::Float(trim::gain(i)),
+        )
+    });
+    let ramp = render(&mut instance, &events)?;
+    let held = render(&mut instance, &[])?;
+    instance.deactivate()?;
+    let mut file = fs::File::create(path)?;
+    for block in [dry, rounded, ramp, held] {
+        for channel in block {
+            for value in channel {
+                write!(file, "{} ", value.into())?;
+            }
+            writeln!(file)?;
+        }
+    }
+    for partition in trim::PARTITIONS {
+        let mut start = 0;
+        writeln!(file, "{}", partition.len())?;
+        for &frames in partition {
+            let last = (start + frames - 1).min(trim::RAMP_END);
+            if start <= last {
+                writeln!(file, "{frames} {} {}", last - start, trim::coordinate(last))?;
+            } else {
+                writeln!(file, "{frames} -1 0")?;
+            }
+            start += frames;
+        }
+        assert_eq!(start, 16);
+    }
+    Ok((before, instance.encode_state(limits)?))
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
     let destination = PathBuf::from(env::args_os().nth(1).ok_or("missing reference directory")?);
     let bound = BoundComponent::new(ConformanceEffect::new(2))?;
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "convert dry input before processing"
+    )]
+    let single = reference(&bound, &destination.join("single.txt"), |x| x as f32)?;
+    let double = reference(
+        &bound,
+        &destination.join("double.txt"),
+        std::convert::identity,
+    )?;
+    assert_eq!(single, double);
+    fs::write(destination.join("ramp.chss"), double.0)?;
+    fs::write(destination.join("held.chss"), double.1)?;
+
     let mut instance = bound.instantiate();
     let trim = instance.parameters().float_parameter("trim")?.index();
     instance

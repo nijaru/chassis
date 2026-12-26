@@ -1,19 +1,38 @@
 use super::*;
 use crate::{
     projection::{Projection, trim_position},
-    render::{F64, OFFLINE, render},
+    render::{F32, F64, OFFLINE, render},
 };
 use chassis_conformance_dsp::ConformanceProcessor;
 use chassis_runtime::{audio::DEFAULT_EFFECT_CONFIGURATION, process::ProcessConfig};
 use std::num::NonZeroU32;
 
 #[derive(Clone, Copy)]
+enum Precision {
+    Single,
+    Double,
+}
+impl Precision {
+    fn from_sdk(size: i32) -> Option<Self> {
+        match size {
+            F32 => Some(Self::Single),
+            F64 => Some(Self::Double),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct Setup {
+    process: ProcessConfig,
+    precision: Precision,
+}
+#[derive(Clone, Copy)]
 enum Phase {
     New,
     Ready,
-    Configured(ProcessConfig),
-    Active(ProcessConfig),
-    Running(ProcessConfig),
+    Configured(Setup),
+    Active(Setup),
+    Running(Setup),
     Terminated,
 }
 impl Phase {
@@ -134,7 +153,7 @@ impl IComponentTrait for Effect {
                     };
                     if s.dsp
                         .runtime
-                        .activate(&s.bound, config, DEFAULT_EFFECT_CONFIGURATION)
+                        .activate(&s.bound, config.process, DEFAULT_EFFECT_CONFIGURATION)
                         .is_err()
                     {
                         return kResultFalse;
@@ -227,7 +246,11 @@ impl IAudioProcessorTrait for Effect {
         unsafe { output(out, STEREO) }
     }
     unsafe fn canProcessSampleSize(&self, size: i32) -> tresult {
-        if size == F64 { kResultOk } else { kResultFalse }
+        if Precision::from_sdk(size).is_some() {
+            kResultOk
+        } else {
+            kResultFalse
+        }
     }
     unsafe fn getLatencySamples(&self) -> u32 {
         0
@@ -241,7 +264,10 @@ impl IAudioProcessorTrait for Effect {
         }
         // SAFETY: host supplies one initialized setup for this call.
         let setup = unsafe { raw.read() };
-        if setup.processMode != OFFLINE || setup.symbolicSampleSize != F64 {
+        let Some(precision) = Precision::from_sdk(setup.symbolicSampleSize) else {
+            return kResultFalse;
+        };
+        if setup.processMode != OFFLINE {
             return kResultFalse;
         }
         let Some(frames) = u32::try_from(setup.maxSamplesPerBlock)
@@ -259,7 +285,10 @@ impl IAudioProcessorTrait for Effect {
             else {
                 return kInvalidArgument;
             };
-            s.phase = Phase::Configured(config);
+            s.phase = Phase::Configured(Setup {
+                process: config,
+                precision,
+            });
             kResultOk
         })
     }
@@ -283,11 +312,18 @@ impl IAudioProcessorTrait for Effect {
             if s.dsp.runtime.check_processing().is_err() {
                 return kResultFalse;
             }
-            // SAFETY: the external offline host supplies the live, disjoint
-            // descriptor tables and synchronous borrows specified by render.
-            unsafe { render(&mut s.dsp, config.max_frames().get(), data) }
-                .err()
-                .unwrap_or(kResultOk)
+            let max = config.process.max_frames().get();
+            // SAFETY: the external offline host supplies the live descriptor
+            // tables and synchronous borrows specified by render. Dispatch by
+            // negotiated precision, never by the unverified block tag.
+            unsafe {
+                match config.precision {
+                    Precision::Single => render::<f32, _>(&mut s.dsp, max, data),
+                    Precision::Double => render::<f64, _>(&mut s.dsp, max, data),
+                }
+            }
+            .err()
+            .unwrap_or(kResultOk)
         })
     }
 }

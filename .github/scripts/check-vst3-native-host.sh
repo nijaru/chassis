@@ -47,4 +47,4 @@ fi
 "${CXX:-c++}" -std=c++17 -O2 -fno-exceptions -fno-rtti -ffp-contract=off \
     -Wall -Wextra -Werror -isystem "$work" "$probe/tests/package-host.cpp" \
     -o "$work/package-host" "${libraries[@]}"
-"$work/package-host" "$module" "$work/initial.chss" "$work/expected.chss"
+"$work/package-host" "$module" "$work"

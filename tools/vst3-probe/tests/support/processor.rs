@@ -251,7 +251,7 @@ where
         // SAFETY: Only the serialized test host calls this ABI. See `render`
         // for its pointer, borrowing and foreign-callback contract.
         let outcome = catch_unwind(AssertUnwindSafe(|| unsafe {
-            render(&mut state.projection, config.max_frames().get(), data)
+            render::<f64, _>(&mut state.projection, config.max_frames().get(), data)
         }));
         match outcome {
             Ok(Ok(())) => kResultOk,

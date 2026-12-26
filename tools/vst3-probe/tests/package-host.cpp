@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <string>
+#include <type_traits>
 #include <vector>
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
@@ -16,7 +18,7 @@
 } } while (false)
 
 namespace {
-std::vector<std::uint8_t> readFile(const char* path) {
+std::vector<std::uint8_t> readFile(const std::string& path) {
     std::ifstream file(path, std::ios::binary);
     REQUIRE(file.good());
     std::vector<std::uint8_t> bytes(std::istreambuf_iterator<char>{file}, {});
@@ -119,7 +121,7 @@ void checkFullBlock(IAudioProcessor& audio) {
 struct Instance {
     IComponent* component;
     IAudioProcessor* audio;
-    explicit Instance(IPluginFactory& factory, const PClassInfo& effect) {
+    explicit Instance(IPluginFactory& factory, const PClassInfo& effect, int32 format = kSample64) {
         void* ptr = nullptr;
         REQUIRE(factory.createInstance(effect.cid, INLINE_UID_OF(IComponent), &ptr) == kResultOk && ptr);
         component = static_cast<IComponent*>(ptr);
@@ -142,7 +144,9 @@ struct Instance {
         SpeakerArrangement output = SpeakerArr::kStereo;
         REQUIRE(audio->setBusArrangements(inputs, 2, &output, 1) == kResultOk);
         REQUIRE(component->setActive(true) != kResultOk);
-        ProcessSetup setup{kOffline, kSample64, 513, 48000.0};
+        REQUIRE(audio->canProcessSampleSize(format) == kResultOk);
+        REQUIRE(audio->canProcessSampleSize(-1) != kResultOk);
+        ProcessSetup setup{kOffline, format, 513, 48000.0};
         REQUIRE(audio->setupProcessing(setup) != kResultOk);
         setup.maxSamplesPerBlock = 512;
         REQUIRE(audio->setupProcessing(setup) == kResultOk);
@@ -161,12 +165,16 @@ struct Instance {
         REQUIRE(component->release() == 0);
     }
 };
+
 } // namespace
 
+#include "precision-cases.hpp"
+
 int main(int argc, char** argv) {
-    REQUIRE(argc == 4);
-    const auto initial = readFile(argv[2]);
-    const auto expected = readFile(argv[3]);
+    REQUIRE(argc == 3);
+    const std::string root = std::string(argv[2]) + "/";
+    const auto initial = readFile(root + "initial.chss");
+    const auto expected = readFile(root + "expected.chss");
     Module module(argv[1]);
     auto* factory = reinterpret_cast<IPluginFactory* (*)()>(module.symbol("GetPluginFactory"))();
     REQUIRE(factory && factory->countClasses() == 2);
@@ -240,6 +248,8 @@ int main(int argc, char** argv) {
     reopened.stop();
     reopened.release();
     REQUIRE(controller->terminate() == kResultOk && controller->release() == 0);
+    precisionCases<float>(*factory, effect, trim.id, root, initial);
+    precisionCases<double>(*factory, effect, trim.id, root, initial);
     REQUIRE(factory->release() == 0);
     module.close();
     std::puts("VST3 module: factory, offline stereo, automation, fresh recall and unload passed");

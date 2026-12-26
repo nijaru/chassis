@@ -21,7 +21,7 @@ use chassis_runtime::{
     buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
     parameters::{ParameterIndex, ParameterValue},
     process::{ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{BoundComponent, InstanceRuntime},
+    runtime::{BoundComponent, InstanceRuntime, Process},
     state::StateLimits,
     transport::TransportSnapshot,
 };
@@ -314,11 +314,13 @@ fn trim_events(block: Range<usize>, trim: ParameterIndex) -> (Vec<ParameterEvent
     (direct, clap)
 }
 
-fn render_direct(
+fn render_direct<S>(
     direct: &mut InstanceRuntime<ConformanceProcessor>,
-    [left, right]: [&mut [f64]; 2],
+    [left, right]: [&mut [S]; 2],
     events: &[ParameterEvent],
-) {
+) where
+    ConformanceProcessor: Process<S>,
+{
     let input = direct.schema().audio_port_index(&MAIN_INPUT).unwrap();
     let output = direct.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
     let frames = u32::try_from(left.len()).unwrap();
@@ -398,9 +400,28 @@ fn candidate_trim_preset_reopens_and_renders_before_host_automation() {
 
 #[test]
 fn offline_and_clap_match_a_partitioned_trim_trajectory_and_state() {
+    check_partitioned_trim(std::convert::identity, render_f64_block);
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "dyadic inputs are exact in f32"
+    )]
+    check_partitioned_trim(|x| x as f32, render_f32_block);
+}
+
+fn check_partitioned_trim<S: Copy + Into<f64>>(
+    sample: impl Fn(f64) -> S,
+    render: impl Fn(
+        &mut StartedPluginAudioProcessor<Host>,
+        &EventBuffer,
+        [&[S]; 2],
+        &mut [[S; 8]; 2],
+    ) -> Result<(), ()>,
+) where
+    ConformanceProcessor: Process<S>,
+{
     use trim_reference::{INITIAL_GAIN, PARTITIONS, RAMP_END, dry_stereo, gain};
 
-    let dry = dry_stereo();
+    let dry = dry_stereo().map(|channel| channel.map(&sample));
     let definition = BoundComponent::new(ConformanceEffect::new(1)).unwrap();
     let mut preset = definition.instantiate();
     let limits = StateLimits::default();
@@ -454,8 +475,8 @@ fn offline_and_clap_match_a_partitioned_trim_trajectory_and_state() {
                 direct_audio.each_mut().map(|c| &mut c[block.clone()]),
                 &direct_events,
             );
-            let mut clap_audio = [[f64::NAN; 8]; 2];
-            render_f64_block(
+            let mut clap_audio = [[sample(f64::NAN); 8]; 2];
+            render(
                 &mut processor,
                 &clap_events,
                 dry.each_ref().map(|c| &c[block.clone()]),
@@ -464,14 +485,15 @@ fn offline_and_clap_match_a_partitioned_trim_trajectory_and_state() {
             .unwrap();
             for channel in 0..2 {
                 for (offset, frame) in block.clone().enumerate() {
-                    let expected = (dry[channel][frame] * gain(frame)).to_bits();
+                    // These dyadic products are exact at both precisions.
+                    let expected = (dry[channel][frame].into() * gain(frame)).to_bits();
                     assert_eq!(
-                        direct_audio[channel][frame].to_bits(),
+                        direct_audio[channel][frame].into().to_bits(),
                         expected,
                         "direct {partitions:?}, channel {channel}, sample {frame}"
                     );
                     assert_eq!(
-                        clap_audio[channel][offset].to_bits(),
+                        clap_audio[channel][offset].into().to_bits(),
                         expected,
                         "CLAP {partitions:?}, channel {channel}, sample {frame}"
                     );
@@ -490,10 +512,10 @@ fn offline_and_clap_match_a_partitioned_trim_trajectory_and_state() {
         plugin.deactivate(processor.stop_processing());
 
         let mut reopened = activate_direct(&host_state);
-        let mut samples = [[1.0], [-1.0]];
+        let mut samples = [[sample(1.0)], [sample(-1.0)]];
         render_direct(&mut reopened, samples.each_mut().map(|c| &mut c[..]), &[]);
         assert_eq!(
-            samples.map(|c| c.map(f64::to_bits)),
+            samples.map(|c| c.map(|value| value.into().to_bits())),
             [[gain(RAMP_END).to_bits()], [(-gain(RAMP_END)).to_bits()]]
         );
         reopened.deactivate().unwrap();

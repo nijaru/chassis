@@ -1,4 +1,4 @@
-//! Offline f64 stereo translation shared with the in-process tests.
+//! Offline stereo translation shared with the in-process tests.
 use super::{
     MAX_FRAMES,
     projection::{Error, HostQueue, Projection},
@@ -9,8 +9,9 @@ use vst3::{
     ComRef,
     Steinberg::{
         Vst::{
-            AudioBusBuffers, IParameterChangesTrait, ProcessData, ProcessModes_::kOffline,
-            SymbolicSampleSizes_::kSample64,
+            AudioBusBuffers, IParameterChangesTrait, ProcessData,
+            ProcessModes_::kOffline,
+            SymbolicSampleSizes_::{kSample32, kSample64},
         },
         kInvalidArgument, kResultFalse, tresult,
     },
@@ -19,7 +20,34 @@ use vst3::{
 const SLOTS: usize = MAX_FRAMES as usize;
 // The generated C++ enum has platform-dependent signedness; the SDK fields are i32.
 pub const OFFLINE: i32 = i32::from_ne_bytes(kOffline.to_ne_bytes());
+pub const F32: i32 = i32::from_ne_bytes(kSample32.to_ne_bytes());
 pub const F64: i32 = i32::from_ne_bytes(kSample64.to_ne_bytes());
+
+/// # Safety
+/// `FORMAT`, the channel pointer field and the exact SDK sample representation
+/// must agree: the renderer uses `Self` for both overlap checks and raw copies.
+pub(crate) unsafe trait Sample: Copy + Default {
+    const FORMAT: i32;
+    /// # Safety
+    /// The descriptor must be tagged with this sample's format.
+    unsafe fn channels(bus: &AudioBusBuffers) -> *mut *mut Self;
+}
+// SAFETY: kSample32 selects the SDK's float channel table.
+unsafe impl Sample for f32 {
+    const FORMAT: i32 = F32;
+    unsafe fn channels(bus: &AudioBusBuffers) -> *mut *mut Self {
+        // SAFETY: render checked the block's format before visiting any bus.
+        unsafe { bus.__field0.channelBuffers32 }
+    }
+}
+// SAFETY: kSample64 selects the SDK's double channel table.
+unsafe impl Sample for f64 {
+    const FORMAT: i32 = F64;
+    unsafe fn channels(bus: &AudioBusBuffers) -> *mut *mut Self {
+        // SAFETY: render checked the block's format before visiting any bus.
+        unsafe { bus.__field0.channelBuffers64 }
+    }
+}
 
 /// # Safety
 /// For the duration of this call the host must keep the descriptor, accepted
@@ -30,7 +58,7 @@ pub const F64: i32 = i32::from_ne_bytes(kSample64.to_ne_bytes());
 /// Foreign methods are synchronous, do not unwind or reenter, and do not
 /// access the caller's runtime or buffers. Numeric and overlap checks cannot
 /// establish those host obligations. No host pointer escapes the call.
-pub(crate) unsafe fn render<P: Process<f64>>(
+pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     projection: &mut Projection<P>,
     max: u32,
     data: *mut ProcessData,
@@ -42,7 +70,7 @@ pub(crate) unsafe fn render<P: Process<f64>>(
     let data = unsafe { data.read() };
     let frames = usize::try_from(data.numSamples).map_err(|_| kInvalidArgument)?;
     if data.processMode != OFFLINE
-        || data.symbolicSampleSize != F64
+        || data.symbolicSampleSize != S::FORMAT
         || frames == 0
         || frames > max as usize
         || frames > SLOTS
@@ -54,18 +82,18 @@ pub(crate) unsafe fn render<P: Process<f64>>(
     }
     // SAFETY: The first entry of each validated table is the stereo main bus;
     // the host provides the live descriptor and slot extents for that shape.
-    let (inputs, outputs) = unsafe { (slots(data.inputs)?, slots(data.outputs)?) };
+    let (inputs, outputs) = unsafe { (slots::<S>(data.inputs)?, slots::<S>(data.outputs)?) };
     if super::INPUT_BUSES == 2 {
         // SAFETY: the package advertises a second stereo input. Its descriptor
         // and slots are required even while inactive. Never follow its samples.
-        let _ = unsafe { slots(data.inputs.add(1))? };
+        let _ = unsafe { slots::<S>(data.inputs.add(1))? };
     }
     validate_aliases(inputs, outputs, frames)?;
     // SAFETY: Live callable VST3 objects with stable queue data for this block.
     let queue = unsafe { host_queue(&data)? };
     // Two bounded copies avoid constructing Rust references into foreign audio.
     // Publish neither output samples nor output metadata until DSP succeeds.
-    let mut samples = [[0.0_f64; SLOTS]; 2];
+    let mut samples = [[S::default(); SLOTS]; 2];
     for (input, scratch) in inputs.into_iter().zip(&mut samples) {
         // SAFETY: Initialized input extent is a host obligation. The scratch
         // allocation is independent of every host pointer.
@@ -97,38 +125,38 @@ pub(crate) fn aligned<T>(ptr: *mut T) -> bool {
     !ptr.is_null() && ptr.is_aligned()
 }
 
-unsafe fn slots(bus: *mut AudioBusBuffers) -> Result<[*mut f64; 2], tresult> {
+unsafe fn slots<S: Sample>(bus: *mut AudioBusBuffers) -> Result<[*mut S; 2], tresult> {
     if !aligned(bus) {
         return Err(kInvalidArgument);
     }
-    // SAFETY: The accepted bus count is one. Its initialized descriptor is live.
+    // SAFETY: The caller has validated the table extent for this descriptor.
     let bus = unsafe { bus.read() };
     if bus.numChannels != 2 {
         return Err(kInvalidArgument);
     }
-    // SAFETY: The caller checked kSample64 before interpreting the tagged union.
-    let slots = unsafe { bus.__field0.channelBuffers64 };
+    // SAFETY: The caller checked S::FORMAT before interpreting the tagged union.
+    let slots = unsafe { S::channels(&bus) };
     if !aligned(slots) {
         return Err(kInvalidArgument);
     }
     // SAFETY: The host supplies two initialized slots after stereo shape admission.
-    Ok(unsafe { slots.cast::<[*mut f64; 2]>().read() })
+    Ok(unsafe { slots.cast::<[*mut S; 2]>().read() })
 }
 
-fn sample_range(ptr: *mut f64, frames: usize) -> Result<Range<usize>, tresult> {
+fn sample_range<S>(ptr: *mut S, frames: usize) -> Result<Range<usize>, tresult> {
     if !aligned(ptr) {
         return Err(kInvalidArgument);
     }
     let start = ptr.addr();
     let end = start
-        .checked_add(frames * size_of::<f64>())
+        .checked_add(frames * size_of::<S>())
         .ok_or(kInvalidArgument)?;
     Ok(start..end)
 }
 
-fn validate_aliases(
-    inputs: [*mut f64; 2],
-    outputs: [*mut f64; 2],
+fn validate_aliases<S>(
+    inputs: [*mut S; 2],
+    outputs: [*mut S; 2],
     frames: usize,
 ) -> Result<(), tresult> {
     let inputs = [

@@ -77,14 +77,14 @@ using Block = std::array<double, frames>;
 
 class Queue final : public Loan<IParamValueQueue> {
 public:
-    Queue(ParamID id, double endpoint) : id(id), endpoint(endpoint) {}
+    Queue(ParamID id, double endpoint, int32 at) : id(id), endpoint(endpoint), at(at) {}
 
 private:
     ParamID PLUGIN_API getParameterId() override { return id; }
     int32 PLUGIN_API getPointCount() override { return 1; }
     tresult PLUGIN_API getPoint(int32 index, int32& offset, ParamValue& value) override {
         if (index != 0) return kInvalidArgument;
-        offset = frames - 1; // The first point is implicit at sample -1, never supplied at zero.
+        offset = at; // The preceding anchor is implicit at sample -1.
         value = endpoint;
         return kResultOk;
     }
@@ -92,11 +92,12 @@ private:
 
     ParamID id;
     double endpoint;
+    int32 at;
 };
 
 class Changes final : public Loan<IParameterChanges> {
 public:
-    Changes(ParamID id, double endpoint) : queue(id, endpoint) {}
+    Changes(ParamID id, double endpoint, int32 at = frames - 1) : queue(id, endpoint, at) {}
 
 private:
     int32 PLUGIN_API getParameterCount() override { return 1; }
