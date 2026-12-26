@@ -1,9 +1,9 @@
-# Current task — VST3 realtime mode
+# Current task — independent VST3 format validation
 
-[Milestone](roadmap.md) · [Ownership checks](design/validation.md#vst3-callback-ownership) · [Host contracts](research/vst3-deployment.md#remaining-host-contracts)
+[Milestone](roadmap.md) · [Processing mode checks](design/validation.md#vst3-processing-modes) · [Deployment decision](research/vst3-deployment.md)
 
-The isolated package still negotiates offline only. Enable realtime processing for the fixed effect through the same component, queues and state bridge. Review the pinned processing header's setup and per-block mode rules, including prefetch, before deciding which transitions to admit. Pass the actual execution mode to the runtime. Do not add a public export API or change the SDK dependency boundary.
+Run a pinned Steinberg VST3 validator against the same temporary bundle loaded by the standalone host. Review the tool's source, license and build inputs first. Keep the validator outside the SDK dependency graph and do not bundle it with Chassis. Record the exact revisions, platform, invocation and unfiltered outcome.
 
-Use the independent host to compare both precisions against direct renders, including split blocks, flush, bypass, active replacement and stop/reconfiguration between modes. Rejected calls must leave outputs and automation intact. Exercise maximum callback budgets and failure recovery through the component tests in realtime mode. Keep the offline and external M4 checks passing.
+Use the first reproducible failure to prioritize adapter work. Check the pinned interface contract and add a matching host regression before changing behavior. Preserve mode negotiation, queue timing, canonical state, callback bounds, failure containment and the M4 compatibility check. Reproduce any apparent shared defect with a direct runtime caller.
 
-Separate mode support and bounded work from timing, format validation and DAW qualification. Do not launch a DAW or live device.
+Do not install the plug-in, start a DAW or open an audio device. Validator results do not qualify timing, named hosts or a public export API.

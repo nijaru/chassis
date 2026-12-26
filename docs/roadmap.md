@@ -10,7 +10,7 @@ Every deployment depends on the [core stability gates](design/sdk-baseline.md#co
 
 The [stereo walkthrough](../examples/stereo-gain/README.md) covers direct processing and CLAP export. The [CLAP candidate](design/validation.md#headless-clap-candidate-at-4aed1a7) passed the [same-build REAPER smoke](design/validation.md#reaper-786-candidate-refresh).
 
-The offline VST3 module now handles [both precisions](design/validation.md#dual-precision-vst3-package), [parameter-only edits and stepped bypass](design/validation.md#vst3-flush-and-bypass). [Concurrent saves](design/validation.md#concurrent-vst3-save) no longer borrow the processor. [Active loads](design/validation.md#vst3-active-replacement) take precedence over older blocks. [Callback ownership and teardown](design/validation.md#vst3-callback-ownership) passed the fixed-effect checks. The [next task](next-runtime-slice.md) is to negotiate realtime mode and verify it in the independent host.
+The isolated VST3 module matches direct renders in [realtime, prefetch and offline modes](design/validation.md#vst3-processing-modes) for both sample precisions. The independent host also exercises [active state replacement](design/validation.md#vst3-active-replacement) and [callback ownership](design/validation.md#vst3-callback-ownership). The [next task](next-runtime-slice.md) is to run the Steinberg validator against that package before designing a public export API.
 
 ## Product readiness after authoring
 

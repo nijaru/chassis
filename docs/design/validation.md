@@ -387,6 +387,14 @@ Normal and failed processors and the captured panic payload were destroyed on th
 
 Four library tests and 16 queue-target tests passed in release mode (one shared publication case), plus the linked C++ restore check. Workspace tests passed (515 default, 539 all features), formatting and warning-denied Clippy passed on 1.98.0 and stable, and dependency checks passed. The unchanged M4 consumer restored baseline state, matched canonical bytes and passed 35 CLAP validator checks with 9 skipped and no warnings or failures.
 
+### VST3 processing modes
+
+At `c074011` on macOS arm64 (Rust 1.98.0), the [direct driver](../../tools/vst3-probe/examples/reference.rs) agreed across realtime, buffered realtime and offline processing for each precision. The [standalone host](../../tools/vst3-probe/tests/precision-cases.hpp) matched the audio and CHSS references for all six setup combinations. Realtime and prefetch alternated mid-ramp. Entering or leaving offline mode succeeded after stop, deactivation and new setup. Unknown modes and incompatible audio and flush calls failed without committing automation. Split blocks, both layouts, bypass, concurrent state access, overlap rejection, recall and unload passed.
+
+The [instrumented component](../../tools/vst3-probe/src/component/tests.rs) observed the requested mode inside DSP, including prefetch as `BufferedRealtime`. All three modes passed the f64 512-frame, 1,024-point heap and failure checks described [above](#vst3-callback-ownership). No deadline or device measurements were made. Mode negotiation is not VST3 validator or DAW qualification.
+
+Four library and 16 queue-target tests passed, plus the linked C++ restore case. Workspace tests passed (515 default, 539 all features), as did formatting and warning-denied Clippy on 1.98.0 and stable, dependency checks and Arbitre without ShellCheck. The unchanged M4 consumer restored baseline state and matched canonical bytes. CLAP validation passed 35 checks with 9 skipped and no warnings or failures.
+
 ## Host matrix
 
 The [candidate support boundary](sdk-baseline.md#compiler-targets-and-hosts) names the only DAW integration under review. Keep project and media from the writer build before claiming cross-build recall. A missing host run limits that claim; a reproducible runtime or adapter defect belongs in the corresponding headless tests.

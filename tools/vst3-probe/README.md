@@ -1,4 +1,4 @@
-# Offline VST3 package and ABI tests
+# Native VST3 package and ABI tests
 
 This isolated workspace builds a temporary native trim effect for a C++ host. It is not a supported SDK export or an installable product.
 
@@ -32,11 +32,13 @@ The Rust and linked C++ fixtures serialize calls on one thread and use a control
 
 The same script then builds the [module](src/lib.rs), a [direct Rust reference](examples/reference.rs) and a [standalone host](tests/package-host.cpp) that links no Rust objects. It stages `ChassisTrim.vst3` in a temporary directory, loads it via CoreFoundation on macOS or `dlopen` on Linux, and removes the build and fixtures on exit. No DAW or installation is needed.
 
-The module has a separate controller and processor. It accepts offline f32 or f64 stereo blocks of 1–512 frames with continuous trim and stepped bypass. Keep both main buses active. Supply [the inactive auxiliary input's descriptor and slot array](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c/vst/ivstaudioprocessor.h) with null sample addresses. The sidechain cannot be enabled.
+The module has a separate controller and processor. It accepts f32 or f64 stereo blocks of 1–512 frames with continuous trim and stepped bypass. Keep both main buses active. Supply [the inactive auxiliary input's descriptor and slot array](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c/vst/ivstaudioprocessor.h) with null sample addresses. The sidechain cannot be enabled.
+
+The [VST3 processing modes](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c/vst/ivstaudioprocessor.h) map to Chassis `Realtime`, `BufferedRealtime` (prefetch) and `Offline`. The host can alternate realtime and prefetch per block. To enter or leave offline mode, stop, deactivate and call `setupProcessing` again before reactivation. Unknown or incompatible modes reject audio and parameter-only calls before reading queues.
 
 During processing, a parameter-only call can omit both bus tables or supply the full topology with zero channels on every bus. At zero frames each queue may contain only one point at offset zero; for positive counts, validate all in-range points and apply the last value per control. Neither path renders audio. With audio present, equal offsets across queues are valid. Trim ramps continue while bypass is on; bypass switches at the point's offset (normalized values ≥ 0.5 mean on). Duplicate queues, invalid values and malformed offsets reject the batch before either control changes.
 
-The [precision cases](tests/precision-cases.hpp) replay the [shared trim fixture](../../examples/clap-conformance/dsp/qualification/trim.rs) using both block schedules. The direct program renders each precision separately with plain steps. The module receives normalized segments and must match those samples and the saved endpoint exactly. The host also submits the other sample format with correctly typed slots and checks rejection before retrying.
+The [precision cases](tests/precision-cases.hpp) replay the [shared trim fixture](../../examples/clap-conformance/dsp/qualification/trim.rs) using both block schedules. The direct program renders plain steps in all three modes and requires identical audio and state within each precision before sharing a reference. The module receives normalized segments and must match those samples and the saved endpoint exactly. The host also submits the other sample format with correctly typed slots and checks rejection before retrying.
 
 ### Active state ordering
 
@@ -54,4 +56,4 @@ A block admits at most 512 frames and two queues of at most one point per frame 
 
 DSP failure or panic ends the activation. Stop retains the processor and any caught DSP panic payload for deactivation. An unexpected unwind outside that recovery path closes the lane until destruction. The ABI guard forgets unexpected payloads rather than risk another unwind. Panic handling is not deadline-safe. See [overlap and teardown checks](../../docs/design/validation.md#vst3-callback-ownership).
 
-The host must keep objects and pointer extents valid, make synchronous non-throwing callbacks, and release all references before module exit. See [results and limits](../../docs/design/validation.md#vst3-offline-module).
+The host must keep objects and pointer extents valid, make synchronous non-throwing callbacks, and release all references before module exit. See [results and limits](../../docs/design/validation.md#vst3-processing-modes).
