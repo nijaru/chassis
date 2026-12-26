@@ -163,6 +163,7 @@ fn valid_dense_endpoints_reach_product_dsp() {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "exact integer sums and differences")]
 fn stereo_transform_routes_crossed_in_place_and_split_endpoints() {
     let (_, mut runtime) = active_runtime();
     // Left input shares the right output. Right input and left output are split.

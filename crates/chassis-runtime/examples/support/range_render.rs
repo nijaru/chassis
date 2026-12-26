@@ -89,6 +89,7 @@ fn selection(
     (replay, Some(selected))
 }
 
+#[allow(clippy::float_cmp, reason = "replay must match each continuous sample")]
 pub(super) fn verify() {
     let mut selected = Vec::with_capacity(SELECTION.len());
     let (_, selected_report) = selection(

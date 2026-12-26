@@ -50,6 +50,10 @@ fn compare(first: &[Stereo], second: &[Stereo], fork: usize) -> [Vec<Stereo>; 2]
     [branch(first, 13), branch(second, 64)]
 }
 
+#[allow(
+    clippy::float_cmp,
+    reason = "distinguish silence from retained history"
+)]
 fn verify() {
     let mut left = [0.0625; FRAMES];
     left[DAMAGE].copy_from_slice(&[2., -1.]);

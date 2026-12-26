@@ -91,6 +91,7 @@ fn short_transients_match_dense_reconstruction() {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "exact sample peaks and reset sentinels")]
 fn edges_latency_and_finalization_are_explicit() {
     let mut meter = TruePeakMeter::new();
     assert_eq!(meter.finish_and_reset(), 0.);
@@ -113,6 +114,7 @@ fn edges_latency_and_finalization_are_explicit() {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "exact sample peaks and reset sentinels")]
 fn partitioning_channels_and_reset_need_no_heap() {
     let samples = [0.1_f32, -0.2, 0.5, -0.25, 0., 1., 1.];
     let expected = estimated_true_peak(&samples);
@@ -134,6 +136,7 @@ fn partitioning_channels_and_reset_need_no_heap() {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "exact sample peaks and reset sentinels")]
 fn invalid_samples_are_not_hidden() {
     let mut meter = TruePeakMeter::new();
     meter.observe(&[f64::NEG_INFINITY, 0.]);

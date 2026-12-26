@@ -115,6 +115,10 @@ fn prepared() -> chassis_runtime::runtime::InstanceRuntime<Active> {
     runtime
 }
 
+#[allow(
+    clippy::float_cmp,
+    reason = "identical detector history, exact samples"
+)]
 fn verify(chunk: usize) {
     let component = BoundComponent::new(Insert).unwrap();
     let mut runtime = component.instantiate();
@@ -255,6 +259,10 @@ fn rejected_rate_allows_retry_on_the_same_instance() {
 }
 
 #[test]
+#[allow(
+    clippy::float_cmp,
+    reason = "identical detector history, exact samples"
+)]
 fn split_and_paired_views_can_arrive_out_of_order() {
     use chassis_runtime::{
         audio::{MAIN_INPUT, MAIN_OUTPUT},

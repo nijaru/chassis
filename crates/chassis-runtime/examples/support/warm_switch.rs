@@ -125,6 +125,7 @@ fn switched(schedule: &[usize], stale: bool) -> [[f64; 2]; LENGTH - SEEK] {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "distinguish stale or cold history")]
 fn warm_switch_matches_continuous_paths_through_drain() {
     let [left, right] = source();
     let reference = |drive: f64| {

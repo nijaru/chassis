@@ -164,8 +164,9 @@ fn playback(
     }
     assert_eq!(runtime.active_tail(), Some(TailLength::ZERO));
     let probe = HeapProbe::start();
-    for i in LENGTH..LENGTH + DELAY {
-        [output[0][i], output[1][i]] = delay.process_frame([0.; 2]);
+    let [left, right] = &mut output;
+    for (l, r) in left[LENGTH..].iter_mut().zip(&mut right[LENGTH..]) {
+        [*l, *r] = delay.process_frame([0.; 2]);
     }
     probe.assert_empty();
     output

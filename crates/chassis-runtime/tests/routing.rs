@@ -772,6 +772,7 @@ fn make_instrument() -> (
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "routed levels and silence are exact")]
 fn routed_reset_matches_a_fresh_pass_without_rebuilding_storage() {
     fn pass(reuse: bool) -> ([f64; 2], [Option<NoteEvent>; 8]) {
         let (mut runtime, input, _) = make_instrument();
@@ -847,6 +848,7 @@ fn routed_reset_matches_a_fresh_pass_without_rebuilding_storage() {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "routed levels and silence are exact")]
 fn note_route_preserves_identity_offsets_and_output_order() {
     let (mut runtime, input_port, output_port) = make_instrument();
     let source_port = EventPortIndex::new(7);
@@ -998,6 +1000,7 @@ fn render_routes_boundary_notes_once_in_source_order() {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "routed levels and silence are exact")]
 fn note_routes_reject_duplicates_targets_and_unrouted_events_before_processing() {
     let (mut runtime, input_port, _) = make_instrument();
     let source = EventPortIndex::new(7);

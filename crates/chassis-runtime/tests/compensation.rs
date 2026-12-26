@@ -39,6 +39,7 @@ fn timing_is_additional_and_cannot_wrap() {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "exact delay copies and zero padding")]
 fn frame_and_block_paths_share_one_history_without_heap_operations() {
     let mut delay = prepared();
     let mut left = [2., 3., 4., 5., 6., 7., 8.];
@@ -65,6 +66,7 @@ fn frame_and_block_paths_share_one_history_without_heap_operations() {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "exact delay copies and zero padding")]
 fn rejection_does_not_advance_the_cursor_or_write_any_plane() {
     let mut delay = prepared();
     delay.process_frame([1., -1.]);
@@ -95,6 +97,7 @@ fn rejection_does_not_advance_the_cursor_or_write_any_plane() {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "exact delay copies and zero padding")]
 fn equal_latencies_preserve_bits_without_history_storage() {
     let latency = LatencySamples::new(41);
     let x = [f32::from_bits(0x7fc0_0012), -0.];

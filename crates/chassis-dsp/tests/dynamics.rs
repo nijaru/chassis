@@ -38,6 +38,10 @@ fn invalid_settings_are_not_clamped() {
 }
 
 #[test]
+#[allow(
+    clippy::float_cmp,
+    reason = "exact sign, zero or identical detector history"
+)]
 fn immediate_hard_knee_and_unity_ratio() {
     let mut c = Compressor::new(48000., -20., 4., 0., 0.).unwrap();
     for (input, output_db) in [(0.1, -20.), (-1., -15.), (0.01, -40.), (10., -10.)] {
@@ -91,6 +95,10 @@ fn longest_times_still_advance_at_extreme_rates() {
 }
 
 #[test]
+#[allow(
+    clippy::float_cmp,
+    reason = "exact sign, zero or identical detector history"
+)]
 fn mono_partitions_preserve_release_through_silence() {
     let mut c = Compressor::new(48000., -20., 2., 0., 10.).unwrap();
     let mut samples = [0.; 482];
@@ -122,6 +130,10 @@ fn stereo_links_once_per_frame_and_preserves_balance() {
 }
 
 #[test]
+#[allow(
+    clippy::float_cmp,
+    reason = "exact sign, zero or identical detector history"
+)]
 fn replay_before_selection_matches_export_but_cold_start_does_not() {
     let mut source = [[0.05, -0.025]; 257];
     source[72] = [0.05, -1.];

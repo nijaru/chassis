@@ -24,6 +24,7 @@ fn reproduces_polynomials_through_degree_three() {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "untouched samples and exact silence")]
 fn matches_scipy_without_reading_damage_or_touching_other_samples() {
     // SciPy 1.18.1 CubicSpline([-1,0,5,6], [.2,-.15,.75,.1])([1,2,3,4]).
     let expected = [
@@ -109,6 +110,7 @@ fn tone_errors(frequency: f64) -> [f64; 2] {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "untouched samples and exact silence")]
 fn local_smoothness_matters_more_than_gap_length_alone() {
     let [linear, cubic] = tone_errors(1000.);
     assert!(cubic < 0.0005 && cubic < linear / 60.);

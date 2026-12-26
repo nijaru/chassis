@@ -148,6 +148,7 @@ fn context(mode: ProcessMode, frames: usize, points: &[ParameterEvent]) -> Proce
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "exact impulse position and sample rate")]
 fn nested_delays_report_the_observed_impulse_position() {
     struct Outer<'a>(SerialChain<'a, f64>);
     impl Processor for Outer<'_> {
@@ -195,6 +196,7 @@ fn nested_delays_report_the_observed_impulse_position() {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "exact impulse position and sample rate")]
 fn reset_routed_delays_match_a_fresh_chain_with_completed_controls() {
     fn render(reuse: bool, blocks: &[usize]) -> [[f64; 9]; 2] {
         let mut stages = [2, 3].map(|samples| {

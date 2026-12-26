@@ -157,6 +157,7 @@ fn mix(
     Ok(output)
 }
 
+#[allow(clippy::float_cmp, reason = "exact dyadic samples and silence")]
 pub(super) fn verify() {
     let mut reference = [0.; EXPECTED.len()];
     for clip in [&A, &B] {

@@ -127,6 +127,7 @@ fn bypass_preserves_bits_and_opposite_bands_cancel() {
 }
 
 #[test]
+#[allow(clippy::float_cmp, reason = "reset must leave exact silence")]
 fn channels_reset_and_partition_without_heap_activity() {
     let mut left = PeakingEq::new(48_000., 1000., 1., 6.).unwrap();
     let mut right = left.clone();

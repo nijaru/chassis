@@ -82,6 +82,7 @@ fn render(mode: ProcessMode, blocks: &[u32]) -> Result<[f64; 16], Box<dyn Error>
     Ok(audio)
 }
 
+#[allow(clippy::float_cmp, reason = "identical operations on dyadic samples")]
 fn main() -> Result<(), Box<dyn Error>> {
     let offline = render(ProcessMode::Offline, &[8, 8])?;
     let callback = render(ProcessMode::Realtime, &[4, 6, 5, 1])?;
