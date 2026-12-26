@@ -1,7 +1,7 @@
-# Current task — load the native VST3 effect
+# Current task — VST3 precision and partition agreement
 
-[Milestone](roadmap.md) · [Package acceptance](research/vst3-deployment.md) · [Shared core gates](design/sdk-baseline.md#core-stability-gates)
+[Milestone](roadmap.md) · [First module results](design/validation.md#vst3-offline-module) · [Package acceptance](research/vst3-deployment.md)
 
-Build the first isolated macOS arm64 VST3 bundle around the existing trim/bypass component. Use a separately compiled C++ host with the pinned interface headers. Discover the component and controller through the exported factory, activate through the real vtables, render a stereo block against the direct reference and fully unload. Verify rejected creation and retry, instance independence, reference ownership and failure containment. Do not export the serialized test fixture or expose an unfinished adapter as SDK API.
+Extend the isolated offline VST3 module and its independent C++ host to f32 as well as f64. Reuse the [shared trim reference](../examples/clap-conformance/dsp/qualification/trim.rs) and both block partitions. Exercise disjoint and exact in-place audio, rejected mismatched precision, normalized ramps across block boundaries and fresh-instance CHSS recall. Compare each precision with its direct reference, not with an assumed final cast from f64.
 
-Follow with timed automation and fresh-instance recall through that same package. Keep the unchanged M4 consumer check passing. Record any shared runtime defect as a host-independent regression before changing the core. No DAW, installation or distribution is needed.
+Keep the module offline and separate from the SDK. Do not duplicate the projection algorithm or add host-specific policy to the runtime. Check the M4 consumer and both compiler lint runs. After precision agreement, assess parameter-only flush, stepped bypass and production ownership before realtime or DAW work.

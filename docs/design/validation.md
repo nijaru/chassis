@@ -8,7 +8,7 @@ Choose the smallest check that exercises the change. No automated job requires a
 | --- | --- |
 | During development | Run the affected package or integration test, e.g. `cargo test --locked -p chassis-runtime --test realtime_alloc`. Use `--all-features` for shared preparation. |
 | Push to main | [Rust CI](../../.github/workflows/ci.yml) on Linux: formatting, Clippy, rustdoc, dependency policy, default core and all-feature workspace tests, standalone Rust probes, external runtime consumer, [M4 upgrade](#sdk-upgrade-rehearsal) and native unload. |
-| Pull request or manual qualification | Full Rust CI adds macOS and Windows default-feature tests and shared-preparation checks, macOS unload and device linking, the Linux native VST3 host and exhaustive Loom model. [CLAP Conformance](../../.github/workflows/clap-conformance.yml) runs independently on all three platforms. |
+| Pull request or manual qualification | Full Rust CI adds macOS and Windows default-feature tests and shared-preparation checks, macOS unload and device linking, Linux and macOS native VST3 hosts and exhaustive Loom model. [CLAP Conformance](../../.github/workflows/clap-conformance.yml) runs independently on all three platforms. |
 | Candidate review | Dispatch both workflows on the same revision. Check the tested SHA, not just the branch. Repeat affected [cost](#realtime-allocation-and-performance), [compatibility](#sdk-upgrade-rehearsal) and unsafe-boundary checks. Only test a named DAW when reviewing that integration. |
 
 Markdown-only pushes and pull requests skip both workflows. Manual dispatch always runs the selected workflow. A green main push alone does not qualify a package or a platform matrix.
@@ -332,6 +332,16 @@ Run `RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-vst3-native-host.sh`. Th
 The processor computes the same representative off the callback at activation. It is a new source origin agreed for this restore, not reconstructed provenance. Event-free output and CHSS remain exact at plain gain `0.3`, which does not survive a normalized round trip under this mapping. The first ramp contains only a point at sample 3. The fixture checks both stereo outputs against a normalized interpolation from sample −1 followed by square-law mapping (absolute tolerance `4e-16`). The next implicit ramp starts from the first completed endpoint, not the restore seed. The final CHSS matches the expected plain endpoint byte for byte.
 
 This is an in-process C++ host, not a Steinberg validator or DAW. It controls restore order and agrees to start automation from the controller presentation. Whether a real host follows that order or supplies a different automation origin is still untested. The fixture bypasses unrelated component lifecycle calls, and does not qualify cross-thread handoff, active recall, or package loading.
+
+### VST3 offline module
+
+At `4467e58` on macOS 26.7.5 arm64, Rust 1.98.0, the [native check](../../.github/scripts/check-vst3-native-host.sh) passed both the linked restore case and the [standalone C++ host](../../tools/vst3-probe/tests/package-host.cpp). The latter loaded the temporary bundle through CoreFoundation, found both classes through the factory, rejected unknown classes and unsupported interfaces, and exercised independent instances. After the last COM releases returned zero, bundle exit succeeded and CoreFoundation reported the executable unloaded.
+
+- The host rejected premature activation and a 513-frame setup, then negotiated 512 frames. It verified a full disjoint block and four-frame in-place blocks. Omitting the disabled auxiliary bus or sending an out-of-range point failed without modifying audio or silence flags. A nested save was refused without failing the outer save.
+- Component and controller read the [direct program's](../../tools/vst3-probe/examples/reference.rs) CHSS at plain trim `0.3`. Event-free output and saved bytes were exact. A point at sample 3 ramped from the recalled coordinate to `0.5` in the normalized domain. Direct and packaged renders each matched the square-law reference within `4e-16`. Saved endpoint bytes matched the direct writer. A new instance retained gain `0.25` even after a rejected truncated replacement.
+- All 13 isolated Rust tests passed. The unchanged M4 consumer restored state, matched canonical bytes and packaged its CLAP export. After the test-only Clippy cleanup at `1139a93`, both workspace suites passed (515 default, 539 all features) and warning-denied workspace Clippy passed on 1.98.0 and stable.
+
+This result covers the [offline fixture](../../tools/vst3-probe/README.md#loaded-module) only. Linux has a scripted loader but was not run locally. No Steinberg validator, DAW, realtime, or general VST3 compatibility claim follows.
 
 ## Host matrix
 

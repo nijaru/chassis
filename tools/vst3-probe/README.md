@@ -1,4 +1,8 @@
-# VST3 process, state, and restore probes
+# Offline VST3 package and ABI tests
+
+This isolated workspace builds a temporary native trim effect for a C++ host. It is not a supported SDK export or an installable product.
+
+## In-process fixtures
 
 From the repository root:
 
@@ -6,7 +10,7 @@ From the repository root:
 cargo +1.98.0 test --release --locked --manifest-path tools/vst3-probe/Cargo.toml
 ```
 
-This test-only workspace exercises the generated VST3 `IParamValueQueue`, `IParameterChanges`, `IAudioProcessor`, `IComponent` state methods, and `IBStream` vtables with the shared trim effect. A Rust host fixture negotiates offline stereo `f64`, then supplies host-owned descriptors, queues, and channel buffers. It uses a control-side helper in place of `IComponent::setActive`. The probe admits one continuous parameter and up to eight frames, with strictly increasing in-block offsets. These are fixture limits, not a proposed VST3 contract.
+The Rust test target exercises the generated VST3 `IParamValueQueue`, `IParameterChanges`, `IAudioProcessor`, `IComponent` state methods, and `IBStream` vtables with the shared trim effect. A Rust host fixture negotiates offline stereo `f64`, then supplies host-owned descriptors, queues, and channel buffers. It uses a control-side helper in place of `IComponent::setActive`. The probe admits one continuous parameter and up to eight frames, with strictly increasing in-block offsets. These are fixture limits, not a proposed VST3 contract.
 
 Both block partitions reuse the CLAP/direct trim reference's input, preset, and gain oracle. The host fixture supplies the value at the final sample when a ramp crosses a block boundary. The projection clips the implicit sample −1 segment into an explicit sample-zero point in the normalized domain, then passes compact points to the runtime. CHSS stores plain values: the fixture supplies an explicit source coordinate at setup and later blocks use the last successfully completed coordinate. The probe never calls an inverse mapping on the process path.
 
@@ -22,4 +26,12 @@ RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-vst3-native-host.sh
 
 The host sends the same CHSS to the component and a separate edit controller and reads the controller's normalized presentation. At activation the processor independently computes the same representative from the recalled plain value. Neither rewrites CHSS or inserts an edit. The first implicit ramp uses that newly agreed position at sample −1; subsequent ramps use the last completed coordinate. See [restore validation](../../docs/design/validation.md#vst3-native-host-restore-probe).
 
-Both fixtures serialize calls on one thread and use a control-side activation helper. They do not qualify a factory, full VST3 lifecycle, active restore, zero-frame flush, packaged plug-in, or DAW. No VST3 dependency enters the SDK workspace or ships with Chassis artifacts.
+The Rust and linked C++ fixtures serialize calls on one thread and use a control-side activation helper. They do not qualify a factory, full VST3 lifecycle, active restore, zero-frame flush, packaged plug-in, or DAW. No VST3 dependency enters the SDK workspace or ships with Chassis artifacts.
+
+## Loaded module
+
+The same script then builds the [module](src/lib.rs), a [direct Rust reference](examples/reference.rs) and a [standalone host](tests/package-host.cpp) that links no Rust objects. It stages `ChassisTrim.vst3` in a temporary directory, loads it via CoreFoundation on macOS or `dlopen` on Linux, and removes the build and fixtures on exit. No DAW or installation is needed.
+
+The module has a separate controller and processor. It accepts offline f64 stereo blocks of 1–512 frames and one continuous trim queue. Keep both main buses active. Supply [the inactive auxiliary input's descriptor and slot array](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c/vst/ivstaudioprocessor.h) with null sample addresses. Active sidechain processing, f32, bypass automation, parameter-only flush and active restore are not implemented.
+
+Each object rejects overlapping mutable calls via `try_lock`. A panic during mutation poisons the object; the ABI guard forgets an unexpected panic payload rather than risk a second unwind during destruction. Only the fixed fixture is constructed. This is not a realtime ownership model. The host must keep objects and pointer extents valid, make synchronous non-throwing callbacks, and release all references before module exit. See [results and limits](../../docs/design/validation.md#vst3-offline-module).

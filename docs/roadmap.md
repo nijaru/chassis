@@ -8,7 +8,7 @@ Every deployment depends on the [core stability gates](design/sdk-baseline.md#co
 
 ## Active milestone — second plug-in format
 
-The [first plug-in walkthrough](../examples/stereo-gain/README.md) completes the [authoring pass](design/effect-authoring.md): linked stereo traversal, main-only declarations and typed float controls now work in an external project. Both packaged effects matched their direct references at 48 kHz. The [compressor rate issue](design/validation.md#compressor-rate-qualification) is resolved, and the [macOS headless checks](design/validation.md#headless-clap-candidate-at-4aed1a7) passed. The [REAPER 7.86 check](design/validation.md#reaper-786-candidate-refresh) passed for the same-build CLAP fixtures. The [next task](next-runtime-slice.md) is a native VST3 package loaded by an independent host.
+The [first plug-in walkthrough](../examples/stereo-gain/README.md) completes the [authoring pass](design/effect-authoring.md): linked stereo traversal, main-only declarations and typed float controls now work in an external project. Both packaged effects matched their direct references at 48 kHz. The [compressor rate issue](design/validation.md#compressor-rate-qualification) is resolved, and the [macOS headless checks](design/validation.md#headless-clap-candidate-at-4aed1a7) passed. The [REAPER 7.86 check](design/validation.md#reaper-786-candidate-refresh) passed for the same-build CLAP fixtures. An independent host [loaded the first offline VST3 package](design/validation.md#vst3-offline-module). The [next task](next-runtime-slice.md) is to qualify the same effect in both sample precisions with the shared partitioned automation reference.
 
 ## Product readiness after authoring
 
@@ -24,4 +24,4 @@ The [first plug-in walkthrough](../examples/stereo-gain/README.md) completes the
 
 ### Plug-in deployment
 
-The [native package plan](research/vst3-deployment.md) keeps VST3 outside the public SDK until it can load, render and restore state. The [wrapper review](research/vst3-wrapper-screen.md) and [native probes](design/validation.md#cross-format-differential-gate) are research, not a supported adapter. Qualify each format, editor integration and named host separately.
+The [native package plan](research/vst3-deployment.md) keeps the experimental export outside the public SDK while processing and host contracts are qualified. The [wrapper review](research/vst3-wrapper-screen.md) and [native probes](design/validation.md#cross-format-differential-gate) are research, not a supported adapter. Qualify each format, editor integration and named host separately.

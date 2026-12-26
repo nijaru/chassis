@@ -2,9 +2,11 @@
 
 **Decision:** build a native Rust test package outside the SDK workspace. Use the [existing probe pins](../../tools/vst3-probe/Cargo.toml) and the shared [trim/bypass component](../../examples/clap-conformance/dsp/src/lib.rs). A host must load the package without linking to Rust test code. Do not expose a public adapter API until this works. The [screened CLAP wrapper](vst3-wrapper-screen.md) loses ramp timing and process errors. Reconstructing the original trajectory after conversion is not reliable.
 
+The [first loaded module](../design/validation.md#vst3-offline-module) covers discovery, offline f64 trim, activation and fresh recall. It does not yet meet all the criteria below. The module and in-process tests share translation code, not lifecycle objects.
+
 ## What can cross the boundary
 
-- Reuse the component, runtime and independent reference renders. Keep source coordinates and format IDs in the adapter. Use the probe's [normalized interpolation](../../tools/vst3-probe/tests/support/projection.rs) and [bounded stream](../../tools/vst3-probe/tests/support/state_stream.rs) cases as regression tests. Do not hard-code the probe's eight-frame limit or assume the host adds an offset-zero event.
+- Reuse the component, runtime and independent reference renders. Keep source coordinates and format IDs in the adapter. Use the probe's [normalized interpolation](../../tools/vst3-probe/src/projection.rs) and [bounded stream](../../tools/vst3-probe/src/state_stream.rs) cases as regression tests. Do not hard-code the probe's eight-frame limit or assume the host adds an offset-zero event.
 - Replace the [test processor](../../tools/vst3-probe/tests/support/processor.rs), not just its entry point. It uses one serialized `RefCell`, direct activation helpers, offline f64 and fixture-sized scratch. The [component vtable](../../tools/vst3-probe/tests/support/component_state.rs) has no working bus enumeration or `setActive`; the [controller](../../tools/vst3-probe/tests/support/native_host.rs) only exercises recall. None is safe to present as a general host object.
 - Keep `vst3` 0.3.0 and `com-scrape-types` 0.1.1 isolated. The [dependency review](../dependencies.md) identifies MIT/Apache-2.0 bindings and MIT source headers. For any distributed build retain the chosen license texts, copyright and applicable notices, review generated sources and the final binary graph, and check trademark usage separately. This decision imports no outside implementation and approves no production dependency or distribution.
 
