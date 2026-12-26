@@ -1,9 +1,9 @@
-# Current task — VST3 active state replacement
+# Current task — VST3 callback ownership and teardown
 
-[Milestone](roadmap.md) · [Concurrent save results](design/validation.md#concurrent-vst3-save) · [Host contracts](research/vst3-deployment.md#remaining-host-contracts)
+[Milestone](roadmap.md) · [Active load results](design/validation.md#vst3-active-replacement) · [Host contracts](research/vst3-deployment.md#remaining-host-contracts)
 
-The offline module can save while processing. It still rejects active loads. The [single-word snapshot](../tools/vst3-probe/README.md) relies on one active writer and immutable unexposed state. Do not let an older block overwrite a newer accepted load.
+The offline module now handles concurrent save and active replacement without the state thread borrowing DSP. Processing and start/stop still use a mutex. Establish bounded exclusive callback access and off-audio reclamation for the fixed effect before advertising realtime mode.
 
-Define the ordering of complete state replacement, save, flush and timed automation. Start with the fixed effect. Pause an audio block, load a different valid preset, then finish the older block. Verify immediate save, the next block's implicit trim anchor, bypass, unexposed mode, repeated loads and fresh recall. Rejected or partial reads must leave the prior generation usable. Cover stop and deactivation before the next block. Compare the CLAP publication rules before choosing a mechanism; keep format types out of the runtime.
+Exercise the actual component boundary. Pause a host queue read and attempt reentrant or overlapping process, stop and deactivation. Verify rejection without aliasing, waiting, mutating output or disturbing the first block. Then stop, deactivate, reactivate, release and unload in order. Track where the processor is destroyed on normal and failed paths. Distinguish host obligations (live COM ownership through calls, final release off audio) from adapter guarantees.
 
-Keep realtime mode disabled. Callback ownership, bounded work, panic recovery, teardown and off-audio final-owner destruction still need separate evidence. Preserve the offline host and unchanged M4 consumer checks.
+Check callback allocation and destruction, panic containment, failed-activation recovery and work bounds separately from render equality. Keep active state and M4 compatibility checks passing. Keep VST3 ownership out of the runtime; no DAW or device is required.

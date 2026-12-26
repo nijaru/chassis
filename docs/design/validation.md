@@ -369,6 +369,14 @@ The linked restore case, 14 release probe tests, 515 default and 539 all-feature
 
 These forced overlaps test progress and snapshot consistency, not callback deadlines, active replacement, general thread safety or DAW support.
 
+### VST3 active replacement
+
+At `56544b0` on macOS arm64 (Rust 1.98.0), the [standalone host](../../tools/vst3-probe/tests/precision-cases.hpp) paused an older block while it fetched queues. Two complete loads saved immediately; a truncated third load failed without changing the second. The older block finished with its original audio and did not overwrite the replacement. The next implicit ramp matched the direct reference across both precisions, layouts and schedules, including retry after a rejected block. The host checked flush precedence, unexposed mode, fresh recall and deactivation with an unconsumed preset.
+
+All 16 release probe tests passed, including repeated identical preset values, signed zero and a calling-thread heap check of scalar adoption, anchor lookup and publication. The linked restore test passed. Workspace tests passed (515 default, 539 all features), as did formatting and Clippy on 1.98.0 and stable, cargo-deny and cargo-machete. The unchanged M4 consumer restored baseline bytes and matched canonical output. CLAP validation passed 35 checks with 9 skipped and no warnings or failures.
+
+This is [fixed-effect state ordering](../../tools/vst3-probe/README.md#active-state-ordering), not realtime callback, resource replacement or DAW qualification.
+
 ## Host matrix
 
 The [candidate support boundary](sdk-baseline.md#compiler-targets-and-hosts) names the only DAW integration under review. Keep project and media from the writer build before claiming cross-build recall. A missing host run limits that claim; a reproducible runtime or adapter defect belongs in the corresponding headless tests.
