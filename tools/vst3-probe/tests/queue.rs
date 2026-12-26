@@ -7,9 +7,13 @@ mod native_host;
 mod processor;
 #[path = "support/processor_cases.rs"]
 mod processor_cases;
-#[path = "support/projection.rs"]
+const MAX_FRAMES: u32 = 8;
+const INPUT_BUSES: i32 = 1;
+#[path = "../src/projection.rs"]
 mod projection;
-#[path = "support/state_stream.rs"]
+#[path = "../src/render.rs"]
+mod render;
+#[path = "../src/state_stream.rs"]
 mod state_stream;
 #[path = "../../../examples/clap-conformance/dsp/qualification/trim.rs"]
 mod trim_reference;
@@ -35,7 +39,7 @@ use chassis_runtime::{
     schema::{ComponentSchema, ComponentSchemaError},
     state::{StateEntry, StateLimits},
 };
-use projection::{Error, HostQueue, MAX_FRAMES, Projection, TRIM_ID};
+use projection::{Error, HostQueue, Projection, TRIM_ID};
 use trim_reference::{INITIAL_COORDINATE, INITIAL_GAIN, PARTITIONS, RAMP_END, dry_stereo, gain};
 use vst3::{
     Class, ComWrapper,

@@ -59,7 +59,7 @@ jobs:
         run: cargo +1.98.0 test --release --locked --manifest-path tools/vst3-probe/Cargo.toml
       - name: Test device callback partitions without hardware
         run: cargo +1.98.0 test --release --locked --manifest-path tools/device-probe/Cargo.toml
-      - name: Check VST3 restore against pinned SDK headers in a C++ host
+      - name: Check VST3 restore and load the offline module in a C++ host
         if: github.event_name != 'push'
         timeout-minutes: 2
         run: RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-vst3-native-host.sh
@@ -92,6 +92,10 @@ jobs:
         run: cargo +1.98.0 check --workspace --all-features --all-targets --locked
       - name: Test isolated VST3 probes
         run: cargo +1.98.0 test --release --locked --manifest-path tools/vst3-probe/Cargo.toml
+      - name: Load the offline VST3 bundle through CoreFoundation
+        if: runner.os == 'macOS'
+        timeout-minutes: 2
+        run: RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-vst3-native-host.sh
       - name: Qualify the native prepared-resource unload fence
         if: runner.os == 'macOS'
         timeout-minutes: 2

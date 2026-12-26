@@ -17,11 +17,11 @@ use vst3::{
     },
 };
 
-pub const MAX_FRAMES: u32 = 8;
+use super::MAX_FRAMES;
 pub const TRIM_ID: ParamID = 7002;
 
-#[cfg(feature = "native-host")]
-pub(super) fn trim_position(store: &super::ParameterStore) -> Option<f64> {
+#[cfg_attr(all(test, not(feature = "native-host")), allow(dead_code))]
+pub(super) fn trim_position(store: &chassis_runtime::parameters::ParameterStore) -> Option<f64> {
     let trim = store.float_parameter("trim").ok()?.index();
     store.normalized_value(trim).ok()
 }

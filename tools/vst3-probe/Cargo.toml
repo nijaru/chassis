@@ -11,7 +11,11 @@ license = "AGPL-3.0-or-later"
 # The probe script builds and links a C++ host against pinned SDK headers.
 native-host = []
 
-# This isolated package has only a test target.
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
 [dependencies]
 chassis-runtime = { path = "../../crates/chassis-runtime", version = "=0.0.0" }
 chassis-conformance-dsp = { path = "../../examples/clap-conformance/dsp", version = "=0.0.0" }
