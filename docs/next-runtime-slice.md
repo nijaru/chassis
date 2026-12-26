@@ -1,7 +1,7 @@
-# Current task — VST3 precision and partition agreement
+# Current task — VST3 edits with and without audio
 
-[Milestone](roadmap.md) · [First module results](design/validation.md#vst3-offline-module) · [Package acceptance](research/vst3-deployment.md)
+[Milestone](roadmap.md) · [Precision results](design/validation.md#dual-precision-vst3-package) · [Host contracts](research/vst3-deployment.md#remaining-host-contracts)
 
-Extend the isolated offline VST3 module and its independent C++ host to f32 as well as f64. Reuse the [shared trim reference](../examples/clap-conformance/dsp/qualification/trim.rs) and both block partitions. Exercise disjoint and exact in-place audio, rejected mismatched precision, normalized ramps across block boundaries and fresh-instance CHSS recall. Compare each precision with its direct reference, not with an assumed final cast from f64.
+Extend the loaded offline effect to handle parameter-only flush and stepped bypass alongside continuous trim. Check the pinned SDK's legal call shapes and lifecycle first. Keep the controller's presentation separate from processor state. Apply a valid flush without advancing audio, touching absent buffers or fabricating a frame. Preserve normalized trim anchors and Boolean step timing across blocks, including while bypassed.
 
-Keep the module offline and separate from the SDK. Do not duplicate the projection algorithm or add host-specific policy to the runtime. Check the M4 consumer and both compiler lint runs. After precision agreement, assess parameter-only flush, stepped bypass and production ownership before realtime or DAW work.
+Use the standalone C++ host to verify both queue orders, same-offset edits, rejection without partial publication, subsequent audio in both precisions and fresh-instance CHSS recall. Compare with the direct processor. Reproduce any shared runtime gap without a host before modifying core behavior. Keep active restore and realtime ownership as distinct gates; do not enable realtime mode on the offline mutex-backed module.

@@ -343,6 +343,14 @@ At `4467e58` on macOS 26.7.5 arm64, Rust 1.98.0, the [native check](../../.githu
 
 This result covers the [offline fixture](../../tools/vst3-probe/README.md#loaded-module) only. Linux has a scripted loader but was not run locally. No Steinberg validator, DAW, realtime, or general VST3 compatibility claim follows.
 
+### Dual-precision VST3 package
+
+At `e950339` on macOS arm64 with Rust 1.98.0, the [standalone host](../../tools/vst3-probe/tests/precision-cases.hpp) checked all eight combinations of f32/f64, disjoint/in-place stereo and block lengths `[8, 8]` / `[3, 4, 4, 5]`. The [direct driver](../../tools/vst3-probe/examples/reference.rs) used one 16-frame block of plain steps per precision. The VST3 host instead supplied a normalized point at the ramp end or the last sample of a block that cut the ramp, then held without a queue. All samples matched the respective direct reference bit for bit. Both precisions wrote identical CHSS and a fresh instance reproduced the held endpoint. The [in-process CLAP test](../../crates/chassis-clap/tests/exported_bypass.rs) matched the same dyadic trajectory in both precisions and partitions.
+
+The separate plain `0.3` case includes input `3/16`: rounding the gain before multiplication gives a different f32 result than narrowing the f64 product. The package matched the direct processor. Wrong-precision calls left audio and silence flags unchanged; the next valid call retained the prior gain. This is offline evidence, not a realtime or DAW result.
+
+All 13 isolated tests and the linked C++ restore case passed, along with 515 default and 539 all-feature workspace tests. Formatting and warning-denied Clippy passed with Rust 1.98.0 and stable. The M4 consumer restored state, matched canonical bytes and passed CLAP validation (35 passed, 9 skipped, no warnings or failures).
+
 ## Host matrix
 
 The [candidate support boundary](sdk-baseline.md#compiler-targets-and-hosts) names the only DAW integration under review. Keep project and media from the writer build before claiming cross-build recall. A missing host run limits that claim; a reproducible runtime or adapter defect belongs in the corresponding headless tests.
