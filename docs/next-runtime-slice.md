@@ -1,9 +1,7 @@
-# Current task — choose a deployable VST3 path
+# Current task — load the native VST3 effect
 
-[Milestone](roadmap.md) · [Wrapper review](research/vst3-wrapper-screen.md) · [Native probes](design/validation.md#cross-format-differential-gate)
+[Milestone](roadmap.md) · [Package acceptance](research/vst3-deployment.md) · [Shared core gates](design/sdk-baseline.md#core-stability-gates)
 
-The [macOS CLAP candidate](design/validation.md#headless-clap-candidate-at-4aed1a7) passed the [same-build REAPER smoke](design/validation.md#reaper-786-candidate-refresh). Keep that evidence scoped to the tested fixtures. Do not repeat the live run for routine core work.
+Build the first isolated macOS arm64 VST3 bundle around the existing trim/bypass component. Use a separately compiled C++ host with the pinned interface headers. Discover the component and controller through the exported factory, activate through the real vtables, render a stereo block against the direct reference and fully unload. Verify rejected creation and retry, instance independence, reference ownership and failure containment. Do not export the serialized test fixture or expose an unfinished adapter as SDK API.
 
-Assess what separates the native VST3 probes from a loadable stereo effect using the same component as CLAP. Check distribution rights, dependency ownership, ABI safety, controller synchronization, automation timing and state restoration before selecting a route. The screened wrapper lost automation timing; do not assume conversion is transparent.
-
-Define a bounded first package and an independent host or validator check. Prefer a working end-to-end export over another isolated queue experiment. Keep host types out of the runtime and do not claim VST3 support from research probes.
+Follow with timed automation and fresh-instance recall through that same package. Keep the unchanged M4 consumer check passing. Record any shared runtime defect as a host-independent regression before changing the core. No DAW, installation or distribution is needed.

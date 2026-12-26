@@ -2,9 +2,13 @@
 
 Chassis currently provides standalone audio DSP, component execution, sequential rendering and CLAP export. [Media time](design/media-execution.md) and [standalone controls](design/component-schema.md#semantic-controls-versus-audio-topology) also work without audio processing. See the [workspace](../README.md#workspace) for available packages and the [validation record](design/validation.md) for what has been qualified.
 
+## Shared core stability
+
+Every deployment depends on the [core stability gates](design/sdk-baseline.md#core-stability-gates). Test the default time, DSP and runtime crates independently of optional features. Keep the [unchanged consumer and saved-state check](design/validation.md#sdk-upgrade-rehearsal) running as the SDK evolves. Reproduce shared failures without a host and fix them before adding adapter workarounds.
+
 ## Active milestone — second plug-in format
 
-The [first plug-in walkthrough](../examples/stereo-gain/README.md) completes the [authoring pass](design/effect-authoring.md): linked stereo traversal, main-only declarations and typed float controls now work in an external project. Both packaged effects matched their direct references at 48 kHz. The [compressor rate issue](design/validation.md#compressor-rate-qualification) is resolved, and the [macOS headless checks](design/validation.md#headless-clap-candidate-at-4aed1a7) passed. The [REAPER 7.86 check](design/validation.md#reaper-786-candidate-refresh) passed for the same-build CLAP fixtures. The [next task](next-runtime-slice.md) is to choose the smallest viable route to a loadable VST3 effect.
+The [first plug-in walkthrough](../examples/stereo-gain/README.md) completes the [authoring pass](design/effect-authoring.md): linked stereo traversal, main-only declarations and typed float controls now work in an external project. Both packaged effects matched their direct references at 48 kHz. The [compressor rate issue](design/validation.md#compressor-rate-qualification) is resolved, and the [macOS headless checks](design/validation.md#headless-clap-candidate-at-4aed1a7) passed. The [REAPER 7.86 check](design/validation.md#reaper-786-candidate-refresh) passed for the same-build CLAP fixtures. The [next task](next-runtime-slice.md) is a native VST3 package loaded by an independent host.
 
 ## Product readiness after authoring
 
@@ -20,4 +24,4 @@ The [first plug-in walkthrough](../examples/stereo-gain/README.md) completes the
 
 ### Plug-in deployment
 
-VST3 is the next format to evaluate. The [wrapper review](research/vst3-wrapper-screen.md) and [native probes](design/validation.md#cross-format-differential-gate) are research, not a supported adapter. Qualify each format, editor integration and named host separately.
+The [native package plan](research/vst3-deployment.md) keeps VST3 outside the public SDK until it can load, render and restore state. The [wrapper review](research/vst3-wrapper-screen.md) and [native probes](design/validation.md#cross-format-differential-gate) are research, not a supported adapter. Qualify each format, editor integration and named host separately.
