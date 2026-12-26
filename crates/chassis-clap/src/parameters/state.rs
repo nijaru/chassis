@@ -129,6 +129,44 @@ impl ClapStateProjection {
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum StateProjectionError {
+    Document(StateDocumentError),
+    Encode(StateEncodeError),
+    Publication(PublicationError),
+    Poisoned,
+    Budget(StateExportError),
+    BindingMismatch,
+    InvalidValue,
+}
+
+impl fmt::Display for StateProjectionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Document(error) => write!(formatter, "state document is invalid: {error}"),
+            Self::Encode(error) => write!(formatter, "state could not be encoded: {error}"),
+            Self::Publication(error) => error.fmt(formatter),
+            Self::Poisoned => formatter.write_str("custom-state ownership is poisoned"),
+            Self::Budget(error) => error.fmt(formatter),
+            Self::BindingMismatch => {
+                formatter.write_str("state does not match the CLAP parameter binding")
+            }
+            Self::InvalidValue => formatter.write_str("state contains an invalid value"),
+        }
+    }
+}
+impl std::error::Error for StateProjectionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Document(error) => Some(error),
+            Self::Encode(error) => Some(error),
+            Self::Budget(error) => Some(error),
+            Self::Publication(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod fixtures {
     use super::*;
@@ -189,44 +227,6 @@ mod fixtures {
             let state = component.admit_state(document)?;
             self.publish_state(self.prepare_state(&state)?)?;
             Ok(())
-        }
-    }
-}
-
-#[derive(Debug)]
-pub(crate) enum StateProjectionError {
-    Document(StateDocumentError),
-    Encode(StateEncodeError),
-    Publication(PublicationError),
-    Poisoned,
-    Budget(StateExportError),
-    BindingMismatch,
-    InvalidValue,
-}
-
-impl fmt::Display for StateProjectionError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Document(error) => write!(formatter, "state document is invalid: {error}"),
-            Self::Encode(error) => write!(formatter, "state could not be encoded: {error}"),
-            Self::Publication(error) => error.fmt(formatter),
-            Self::Poisoned => formatter.write_str("custom-state ownership is poisoned"),
-            Self::Budget(error) => error.fmt(formatter),
-            Self::BindingMismatch => {
-                formatter.write_str("state does not match the CLAP parameter binding")
-            }
-            Self::InvalidValue => formatter.write_str("state contains an invalid value"),
-        }
-    }
-}
-impl std::error::Error for StateProjectionError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Document(error) => Some(error),
-            Self::Encode(error) => Some(error),
-            Self::Budget(error) => Some(error),
-            Self::Publication(error) => Some(error),
-            _ => None,
         }
     }
 }
