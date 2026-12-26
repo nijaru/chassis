@@ -1,7 +1,9 @@
-# Current task — named-host CLAP qualification
+# Current task — choose a deployable VST3 path
 
-[Milestone](roadmap.md) · [Headless candidate](design/validation.md#headless-clap-candidate-at-4aed1a7) · [Host matrix](design/validation.md#host-matrix)
+[Milestone](roadmap.md) · [Wrapper review](research/vst3-wrapper-screen.md) · [Native probes](design/validation.md#cross-format-differential-gate)
 
-The compressor rate regression is resolved. The four workspace packages and an external consumer passed the macOS arm64 headless checks at `4aed1a7`. Historical REAPER results do not qualify this candidate.
+The [macOS CLAP candidate](design/validation.md#headless-clap-candidate-at-4aed1a7) passed the [same-build REAPER smoke](design/validation.md#reaper-786-candidate-refresh). Keep that evidence scoped to the tested fixtures. Do not repeat the live run for routine core work.
 
-With explicit permission for a DAW session, review the [smoke procedure](design/validation.md#reaper-786-smoke--2026-11-30) and run the current candidate in an isolated REAPER profile. Confirm the host version, candidate revision, saved state during playback and reopened audio. Record what ran and what remains untested. Do not infer support for other hosts or systems. If the session is unavailable, leave the host gate open.
+Assess what separates the native VST3 probes from a loadable stereo effect using the same component as CLAP. Check distribution rights, dependency ownership, ABI safety, controller synchronization, automation timing and state restoration before selecting a route. The screened wrapper lost automation timing; do not assume conversion is transparent.
+
+Define a bounded first package and an independent host or validator check. Prefer a working end-to-end export over another isolated queue experiment. Keep host types out of the runtime and do not claim VST3 support from research probes.

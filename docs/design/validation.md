@@ -328,6 +328,8 @@ The [candidate support boundary](sdk-baseline.md#compiler-targets-and-hosts) nam
 
 ### REAPER 7.86 candidate refresh
 
+At `050e310` (code at `4aed1a7`), the full isolated smoke passed on macOS 26.7.5 arm64 with Rust 1.98.0 and MacBook Pro Speakers. REAPER 7.86 saved during playback and both active and preset projects contained canonical CHSS. In a second process all eight renders matched bit for bit: dry, automation, active, preset and compensated/uncompensated pairs at 48 and 96 kHz. Both DSP and state restart paths reported 64 → 128 → 64 samples on the same enabled FX. This qualifies the tested same-build CLAP fixtures, not cross-version recall, gapless restart or the temporary compressor export.
+
 At `bda43eb`, the isolated [smoke below](#reaper-786-smoke--2026-11-30) passed on Mac15,9 (M3 Max, macOS 26.7.3 arm64, MacBook Pro Speakers) with Rust 1.98.0. Both active saves occurred at 0.246 s with canonical CHSS Trim 0.25. All eight reopened renders matched bit for bit, including both uncompensated controls. Both live restart paths reported 64 → 128 → 64 samples on the same enabled FX slot. This was a same-build check, not session upgrade or gapless playback evidence.
 
 ### REAPER 7.86 smoke — 2026-11-30
