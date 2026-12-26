@@ -134,8 +134,8 @@ pub struct Projection<P: Processor> {
     pub runtime: InstanceRuntime<P>,
     // A newly agreed host position after restore, not preceding DSP history.
     pub restore_anchor: Option<f64>,
-    trim: ParameterIndex,
-    bypass: ParameterIndex,
+    pub(super) trim: ParameterIndex,
+    pub(super) bypass: ParameterIndex,
     events: Vec<ParameterEvent>,
     input: AudioPortIndex,
     output: AudioPortIndex,

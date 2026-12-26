@@ -26,7 +26,7 @@ class Loan : public Interface {
     uint32 PLUGIN_API release() override { return 1; }
 };
 
-class Stream final : public Loan<IBStream> {
+class Stream : public Loan<IBStream> {
 public:
     bool load(const std::uint8_t* bytes, std::size_t size) {
         if (size > data.size()) return false;
@@ -42,7 +42,7 @@ public:
 
     void rewind() { position = 0; }
 
-private:
+protected:
     tresult PLUGIN_API read(void* buffer, int32 size, int32* count) override {
         if (!buffer || size < 0) return kInvalidArgument;
         const auto n = std::min({static_cast<std::size_t>(size), length - position, chunk});

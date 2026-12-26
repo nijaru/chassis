@@ -5,7 +5,11 @@ use crate::{
 };
 use chassis_conformance_dsp::ConformanceProcessor;
 use chassis_runtime::{audio::DEFAULT_EFFECT_CONFIGURATION, process::ProcessConfig};
-use std::num::NonZeroU32;
+use chassis_runtime::{parameters::ParameterValue, runtime::InstanceRuntime};
+use std::{
+    num::NonZeroU32,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 #[derive(Clone, Copy)]
 enum Precision {
@@ -46,17 +50,88 @@ struct Instance {
     phase: Phase,
     main: [bool; 2],
 }
-pub(super) struct Effect(Exclusive<Instance>);
+// Only trim and bypass change during activation. The control side retains
+// the other admitted values (including mode) in a never-activated runtime.
+type Export = InstanceRuntime<ConformanceProcessor>;
+pub(super) struct Effect {
+    instance: Exclusive<Instance>,
+    active_export: Exclusive<Option<Export>>,
+    completed: AtomicU64,
+}
+
+// Bit 62 is clear for every binary64 trim in [0, 1], including -0.
+// Publish both plain values without rounding, retries or shared owners.
+const BYPASS: u64 = 1 << 62;
 impl Effect {
     pub(super) fn new() -> Self {
         let bound = BoundComponent::new(ConformanceEffect::new(2)).expect("fixed schema");
         let dsp = Projection::new(bound.instantiate());
-        Self(Exclusive(Mutex::new(Instance {
-            bound,
-            dsp,
-            phase: Phase::New,
-            main: [true; 2],
-        })))
+        Self {
+            active_export: Exclusive(Mutex::new(None)),
+            completed: AtomicU64::new(0),
+            instance: Exclusive(Mutex::new(Instance {
+                bound,
+                dsp,
+                phase: Phase::New,
+                main: [true; 2],
+            })),
+        }
+    }
+
+    // Non-processing setup and teardown use the same control gate as streams.
+    // Reject them while active without contending with the processor.
+    fn inactive_call(&self, f: impl FnOnce(&mut Instance) -> tresult) -> tresult {
+        self.active_export.call(|slot| {
+            if slot.is_some() {
+                return kResultFalse;
+            }
+            self.instance.call(f)
+        })
+    }
+
+    fn publish(&self, dsp: &Projection<ConformanceProcessor>) {
+        let params = dsp.runtime.parameters();
+        let Some(ParameterValue::Float(trim)) = params.get_index(dsp.trim) else {
+            unreachable!("bound trim")
+        };
+        let Some(ParameterValue::Boolean(bypass)) = params.get_index(dsp.bypass) else {
+            unreachable!("bound bypass")
+        };
+        assert_eq!(trim.to_bits() & BYPASS, 0);
+        self.completed.store(
+            trim.to_bits() | if *bypass { BYPASS } else { 0 },
+            Ordering::Release,
+        );
+    }
+
+    fn save(&self, export: Option<&mut Export>) -> Result<Vec<u8>, tresult> {
+        let limits = StateLimits::default();
+        let Some(export) = export else {
+            let instance = self.instance.0.try_lock().map_err(|_| kResultFalse)?;
+            if !instance.phase.inactive() {
+                return Err(kNotInitialized);
+            }
+            return instance
+                .dsp
+                .runtime
+                .encode_state(limits)
+                .map_err(|_| kResultFalse);
+        };
+        let word = self.completed.load(Ordering::Acquire);
+        let params = export.parameters();
+        let trim = params.float_parameter("trim").expect("bound trim").index();
+        let bypass = params
+            .boolean_parameter("bypass")
+            .expect("bound bypass")
+            .index();
+        let mut values = export.parameters_mut();
+        values
+            .set_index(trim, ParameterValue::Float(f64::from_bits(word & !BYPASS)))
+            .expect("published trim");
+        values
+            .set_index(bypass, ParameterValue::Boolean(word & BYPASS != 0))
+            .expect("published bypass");
+        export.encode_state(limits).map_err(|_| kResultFalse)
     }
 }
 impl Class for Effect {
@@ -64,7 +139,7 @@ impl Class for Effect {
 }
 impl IPluginBaseTrait for Effect {
     unsafe fn initialize(&self, _: *mut FUnknown) -> tresult {
-        self.0.call(|s| {
+        self.inactive_call(|s| {
             if !matches!(s.phase, Phase::New) {
                 return kResultFalse;
             }
@@ -73,7 +148,7 @@ impl IPluginBaseTrait for Effect {
         })
     }
     unsafe fn terminate(&self) -> tresult {
-        self.0.call(|s| {
+        self.inactive_call(|s| {
             if !s.phase.inactive() {
                 return kResultFalse;
             }
@@ -134,7 +209,7 @@ impl IComponentTrait for Effect {
         if !(0..buses(media, dir)).contains(&index) || on > 1 {
             return kInvalidArgument;
         }
-        self.0.call(|s| {
+        self.inactive_call(|s| {
             if !s.phase.inactive() || (index == 1 && on == 1) {
                 return kResultFalse;
             }
@@ -145,35 +220,47 @@ impl IComponentTrait for Effect {
         })
     }
     unsafe fn setActive(&self, on: TBool) -> tresult {
-        self.0.call(|s| {
-            s.phase = match (s.phase, on) {
-                (Phase::Configured(config), 1) if s.main == [true; 2] => {
-                    let Some(anchor) = trim_position(s.dsp.runtime.parameters()) else {
-                        return kResultFalse;
-                    };
-                    if s.dsp
-                        .runtime
-                        .activate(&s.bound, config.process, DEFAULT_EFFECT_CONFIGURATION)
-                        .is_err()
-                    {
-                        return kResultFalse;
+        self.active_export.call(|slot| {
+            self.instance.call(|s| {
+                s.phase = match (s.phase, on) {
+                    (Phase::Configured(config), 1) if s.main == [true; 2] => {
+                        let Some(anchor) = trim_position(s.dsp.runtime.parameters()) else {
+                            return kResultFalse;
+                        };
+                        let mut export = s.bound.instantiate();
+                        let Ok(document) = s.dsp.runtime.state_document() else {
+                            return kResultFalse;
+                        };
+                        if export.apply_state(&s.bound, &document).is_err() {
+                            return kResultFalse;
+                        }
+                        if s.dsp
+                            .runtime
+                            .activate(&s.bound, config.process, DEFAULT_EFFECT_CONFIGURATION)
+                            .is_err()
+                        {
+                            return kResultFalse;
+                        }
+                        s.dsp.restore_anchor = Some(anchor);
+                        self.publish(&s.dsp);
+                        *slot = Some(export);
+                        Phase::Active(config)
                     }
-                    s.dsp.restore_anchor = Some(anchor);
-                    Phase::Active(config)
-                }
-                (Phase::Active(config), 0) => {
-                    if s.dsp.runtime.deactivate().is_err() {
-                        return kResultFalse;
+                    (Phase::Active(config), 0) => {
+                        if s.dsp.runtime.deactivate().is_err() {
+                            return kResultFalse;
+                        }
+                        *slot = None;
+                        Phase::Configured(config)
                     }
-                    Phase::Configured(config)
-                }
-                _ => return kResultFalse,
-            };
-            kResultOk
+                    _ => return kResultFalse,
+                };
+                kResultOk
+            })
         })
     }
     unsafe fn setState(&self, raw: *mut IBStream) -> tresult {
-        self.0.call(|s| {
+        self.inactive_call(|s| {
             if !s.phase.inactive() {
                 return kResultFalse;
             }
@@ -197,12 +284,10 @@ impl IComponentTrait for Effect {
         })
     }
     unsafe fn getState(&self, raw: *mut IBStream) -> tresult {
-        self.0.call(|s| {
-            if matches!(s.phase, Phase::New | Phase::Terminated) {
-                return kNotInitialized;
-            }
-            let Ok(bytes) = s.dsp.runtime.encode_state(StateLimits::default()) else {
-                return kResultFalse;
+        self.active_export.call(|slot| {
+            let bytes = match self.save(slot.as_mut()) {
+                Ok(bytes) => bytes,
+                Err(status) => return status,
             };
             // SAFETY: host lends a live stream only for this state call.
             unsafe { StateStream::borrow(&raw) }
@@ -277,7 +362,7 @@ impl IAudioProcessorTrait for Effect {
         else {
             return kInvalidArgument;
         };
-        self.0.call(|s| {
+        self.inactive_call(|s| {
             if !s.phase.inactive() {
                 return kResultFalse;
             }
@@ -293,7 +378,7 @@ impl IAudioProcessorTrait for Effect {
         })
     }
     unsafe fn setProcessing(&self, on: TBool) -> tresult {
-        self.0.call(|s| {
+        self.instance.call(|s| {
             s.phase = match (s.phase, on) {
                 (Phase::Active(config), 1) if s.dsp.runtime.check_processing().is_ok() => {
                     Phase::Running(config)
@@ -305,7 +390,7 @@ impl IAudioProcessorTrait for Effect {
         })
     }
     unsafe fn process(&self, data: *mut ProcessData) -> tresult {
-        self.0.call(|s| {
+        self.instance.call(|s| {
             let Phase::Running(config) = s.phase else {
                 return kNotInitialized;
             };
@@ -316,14 +401,17 @@ impl IAudioProcessorTrait for Effect {
             // SAFETY: the external offline host supplies the live descriptor
             // tables and synchronous borrows specified by render. Dispatch by
             // negotiated precision, never by the unverified block tag.
-            unsafe {
+            let result = unsafe {
                 match config.precision {
                     Precision::Single => render::<f32, _>(&mut s.dsp, max, data),
                     Precision::Double => render::<f64, _>(&mut s.dsp, max, data),
                 }
+            };
+            if let Err(status) = result {
+                return status;
             }
-            .err()
-            .unwrap_or(kResultOk)
+            self.publish(&s.dsp);
+            kResultOk
         })
     }
 }

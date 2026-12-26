@@ -74,6 +74,11 @@ where
 
     // Model the flush as direct control writes, then use one block of plain
     // steps as the oracle for the host's two independently ordered queues.
+    // The module exposes no mode queue. Active saves must still retain it.
+    instance.parameters_mut().set(
+        "mode",
+        ParameterValue::Choice(chassis_runtime::parameters::ChoiceId::new("warm")?),
+    )?;
     let bypass = instance.parameters().boolean_parameter("bypass")?.index();
     instance.activate(bound, config, DEFAULT_EFFECT_CONFIGURATION)?;
     instance
@@ -143,6 +148,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let mut instance = bound.instantiate();
+    instance.parameters_mut().set(
+        "mode",
+        ParameterValue::Choice(chassis_runtime::parameters::ChoiceId::new("warm")?),
+    )?;
     let trim = instance.parameters().float_parameter("trim")?.index();
     instance
         .parameters_mut()

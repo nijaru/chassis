@@ -41,8 +41,8 @@ fn boundary<T>(failure: T, f: impl FnOnce() -> T) -> T {
     })
 }
 
-// Only offline calls are offered. Reject overlapping/reentrant use of one object
-// rather than waiting for control I/O or aliasing a live runtime borrow.
+// Offline only. Reject overlapping borrows of the same domain. Active saves
+// use a separate control domain and never borrow the processor.
 struct Exclusive<T: Send>(Mutex<T>);
 impl<T: Send> Exclusive<T> {
     fn call(&self, f: impl FnOnce(&mut T) -> tresult) -> tresult {

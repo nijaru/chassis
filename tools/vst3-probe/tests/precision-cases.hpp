@@ -1,6 +1,9 @@
 // Standalone package host checks. Input, reference renders and block schedules
 // come from the direct driver, never from calls into the module under test.
 #pragma once
+#include <chrono>
+#include <future>
+#include <thread>
 
 namespace {
 template<typename S>
@@ -64,18 +67,51 @@ void restore(Instance& instance, const std::vector<std::uint8_t>& bytes) {
     REQUIRE(instance.component->setState(&stream) == kResultOk);
 }
 
+// Only the host waits. A timeout fails the test rather than hanging CI.
+struct Signal {
+    std::promise<void> event;
+    std::future<void> ready = event.get_future();
+    void send() { event.set_value(); }
+    void wait() {
+        REQUIRE(ready.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    }
+};
+
+class PausedSave final : public Stream {
+public:
+    Signal reading, writing, processed;
+private:
+    bool first = true;
+    tresult PLUGIN_API write(void* buffer, int32 size, int32* count) override {
+        const auto status = Stream::write(buffer, size, count);
+        if (first) {
+            first = false;
+            REQUIRE(*count > 0 && *count < size);
+            writing.send();
+            processed.wait();
+        }
+        return status;
+    }
+};
+
 class Pair final : public Loan<IParameterChanges> {
 public:
-    Pair(Queue& trim, Queue& bypass, bool reverse) : queues{&trim, &bypass} {
+    Pair(Queue& trim, Queue& bypass, bool reverse, PausedSave* pause = nullptr)
+        : queues{&trim, &bypass}, pause(pause) {
         if (reverse) std::swap(queues[0], queues[1]);
     }
 private:
     int32 PLUGIN_API getParameterCount() override { return 2; }
     IParamValueQueue* PLUGIN_API getParameterData(int32 index) override {
+        if (pause && index == 1) {
+            pause->reading.send();
+            pause->writing.wait();
+        }
         return index >= 0 && index < 2 ? queues[index] : nullptr;
     }
     IParamValueQueue* PLUGIN_API addParameterData(const ParamID&, int32&) override { return nullptr; }
     Queue* queues[2];
+    PausedSave* pause;
 };
 
 template<typename S>
@@ -160,10 +196,12 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
             fresh.release();
         }
     }
+    const auto midpoint = readFile(root + "expected.chss"); // Plain trim 0.25, bypass off.
     const auto flushed = readFile(root + "flushed.chss");
     const auto bypassed = readFile(root + "bypassed.chss");
     for (bool reverse : {false, true}) {
         Instance instance(factory, effect, formatOf<S>);
+        restore(instance, initial);
         instance.start();
         REQUIRE(controller.setParamNormalized(bypass, 0) == kResultOk);
         Queue low(trim, 0.25, 0), on(bypass, 1, 0);
@@ -183,10 +221,39 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
         // Unbypass at the first ramp endpoint, then bypass mid-ramp. Trim
         // must reach 0.75 even though the last eleven frames sound dry.
         Queue mid(trim, 0.5, 3), off(bypass, 0, 3), end(trim, 0.75, 3), again(bypass, 1, 1);
-        Pair first(mid, off, reverse), second(end, again, reverse);
-        processBlock(*instance.audio, dry, mixed, reverse, 0, 4, &first);
+        PausedSave previous;
+        Pair first(mid, off, reverse, &previous), second(end, again, reverse);
+        std::thread worker([&] {
+            processBlock(*instance.audio, dry, mixed, reverse, 0, 4, &first);
+            previous.processed.send();
+        });
+        // Capture while process owns the runtime. Then suspend a second save
+        // after a short write until audio has changed both controls.
+        previous.reading.wait();
+        REQUIRE(instance.component->setState(&current) == kResultFalse);
+        ReentrantStream nested(instance.component);
+        REQUIRE(instance.component->getState(&nested) == kResultOk && nested.checked);
+        Stream during;
+        REQUIRE(instance.component->getState(&during) == kResultOk);
+        REQUIRE(during.matches(flushed.data(), flushed.size()));
+        REQUIRE(instance.component->getState(&previous) == kResultOk);
+        worker.join();
+        REQUIRE(previous.matches(flushed.data(), flushed.size()));
+        Stream next;
+        REQUIRE(instance.component->getState(&next) == kResultOk);
+        REQUIRE(next.matches(midpoint.data(), midpoint.size()));
         processBlock(*instance.audio, dry, mixed, reverse, 4, 4, &second);
         processBlock(*instance.audio, dry, mixed, reverse, 8, 8, nullptr);
+        Stream latest;
+        REQUIRE(instance.component->getState(&latest) == kResultOk);
+        REQUIRE(latest.matches(bypassed.data(), bypassed.size()));
+        Instance snapshot(factory, effect, formatOf<S>);
+        previous.rewind();
+        REQUIRE(snapshot.component->setState(&previous) == kResultOk);
+        snapshot.start();
+        processBlock(*snapshot.audio, dry, dry, reverse, 0, 16, nullptr);
+        snapshot.stop();
+        snapshot.release();
         instance.stop();
         Stream saved;
         REQUIRE(instance.component->getState(&saved) == kResultOk);
@@ -208,7 +275,7 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
         reopened.stop();
         reopened.release();
     }
-    std::printf("VST3 %s: partitions, precision, flush, timed bypass and recall passed\n",
+    std::printf("VST3 %s: partitions, precision, flush, timed bypass, concurrent save and recall passed\n",
                 formatOf<S> == kSample32 ? "f32" : "f64");
 }
 } // namespace
