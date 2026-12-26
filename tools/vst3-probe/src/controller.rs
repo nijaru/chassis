@@ -66,6 +66,7 @@ impl IPluginBaseTrait for Controller {
             if !s.initialized {
                 return kResultFalse;
             }
+            s.positions = self.defaults;
             s.initialized = false;
             kResultOk
         })

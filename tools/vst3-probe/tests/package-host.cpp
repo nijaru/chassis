@@ -90,18 +90,18 @@ private:
     tresult PLUGIN_API tell(int64*) override { return kNotImplemented; }
 };
 
-void checkFullBlock(IAudioProcessor& audio) {
-    constexpr int32 count = 512;
+void checkFullBlock(IAudioProcessor& audio, bool sidechain = false) {
+    constexpr int32 count = 8192;
     std::array<double, count> left{}, right{}, wetLeft{}, wetRight{};
     left.fill(0.125);
     right.fill(-0.75);
     double* in[]{left.data(), right.data()};
     double* out[]{wetLeft.data(), wetRight.data()};
     AudioBusBuffers inputs[2]{}, output{};
-    double* inactive[]{nullptr, nullptr};
+    double* aux[]{nullptr, nullptr};
     inputs[0].numChannels = inputs[1].numChannels = output.numChannels = 2;
     inputs[0].channelBuffers64 = in;
-    inputs[1].channelBuffers64 = inactive;
+    inputs[1].channelBuffers64 = aux;
     output.channelBuffers64 = out;
     ProcessData block;
     block.processMode = kOffline;
@@ -111,11 +111,23 @@ void checkFullBlock(IAudioProcessor& audio) {
     block.numOutputs = 1;
     block.inputs = inputs;
     block.outputs = &output;
+    if (sidechain) {
+        REQUIRE(audio.process(block) == kInvalidArgument);
+        aux[0] = wetLeft.data(); // Side input may not alias main output.
+        aux[1] = left.data();
+        REQUIRE(audio.process(block) == kInvalidArgument);
+        aux[0] = right.data();
+    }
     REQUIRE(audio.process(block) == kResultOk);
+    REQUIRE(output.silenceFlags == 0);
     for (int i=0; i<count; ++i) {
         REQUIRE(wetLeft[i] == 0.0625 && wetRight[i] == -0.375);
         REQUIRE(left[i] == 0.125 && right[i] == -0.75);
     }
+    left.fill(0);
+    REQUIRE(audio.process(block) == kResultOk && output.silenceFlags == 1);
+    right.fill(0);
+    REQUIRE(audio.process(block) == kResultOk && output.silenceFlags == 3);
 }
 
 struct Instance {
@@ -135,7 +147,7 @@ struct Instance {
         BusInfo info{};
         REQUIRE(component->getBusInfo(kAudio, kInput, 1, info) == kResultOk);
         REQUIRE(info.busType == kAux && info.channelCount == 2 && !(info.flags & BusInfo::kDefaultActive));
-        REQUIRE(component->activateBus(kAudio, kInput, 1, true) == kResultFalse);
+        REQUIRE(component->activateBus(kAudio, kInput, 1, true) == kResultOk);
         REQUIRE(component->activateBus(kAudio, kInput, 1, false) == kResultOk);
         for (auto direction : {kInput, kOutput}) {
             REQUIRE(component->getBusInfo(kAudio, direction, 0, info) == kResultOk);
@@ -148,12 +160,12 @@ struct Instance {
         REQUIRE(component->setActive(true) != kResultOk);
         REQUIRE(audio->canProcessSampleSize(format) == kResultOk);
         REQUIRE(audio->canProcessSampleSize(-1) != kResultOk);
-        ProcessSetup setup{mode, format, 513, 48000.0};
+        ProcessSetup setup{mode, format, 8193, 48000.0};
         REQUIRE(audio->setupProcessing(setup) != kResultOk);
         configure(mode);
     }
     void configure(int32 next) {
-        ProcessSetup setup{next, format, 512, 48000.0};
+        ProcessSetup setup{next, format, 8192, 48000.0};
         REQUIRE(audio->setupProcessing(setup) == kResultOk);
         mode = next;
         setup.processMode = -1;
@@ -212,6 +224,17 @@ int main(int argc, char** argv) {
     REQUIRE((bypass.flags & ParameterInfo::kCanAutomate) && bypass.defaultNormalizedValue == 0.0);
     REQUIRE(controller->setParamNormalized(bypass.id, 0.5) == kResultOk);
     REQUIRE(controller->getParamNormalized(bypass.id) == 1.0);
+    // A host can initialize the same COM objects again after termination.
+    REQUIRE(controller->terminate() == kResultOk);
+    REQUIRE(controller->initialize(factory) == kResultOk);
+    REQUIRE(controller->getParamNormalized(bypass.id) == 0.0);
+    restore(b, initial);
+    REQUIRE(b.component->activateBus(kAudio, kInput, 0, false) == kResultOk);
+    REQUIRE(b.component->terminate() == kResultOk);
+    REQUIRE(b.component->initialize(factory) == kResultOk);
+    REQUIRE(b.component->setActive(true) != kResultOk); // Old setup expired.
+    REQUIRE(b.component->setActive(false) == kResultOk);
+    b.configure(kOffline); // checkFullBlock below requires default trim and buses.
     Stream saved;
     REQUIRE(saved.load(initial.data(), initial.size()));
     REQUIRE(a.component->setState(&saved) == kResultOk);
@@ -227,8 +250,8 @@ int main(int argc, char** argv) {
     a.start();
     b.start();
     checkFullBlock(*b.audio);
-    // Disabled auxiliary buses still require a descriptor and a slot array.
-    REQUIRE(render<1>(*a.audio, nullptr, {1,1,1,1}, 0, kInvalidArgument));
+    // A disabled trailing bus can be omitted entirely.
+    REQUIRE(render<1>(*a.audio, nullptr, {0.3,0.3,0.3,0.3}, 0));
     saved.rewind();
     REQUIRE(a.component->setState(&saved) == kResultOk);
     // A bypass-only block must not discard the restored trim ramp anchor.
@@ -242,6 +265,11 @@ int main(int argc, char** argv) {
     REQUIRE(render<2>(*a.audio, &changes, ramp(position, 0.5), 4e-16));
     REQUIRE(render<2>(*b.audio, nullptr, {0.5,0.5,0.5,0.5}, 0));
     a.stop();
+    b.stop();
+    REQUIRE(b.component->activateBus(kAudio, kInput, 1, true) == kResultOk);
+    b.start();
+    REQUIRE(render<1>(*b.audio, nullptr, {1,1,1,1}, 0, kInvalidArgument));
+    checkFullBlock(*b.audio, true);
     b.stop();
     Stream written;
     REQUIRE(a.component->getState(&written) == kResultOk && written.matches(expected.data(), expected.size()));

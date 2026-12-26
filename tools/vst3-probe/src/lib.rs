@@ -33,8 +33,8 @@ use vst3::{
     uid,
 };
 
-const MAX_FRAMES: u32 = 512;
-// The disabled auxiliary bus still has a descriptor and channel slots.
+const MAX_FRAMES: u32 = 8192;
+// Stereo main and optional stereo auxiliary input.
 const INPUT_BUSES: i32 = 2;
 const EFFECT: TUID = uid(0x6691_14ea, 0x41af_415a, 0xac63_8cce, 0xd020_d822);
 const CONTROLLER: TUID = uid(0x5333_7299, 0x8df1_4868, 0x97ef_fcc5, 0x7267_381a);

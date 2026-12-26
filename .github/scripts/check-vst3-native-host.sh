@@ -6,6 +6,11 @@ case "$(uname -s)" in
     *) echo 'The native VST3 host probe supports macOS and Linux' >&2; exit 1 ;;
 esac
 
+if [[ $# != 0 && ( $# != 2 || $1 != --validator || ! -x $2 ) ]]; then
+    echo "usage: $0 [--validator PATH_TO_EXECUTABLE]" >&2
+    exit 2
+fi
+
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 # Match the published vst3-rs bindings' interface revision. Use headers only.
 revision=31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c
@@ -48,3 +53,6 @@ fi
     -pthread -Wall -Wextra -Werror -isystem "$work" "$probe/tests/package-host.cpp" \
     -o "$work/package-host" "${libraries[@]}"
 "$work/package-host" "$module" "$work"
+if [[ $# == 2 ]]; then
+    "$2" "$bundle"
+fi

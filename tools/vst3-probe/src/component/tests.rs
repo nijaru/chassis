@@ -63,11 +63,24 @@ impl Drop for TestProcessor {
         PROCESSORS.set(PROCESSORS.get() + 1);
     }
 }
-impl<S> Process<S> for TestProcessor
+impl<S: Copy + Into<f64>> Process<S> for TestProcessor
 where
     chassis_conformance_dsp::ConformanceProcessor: Process<S>,
 {
     fn process(&mut self, block: &mut ProcessBlock<'_, S>) -> Result<(), ProcessError> {
+        let mut seen = 0;
+        block.for_each_channel(|lane| {
+            if let chassis_runtime::buffer::ChannelBuffer::InputOnly { input, samples } = lane {
+                let expected = f64::from(input.channel()) + 2.0;
+                assert!(
+                    samples
+                        .iter()
+                        .all(|&x| x.into().to_bits() == expected.to_bits())
+                );
+                seen += 1;
+            }
+        });
+        assert_eq!(seen, 2);
         OBSERVED.set(Some(block.mode()));
         self.0.process(block)?;
         match FAULT.replace(Fault::None) {
@@ -116,9 +129,10 @@ fn block(audio: &vst3::ComRef<'_, IAudioProcessor>, fault: Fault, mode: i32) {
             ..crate::queue::Queue::new((0..frames).map(|i| (i, f64::from(i % 2))).collect())
         }),
     ]));
-    let mut samples = [[1.0_f64; MAX_FRAMES as usize]; 2];
-    let mut main = samples.each_mut().map(|lane| lane.as_mut_ptr());
-    let mut side = [null_mut(); 2];
+    let mut samples = [(); 2].map(|()| vec![1.0_f64; MAX_FRAMES as usize]);
+    let mut main = samples.each_mut().map(Vec::as_mut_ptr);
+    let mut auxiliary = [2.0, 3.0].map(|x| vec![x; MAX_FRAMES as usize]);
+    let mut side = auxiliary.each_mut().map(Vec::as_mut_ptr);
     let bus = |slots: &mut [*mut f64; 2]| AudioBusBuffers {
         numChannels: 2,
         silenceFlags: 3,
@@ -128,6 +142,7 @@ fn block(audio: &vst3::ComRef<'_, IAudioProcessor>, fault: Fault, mode: i32) {
     };
     let mut inputs = [bus(&mut main), bus(&mut side)];
     inputs[0].silenceFlags = 0;
+    inputs[1].silenceFlags = 0;
     let mut output = bus(&mut main);
     let mut data = ProcessData {
         processMode: mode,
@@ -144,7 +159,7 @@ fn block(audio: &vst3::ComRef<'_, IAudioProcessor>, fault: Fault, mode: i32) {
         processContext: null_mut(),
     };
     // SAFETY: synchronous calls with live descriptors, exact in-place stereo
-    // lanes, and a disabled auxiliary bus. The parent retains the COM owner.
+    // lanes, and two distinct read-only auxiliary channels. The parent retains the COM owner.
     let mut process = || unsafe { audio.process(&raw mut data) };
     FAULT.set(fault);
     match fault {
@@ -204,13 +219,14 @@ fn configured(mode: i32) -> ComWrapper<Effect> {
     let mut setup = ProcessSetup {
         processMode: mode,
         symbolicSampleSize: F64,
-        maxSamplesPerBlock: 512,
+        maxSamplesPerBlock: i32::try_from(MAX_FRAMES).unwrap(),
         sampleRate: 48_000.0,
     };
     // SAFETY: owner lives through all calls. The fixture ignores the context.
     unsafe {
         assert_eq!(component.initialize(null_mut()), kResultOk);
         assert_eq!(audio.setupProcessing(&raw mut setup), kResultOk);
+        assert_eq!(component.activateBus(0, 0, 1, 1), kResultOk);
     }
     owner
 }

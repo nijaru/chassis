@@ -135,6 +135,7 @@ pub struct Projection<P: Processor> {
     pub restore_anchor: Option<f64>,
     pub(super) controls: Controls,
     events: Vec<ParameterEvent>,
+    pub(super) sidechain: Option<AudioPortIndex>,
     input: AudioPortIndex,
     output: AudioPortIndex,
 }
@@ -148,11 +149,17 @@ impl<P: Processor> Projection<P> {
         Self {
             runtime,
             restore_anchor: None,
+            sidechain: None,
             controls,
-            events: Vec::with_capacity(MAX_EVENTS as usize),
+            events: Vec::new(),
             input,
             output,
         }
+    }
+
+    pub fn prepare(&mut self, max_frames: u32) {
+        self.events.clear();
+        self.events.reserve_exact(2 * max_frames as usize);
     }
 
     pub fn flush(&mut self, queues: Queues<'_>, frames: u32) -> Result<(), Error> {
@@ -191,12 +198,17 @@ impl<P: Processor> Projection<P> {
         mode: ProcessMode,
         queues: Queues<'_>,
         [left, right]: [&mut [S]; 2],
+        auxiliary: Option<[&[S]; 2]>,
     ) -> Result<(), Error>
     where
         P: Process<S>,
     {
         let frames = u32::try_from(left.len()).map_err(|_| Error::AudioShape)?;
-        if frames == 0 || frames > MAX_FRAMES || left.len() != right.len() {
+        if frames == 0
+            || frames > MAX_FRAMES
+            || left.len() != right.len()
+            || self.events.capacity() < 2 * left.len()
+        {
             return Err(Error::AudioShape);
         }
         let events = &mut self.events;
@@ -252,11 +264,25 @@ impl<P: Processor> Projection<P> {
             )
             .map_err(|_| Error::AudioShape)
         };
-        let mut channels = [channel(0, left)?, channel(1, right)?];
+        let mut main = [channel(0, left)?, channel(1, right)?];
         let context = ProcessContext::new(mode, &TransportSnapshot::UNKNOWN, event_view);
-        self.runtime
-            .process(frames, context, &mut channels)
-            .map_err(Error::Runtime)?;
+        match (self.sidechain, auxiliary) {
+            (None, None) => self.runtime.process(frames, context, &mut main),
+            (Some(port), Some([a, b])) => {
+                let input = |index, samples| {
+                    ChannelBuffer::input_only(InputEndpoint::new(port, index), samples, frames)
+                        .map_err(|_| Error::AudioShape)
+                };
+                let [left, right] = main;
+                self.runtime.process(
+                    frames,
+                    context,
+                    &mut [left, right, input(0, a)?, input(1, b)?],
+                )
+            }
+            _ => return Err(Error::AudioShape),
+        }
+        .map_err(Error::Runtime)?;
         if has_trim {
             // Successful automation publishes its own exact source coordinate.
             self.restore_anchor = None;

@@ -118,7 +118,9 @@ where
     instance
         .activate(bound, config, DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
-    Projection::new(instance)
+    let mut projection = Projection::new(instance);
+    projection.prepare(MAX_FRAMES);
+    projection
 }
 
 fn at(frame: usize, knots: &[(usize, f64)]) -> f64 {
@@ -170,6 +172,7 @@ fn check_trajectory(knots: &[(usize, f64)], expected_gain: impl Fn(usize) -> f64
                     ProcessMode::Offline,
                     queues(&queue).unwrap(),
                     audio.each_mut().map(|c| &mut c[block.clone()]),
+                    None,
                 )
                 .unwrap();
             for channel in 0..2 {
@@ -305,6 +308,7 @@ fn maximum_point_budget_includes_the_synthesized_anchor_without_heap_traffic() {
         ProcessMode::Offline,
         borrowed,
         samples.each_mut().map(|c| &mut c[..]),
+        None,
     );
     let counts = COUNTS.replace(None);
     result.unwrap();
@@ -381,7 +385,8 @@ fn malformed_and_unseeded_queues_are_rejected_before_dsp() {
             queues(&queue).and_then(|input| probe.process(
                 ProcessMode::Offline,
                 input,
-                audio.each_mut().map(|c| &mut c[..])
+                audio.each_mut().map(|c| &mut c[..]),
+                None,
             )),
             Err(error)
         );
@@ -396,6 +401,7 @@ fn malformed_and_unseeded_queues_are_rejected_before_dsp() {
             ProcessMode::Offline,
             queues(&queue).unwrap(),
             audio.each_mut().map(|c| &mut c[..]),
+            None,
         )
         .unwrap();
     assert_eq!(
@@ -477,6 +483,7 @@ fn dsp_failure_reaches_the_caller_without_committing_the_failed_queue() {
             ProcessMode::Offline,
             queues(&first).unwrap(),
             audio.each_mut().map(|c| &mut c[..]),
+            None,
         )
         .unwrap();
     let committed = probe.runtime.encode_state(limits()).unwrap();
@@ -485,7 +492,8 @@ fn dsp_failure_reaches_the_caller_without_committing_the_failed_queue() {
         probe.process(
             ProcessMode::Offline,
             queues(&second).unwrap(),
-            audio.each_mut().map(|c| &mut c[..])
+            audio.each_mut().map(|c| &mut c[..]),
+            None,
         ),
         Err(Error::Runtime(InstanceProcessError::Processor(
             ProcessError::Message("injected DSP failure")
@@ -511,7 +519,8 @@ fn dsp_failure_reaches_the_caller_without_committing_the_failed_queue() {
         probe.process(
             ProcessMode::Offline,
             Queues::default(),
-            audio.each_mut().map(|c| &mut c[..])
+            audio.each_mut().map(|c| &mut c[..]),
+            None,
         ),
         Err(Error::Runtime(InstanceProcessError::ActivationFailed))
     );

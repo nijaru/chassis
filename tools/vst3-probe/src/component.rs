@@ -10,44 +10,32 @@ use chassis_conformance_dsp::{ConformanceEffect as Definition, ConformanceProces
 #[cfg(test)]
 mod tests;
 use chassis_runtime::runtime::InstanceRuntime;
-use chassis_runtime::{audio::DEFAULT_EFFECT_CONFIGURATION, process::ProcessConfig};
+use chassis_runtime::{
+    audio::{
+        AudioIoConfiguration, ChannelLayout, ConfiguredAudioPort, MAIN_INPUT, MAIN_OUTPUT,
+        SIDECHAIN_INPUT,
+    },
+    process::ProcessConfig,
+};
 use std::num::NonZeroU32;
 #[cfg(test)]
 use tests::{Definition, TestProcessor as ConformanceProcessor};
 
-#[derive(Clone, Copy)]
-enum Precision {
-    Single,
-    Double,
+enum Scratch {
+    Single(Vec<f32>),
+    Double(Vec<f64>),
 }
-impl Precision {
-    fn from_sdk(size: i32) -> Option<Self> {
-        match size {
-            F32 => Some(Self::Single),
-            F64 => Some(Self::Double),
-            _ => None,
-        }
-    }
-}
-#[derive(Clone, Copy)]
 struct Setup {
     process: ProcessConfig,
-    precision: Precision,
+    scratch: Scratch,
     family: ModeFamily,
+    run: Run,
 }
 #[derive(Clone, Copy)]
-enum Phase {
-    New,
-    Ready,
-    Configured(Setup),
-    Active(Setup),
-    Running(Setup),
-    Terminated,
-}
-impl Phase {
-    fn inactive(self) -> bool {
-        matches!(self, Self::Ready | Self::Configured(_))
-    }
+enum Run {
+    Inactive,
+    Active,
+    Running,
 }
 // A DSP panic ends the activation. Keep its payload off the callback's drop
 // path, including when the host releases the object without deactivation.
@@ -61,7 +49,7 @@ impl Drop for DeferredPanic {
 struct Instance {
     panic: DeferredPanic,
     dsp: Projection<ConformanceProcessor>,
-    phase: Phase,
+    setup: Option<Setup>,
     main: [bool; 2],
 }
 // The unexposed mode stays on the control side. The fixed processor never
@@ -70,7 +58,7 @@ type Export = InstanceRuntime<ConformanceProcessor>;
 pub(super) struct Effect {
     bound: BoundComponent<Definition>,
     controls: Controls,
-    instance: Lane<Instance>,
+    instance: Lane<Option<Instance>>,
     active_export: Exclusive<Option<Export>>,
     publication: Publication,
 }
@@ -78,19 +66,18 @@ pub(super) struct Effect {
 impl Effect {
     pub(super) fn new() -> Self {
         let bound = BoundComponent::new(Definition::new(2)).expect("fixed schema");
-        let dsp = Projection::new(bound.instantiate());
         Self {
             active_export: Exclusive(Mutex::new(None)),
-            controls: dsp.controls,
+            controls: Controls::bind(bound.defaults().parameters()),
             bound,
             publication: Publication::default(),
-            instance: Lane::new(Instance {
-                panic: DeferredPanic(None),
-                dsp,
-                phase: Phase::New,
-                main: [true; 2],
-            }),
+            instance: Lane::new(None),
         }
+    }
+
+    fn with_instance(&self, f: impl FnOnce(&mut Instance) -> tresult) -> tresult {
+        self.instance
+            .call(|slot| slot.as_mut().map_or(kNotInitialized, f))
     }
 
     // Non-processing setup and teardown use the same control gate as streams.
@@ -100,7 +87,7 @@ impl Effect {
             if slot.is_some() {
                 return kResultFalse;
             }
-            self.instance.call(f)
+            self.with_instance(f)
         })
     }
 
@@ -109,10 +96,8 @@ impl Effect {
         let Some(export) = export else {
             return self
                 .instance
-                .try_with(|instance| {
-                    if !instance.phase.inactive() {
-                        return Err(kNotInitialized);
-                    }
+                .try_with(|slot| {
+                    let instance = slot.as_ref().ok_or(kNotInitialized)?;
                     instance
                         .dsp
                         .runtime
@@ -130,26 +115,44 @@ impl Class for Effect {
 }
 impl IPluginBaseTrait for Effect {
     unsafe fn initialize(&self, _: *mut FUnknown) -> tresult {
-        self.inactive_call(|s| {
-            if !matches!(s.phase, Phase::New) {
+        self.active_export.call(|active| {
+            if active.is_some() {
                 return kResultFalse;
             }
-            s.phase = Phase::Ready;
-            kResultOk
+            self.instance.call(|slot| {
+                if slot.is_some() {
+                    return kResultFalse;
+                }
+                *slot = Some(Instance {
+                    panic: DeferredPanic(None),
+                    dsp: Projection::new(self.bound.instantiate()),
+                    setup: None,
+                    main: [true; 2],
+                });
+                kResultOk
+            })
         })
     }
     unsafe fn terminate(&self) -> tresult {
-        self.inactive_call(|s| {
-            if !s.phase.inactive() {
+        self.active_export.call(|active| {
+            if active.is_some() {
                 return kResultFalse;
             }
-            s.phase = Phase::Terminated;
-            kResultOk
+            self.instance.call(|slot| {
+                if slot.take().is_none() {
+                    return kResultFalse;
+                }
+                kResultOk
+            })
         })
     }
 }
-// SDK audio=0, input=0, output=1; the auxiliary input is advertised but
-// cannot be enabled in this main-only rendering experiment.
+const PORTS: [ConfiguredAudioPort; 3] = [
+    ConfiguredAudioPort::new(MAIN_INPUT, ChannelLayout::Stereo),
+    ConfiguredAudioPort::new(MAIN_OUTPUT, ChannelLayout::Stereo),
+    ConfiguredAudioPort::new(SIDECHAIN_INPUT, ChannelLayout::Stereo),
+];
+// SDK audio=0, input=0, output=1.
 fn buses(media: MediaType, dir: BusDirection) -> i32 {
     match (media, dir) {
         (0, 0) => INPUT_BUSES,
@@ -201,20 +204,29 @@ impl IComponentTrait for Effect {
             return kInvalidArgument;
         }
         self.inactive_call(|s| {
-            if !s.phase.inactive() || (index == 1 && on == 1) {
-                return kResultFalse;
-            }
             if index == 0 {
                 s.main[usize::from(dir == 1)] = on == 1;
+            } else {
+                s.dsp.sidechain = (on == 1).then(|| {
+                    s.dsp
+                        .runtime
+                        .schema()
+                        .audio_port_index(&SIDECHAIN_INPUT)
+                        .expect("fixed auxiliary input")
+                });
             }
             kResultOk
         })
     }
     unsafe fn setActive(&self, on: TBool) -> tresult {
         self.active_export.call(|slot| {
-            self.instance.call(|s| {
-                s.phase = match (s.phase, on) {
-                    (Phase::Configured(config), 1) if s.main == [true; 2] => {
+            self.with_instance(|s| {
+                let Some(config) = &mut s.setup else {
+                    return if on == 0 { kResultOk } else { kResultFalse };
+                };
+                config.run = match (config.run, on) {
+                    (Run::Inactive, 0) => Run::Inactive,
+                    (Run::Inactive, 1) if s.main == [true; 2] => {
                         let Some(anchor) = trim_position(s.dsp.runtime.parameters()) else {
                             return kResultFalse;
                         };
@@ -225,9 +237,14 @@ impl IComponentTrait for Effect {
                         if export.apply_state(&self.bound, &document).is_err() {
                             return kResultFalse;
                         }
+                        let ports = if s.dsp.sidechain.is_some() { 3 } else { 2 };
                         if s.dsp
                             .runtime
-                            .activate(&self.bound, config.process, DEFAULT_EFFECT_CONFIGURATION)
+                            .activate(
+                                &self.bound,
+                                config.process,
+                                AudioIoConfiguration::new(&PORTS[..ports]),
+                            )
                             .is_err()
                         {
                             return kResultFalse;
@@ -236,9 +253,9 @@ impl IComponentTrait for Effect {
                         self.publication
                             .activate(self.controls.read(s.dsp.runtime.parameters()));
                         *slot = Some(export);
-                        Phase::Active(config)
+                        Run::Active
                     }
-                    (Phase::Active(config), 0) => {
+                    (Run::Active, 0) => {
                         if s.dsp.runtime.deactivate().is_err() {
                             return kResultFalse;
                         }
@@ -256,7 +273,7 @@ impl IComponentTrait for Effect {
                             .parameters_mut()
                             .set("mode", mode)
                             .expect("admitted mode");
-                        Phase::Configured(config)
+                        Run::Inactive
                     }
                     _ => return kResultFalse,
                 };
@@ -285,10 +302,7 @@ impl IComponentTrait for Effect {
                     .replace(self.controls.read(export.parameters()));
                 return kResultOk;
             }
-            self.instance.call(|s| {
-                if !s.phase.inactive() {
-                    return kResultFalse;
-                }
+            self.with_instance(|s| {
                 if let Err(status) = load(&mut s.dsp.runtime) {
                     return status;
                 }
@@ -345,7 +359,7 @@ impl IAudioProcessorTrait for Effect {
         unsafe { output(out, STEREO) }
     }
     unsafe fn canProcessSampleSize(&self, size: i32) -> tresult {
-        if Precision::from_sdk(size).is_some() {
+        if matches!(size, F32 | F64) {
             kResultOk
         } else {
             kResultFalse
@@ -363,9 +377,6 @@ impl IAudioProcessorTrait for Effect {
         }
         // SAFETY: host supplies one initialized setup for this call.
         let setup = unsafe { raw.read() };
-        let Some(precision) = Precision::from_sdk(setup.symbolicSampleSize) else {
-            return kResultFalse;
-        };
         let Some((family, _)) = ModeFamily::decode(setup.processMode) else {
             return kResultFalse;
         };
@@ -377,36 +388,49 @@ impl IAudioProcessorTrait for Effect {
             return kInvalidArgument;
         };
         self.inactive_call(|s| {
-            if !s.phase.inactive() {
-                return kResultFalse;
-            }
             let Ok(config) = ProcessConfig::new(setup.sampleRate, None, frames, 2 * frames.get())
             else {
                 return kInvalidArgument;
             };
-            s.phase = Phase::Configured(Setup {
+            // The host may enable the auxiliary stereo pair after setup.
+            let len = 4 * frames.get() as usize;
+            let scratch = match setup.symbolicSampleSize {
+                F32 => Scratch::Single(vec![0.; len]),
+                F64 => Scratch::Double(vec![0.; len]),
+                _ => return kResultFalse,
+            };
+            s.dsp.prepare(frames.get());
+            s.setup = Some(Setup {
                 process: config,
-                precision,
+                scratch,
                 family,
+                run: Run::Inactive,
             });
             kResultOk
         })
     }
     unsafe fn setProcessing(&self, on: TBool) -> tresult {
-        self.instance.call(|s| {
-            s.phase = match (s.phase, on) {
-                (Phase::Active(config), 1) if s.dsp.runtime.check_processing().is_ok() => {
-                    Phase::Running(config)
-                }
-                (Phase::Running(config), 0) => Phase::Active(config),
+        self.with_instance(|s| {
+            let Some(config) = &mut s.setup else {
+                return kNotInitialized;
+            };
+            config.run = match (config.run, on) {
+                (Run::Active, 1) if s.dsp.runtime.check_processing().is_ok() => Run::Running,
+                (Run::Running, 0) => Run::Active,
                 _ => return kResultFalse,
             };
             kResultOk
         })
     }
     unsafe fn process(&self, data: *mut ProcessData) -> tresult {
-        self.instance.call(|s| {
-            let Phase::Running(config) = s.phase else {
+        self.with_instance(|s| {
+            let Some(Setup {
+                run: Run::Running,
+                scratch,
+                family,
+                ..
+            }) = &mut s.setup
+            else {
                 return kNotInitialized;
             };
             if s.dsp.runtime.check_processing().is_err() {
@@ -425,14 +449,13 @@ impl IAudioProcessorTrait for Effect {
                         .expect("fixed mapping"),
                 );
             }
-            let max = config.process.max_frames().get();
             // SAFETY: the external host supplies the live descriptor
             // tables and synchronous borrows specified by render. Dispatch by
             // negotiated precision, never by the unverified block tag.
             let result = catch_unwind(AssertUnwindSafe(|| unsafe {
-                match config.precision {
-                    Precision::Single => render::<f32, _>(&mut s.dsp, max, config.family, data),
-                    Precision::Double => render::<f64, _>(&mut s.dsp, max, config.family, data),
+                match scratch {
+                    Scratch::Single(samples) => render(&mut s.dsp, samples, *family, data),
+                    Scratch::Double(samples) => render(&mut s.dsp, samples, *family, data),
                 }
             }));
             match result {

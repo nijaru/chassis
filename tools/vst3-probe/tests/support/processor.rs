@@ -96,6 +96,7 @@ where
             .runtime
             .activate(&self.bound, config, DEFAULT_EFFECT_CONFIGURATION)
             .unwrap();
+        state.projection.prepare(config.max_frames().get());
         state.phase = Phase::Active {
             config,
             started: false,
@@ -253,7 +254,8 @@ where
         let outcome = catch_unwind(AssertUnwindSafe(|| unsafe {
             render::<f64, _>(
                 &mut state.projection,
-                config.max_frames().get(),
+                &mut [0.0; 4 * super::MAX_FRAMES as usize]
+                    [..4 * config.max_frames().get() as usize],
                 super::render::ModeFamily::Offline,
                 data,
             )

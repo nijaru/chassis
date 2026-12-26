@@ -17,7 +17,6 @@ use vst3::{
     },
 };
 
-const SLOTS: usize = MAX_FRAMES as usize;
 // The generated C++ enum has platform-dependent signedness; the SDK fields are i32.
 pub const OFFLINE: i32 = i32::from_ne_bytes(kOffline.to_ne_bytes());
 pub const REALTIME: i32 = i32::from_ne_bytes(kRealtime.to_ne_bytes());
@@ -48,7 +47,7 @@ pub const F64: i32 = i32::from_ne_bytes(kSample64.to_ne_bytes());
 /// # Safety
 /// `FORMAT`, the channel pointer field and the exact SDK sample representation
 /// must agree: the renderer uses `Self` for both overlap checks and raw copies.
-pub(crate) unsafe trait Sample: Copy + Default {
+pub(crate) unsafe trait Sample: Copy + Default + PartialEq {
     const FORMAT: i32;
     /// # Safety
     /// The descriptor must be tagged with this sample's format.
@@ -82,7 +81,7 @@ unsafe impl Sample for f64 {
 /// establish those host obligations. No host pointer escapes the call.
 pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     projection: &mut Projection<P>,
-    max: u32,
+    scratch: &mut [S],
     family: ModeFamily,
     data: *mut ProcessData,
 ) -> Result<(), tresult> {
@@ -95,7 +94,7 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     let (requested, mode) = ModeFamily::decode(data.processMode).ok_or(kInvalidArgument)?;
     if requested != family
         || data.symbolicSampleSize != S::FORMAT
-        || frames > max
+        || frames as usize > scratch.len() / 4
         || frames > MAX_FRAMES
         || !data.inputEvents.is_null()
     {
@@ -104,7 +103,10 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     // Hosts may omit both tables or supply the full topology with zero
     // channels on every bus. Reject partial shapes; do not follow any slots.
     let omitted = (data.numInputs, data.numOutputs) == (0, 0);
-    if !omitted && (data.numInputs, data.numOutputs) != (super::INPUT_BUSES, 1) {
+    let min_inputs = if projection.sidechain.is_some() { 2 } else { 1 };
+    if !omitted
+        && (!(min_inputs..=super::INPUT_BUSES).contains(&data.numInputs) || data.numOutputs != 1)
+    {
         return Err(kInvalidArgument);
     }
     // SAFETY: the full tables have the validated extents if present.
@@ -124,17 +126,30 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     // SAFETY: The first entry of each validated table is the stereo main bus;
     // the host provides the live descriptor and slot extents for that shape.
     let (inputs, outputs) = unsafe { (slots::<S>(data.inputs)?, slots::<S>(data.outputs)?) };
-    if super::INPUT_BUSES == 2 {
-        // SAFETY: the package advertises a second stereo input. Its descriptor
-        // and slots are required even while inactive. Never follow its samples.
-        let _ = unsafe { slots::<S>(data.inputs.add(1))? };
-    }
-    validate_aliases(inputs, outputs, frames)?;
+    let auxiliary = if projection.sidechain.is_some() {
+        // SAFETY: active auxiliary requires two descriptors. Never read
+        // inactive slots; the host may omit the trailing bus altogether.
+        Some(unsafe { slots::<S>(data.inputs.add(1))? })
+    } else {
+        None
+    };
+    validate_aliases(inputs, auxiliary, outputs, frames)?;
     // SAFETY: Live callable VST3 objects with stable queue data for this block.
     let queues = unsafe { host_queues(&data)? };
     // Two bounded copies avoid constructing Rust references into foreign audio.
     // Publish neither output samples nor output metadata until DSP succeeds.
-    let mut samples = [[S::default(); SLOTS]; 2];
+    let (main, aux) = scratch.split_at_mut(2 * frames);
+    let auxiliary = auxiliary.map(|slots| {
+        let (a, b) = aux[..2 * frames].split_at_mut(frames);
+        for (source, target) in slots.into_iter().zip([&mut *a, &mut *b]) {
+            // SAFETY: admitted active inputs have initialized frame extents;
+            // scratch is private to this processor lane.
+            unsafe { copy_nonoverlapping(source, target.as_mut_ptr(), frames) };
+        }
+        [&*a, &*b]
+    });
+    let (left, right) = main.split_at_mut(frames);
+    let mut samples = [left, right];
     for (input, scratch) in inputs.into_iter().zip(&mut samples) {
         // SAFETY: Initialized input extent is a host obligation. The scratch
         // allocation is independent of every host pointer.
@@ -145,6 +160,7 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
             mode,
             queues,
             samples.each_mut().map(|channel| &mut channel[..frames]),
+            auxiliary,
         )
         .map_err(|error| {
             if matches!(error, Error::Runtime(_)) {
@@ -153,13 +169,17 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
                 kInvalidArgument
             }
         })?;
-    for (scratch, output) in samples.iter().zip(outputs) {
+    let mut silence = 0;
+    for (index, (scratch, output)) in samples.iter().zip(outputs).enumerate() {
+        if scratch.iter().all(|&sample| sample == S::default()) {
+            silence |= 1 << index;
+        }
         // SAFETY: Exclusive output extent was supplied by the host. Each range
         // passed whole-topology validation; the source is independent scratch.
         unsafe { copy_nonoverlapping(scratch.as_ptr(), output, frames) };
     }
     // SAFETY: The output descriptor remains live and writable, separate from samples.
-    unsafe { (&raw mut (*data.outputs).silenceFlags).write(0) };
+    unsafe { (&raw mut (*data.outputs).silenceFlags).write(silence) };
     Ok(())
 }
 
@@ -198,6 +218,7 @@ fn sample_range<S>(ptr: *mut S, frames: usize) -> Result<Range<usize>, tresult> 
 
 fn validate_aliases<S>(
     inputs: [*mut S; 2],
+    auxiliary: Option<[*mut S; 2]>,
     outputs: [*mut S; 2],
     frames: usize,
 ) -> Result<(), tresult> {
@@ -212,6 +233,12 @@ fn validate_aliases<S>(
     let overlap = |a: &Range<usize>, b: &Range<usize>| a.start < b.end && b.start < a.end;
     if overlap(&outputs[0], &outputs[1]) {
         return Err(kInvalidArgument);
+    }
+    for ptr in auxiliary.into_iter().flatten() {
+        let side = sample_range(ptr, frames)?;
+        if outputs.iter().any(|out| overlap(out, &side)) {
+            return Err(kInvalidArgument);
+        }
     }
     for (out_index, output) in outputs.iter().enumerate() {
         for (in_index, input) in inputs.iter().enumerate() {
