@@ -1,13 +1,19 @@
 use super::*;
 use crate::controls::{Controls, Publication};
+use crate::lane::Lane;
 use crate::{
     projection::{Projection, trim_position},
     render::{F32, F64, OFFLINE, render},
 };
-use chassis_conformance_dsp::ConformanceProcessor;
+#[cfg(not(test))]
+use chassis_conformance_dsp::{ConformanceEffect as Definition, ConformanceProcessor};
+#[cfg(test)]
+mod tests;
 use chassis_runtime::runtime::InstanceRuntime;
 use chassis_runtime::{audio::DEFAULT_EFFECT_CONFIGURATION, process::ProcessConfig};
 use std::num::NonZeroU32;
+#[cfg(test)]
+use tests::{Definition, TestProcessor as ConformanceProcessor};
 
 #[derive(Clone, Copy)]
 enum Precision {
@@ -42,7 +48,17 @@ impl Phase {
         matches!(self, Self::Ready | Self::Configured(_))
     }
 }
+// A DSP panic ends the activation. Keep its payload off the callback's drop
+// path, including when the host releases the object without deactivation.
+struct DeferredPanic(Option<Box<dyn std::any::Any + Send>>);
+impl Drop for DeferredPanic {
+    fn drop(&mut self) {
+        boundary((), || drop(self.0.take()));
+    }
+}
+
 struct Instance {
+    panic: DeferredPanic,
     dsp: Projection<ConformanceProcessor>,
     phase: Phase,
     main: [bool; 2],
@@ -51,27 +67,28 @@ struct Instance {
 // reads it and the default component policy rejects all custom payloads.
 type Export = InstanceRuntime<ConformanceProcessor>;
 pub(super) struct Effect {
-    bound: BoundComponent<ConformanceEffect>,
+    bound: BoundComponent<Definition>,
     controls: Controls,
-    instance: Exclusive<Instance>,
+    instance: Lane<Instance>,
     active_export: Exclusive<Option<Export>>,
     publication: Publication,
 }
 
 impl Effect {
     pub(super) fn new() -> Self {
-        let bound = BoundComponent::new(ConformanceEffect::new(2)).expect("fixed schema");
+        let bound = BoundComponent::new(Definition::new(2)).expect("fixed schema");
         let dsp = Projection::new(bound.instantiate());
         Self {
             active_export: Exclusive(Mutex::new(None)),
             controls: dsp.controls,
             bound,
             publication: Publication::default(),
-            instance: Exclusive(Mutex::new(Instance {
+            instance: Lane::new(Instance {
+                panic: DeferredPanic(None),
                 dsp,
                 phase: Phase::New,
                 main: [true; 2],
-            })),
+            }),
         }
     }
 
@@ -89,15 +106,19 @@ impl Effect {
     fn save(&self, export: Option<&mut Export>) -> Result<Vec<u8>, tresult> {
         let limits = StateLimits::default();
         let Some(export) = export else {
-            let instance = self.instance.0.try_lock().map_err(|_| kResultFalse)?;
-            if !instance.phase.inactive() {
-                return Err(kNotInitialized);
-            }
-            return instance
-                .dsp
-                .runtime
-                .encode_state(limits)
-                .map_err(|_| kResultFalse);
+            return self
+                .instance
+                .try_with(|instance| {
+                    if !instance.phase.inactive() {
+                        return Err(kNotInitialized);
+                    }
+                    instance
+                        .dsp
+                        .runtime
+                        .encode_state(limits)
+                        .map_err(|_| kResultFalse)
+                })
+                .ok_or(kResultFalse)?;
         };
         self.controls.apply(export, self.publication.latest());
         export.encode_state(limits).map_err(|_| kResultFalse)
@@ -220,6 +241,7 @@ impl IComponentTrait for Effect {
                         if s.dsp.runtime.deactivate().is_err() {
                             return kResultFalse;
                         }
+                        s.panic = DeferredPanic(None);
                         // Stopped handback. Preserve normalized provenance
                         // unless a load is still pending.
                         let (latest, pending) = self.publication.begin();
@@ -405,14 +427,22 @@ impl IAudioProcessorTrait for Effect {
             // SAFETY: the external offline host supplies the live descriptor
             // tables and synchronous borrows specified by render. Dispatch by
             // negotiated precision, never by the unverified block tag.
-            let result = unsafe {
+            let result = catch_unwind(AssertUnwindSafe(|| unsafe {
                 match config.precision {
                     Precision::Single => render::<f32, _>(&mut s.dsp, max, data),
                     Precision::Double => render::<f64, _>(&mut s.dsp, max, data),
                 }
-            };
-            if let Err(status) = result {
-                return status;
+            }));
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(status)) => return status,
+                Err(payload) if s.dsp.runtime.check_processing().is_err() => {
+                    // Runtime marked DSP failed before entry. Only stop and
+                    // deactivation can recover; never run this processor again.
+                    s.panic.0 = Some(payload);
+                    return kInternalError;
+                }
+                Err(payload) => std::panic::resume_unwind(payload),
             }
             self.publication
                 .finish(start, self.controls.read(s.dsp.runtime.parameters()));

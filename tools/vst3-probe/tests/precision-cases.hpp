@@ -2,6 +2,7 @@
 // come from the direct driver, never from calls into the module under test.
 #pragma once
 #include <chrono>
+#include <functional>
 #include <future>
 #include <thread>
 
@@ -83,7 +84,10 @@ struct Signal {
     }
 };
 
-struct QueuePause { Signal reading, resume; };
+struct QueuePause {
+    Signal reading, resume;
+    std::function<void()> reenter;
+};
 
 class PausedSave final : public Stream {
 public:
@@ -113,6 +117,7 @@ private:
     int32 PLUGIN_API getParameterCount() override { return 2; }
     IParamValueQueue* PLUGIN_API getParameterData(int32 index) override {
         if (pause && index == 1) {
+            if (pause->reenter) pause->reenter();
             pause->reading.send();
             pause->resume.wait();
         }
@@ -184,12 +189,20 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
             // Load twice while an older block owns DSP. Its output is valid,
             // but its endpoint must not replace the newer clean-mode preset.
             QueuePause pause;
+            // Exercise the same rejected operations from inside the foreign
+            // queue callback and from another thread while it is suspended.
+            pause.reenter = [&] {
+                processBlock(*instance.audio, dry, held, !inPlace, 0, 4, nullptr, kResultFalse);
+                REQUIRE(instance.audio->setProcessing(false) == kResultFalse);
+                REQUIRE(instance.component->setActive(false) == kResultFalse);
+            };
             Queue high(trim, 0.75, 0), off(bypass, 0, 0);
             Pair old(high, off, inPlace, &pause);
             std::thread worker([&] {
                 processBlock(*instance.audio, dry, held, inPlace, 0, 4, &old);
             });
             pause.reading.wait();
+            pause.reenter();
             restore(instance, bypassed);
             expectState(instance, bypassed);
             restore(instance, before);
@@ -320,7 +333,7 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
         reopened.stop();
         reopened.release();
     }
-    std::printf("VST3 %s: partitions, precision, flush, timed bypass, concurrent save, active load and recall passed\n",
+    std::printf("VST3 %s: partitions, precision, flush, timed bypass, overlap rejection, concurrent save, active load and recall passed\n",
                 formatOf<S> == kSample32 ? "f32" : "f64");
 }
 } // namespace

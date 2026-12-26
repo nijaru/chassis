@@ -1,0 +1,272 @@
+//! The package's real COM implementation, with a drop witness around its DSP.
+use super::*;
+use crate::heap::COUNTS;
+use chassis_runtime::{
+    parameters::ParameterStore,
+    process::{ActivationConfig, ProcessBlock},
+    runtime::{Component, Process, ProcessError, Processor},
+    schema::{ComponentSchema, ComponentSchemaError},
+    state::StateEntry,
+};
+use std::{cell::Cell, convert::Infallible, thread};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    None,
+    Return,
+    Panic,
+}
+thread_local! {
+    static FAULT: Cell<Fault> = const { Cell::new(Fault::None) };
+    static PROCESSORS: Cell<usize> = const { Cell::new(0) };
+    static PAYLOADS: Cell<usize> = const { Cell::new(0) };
+}
+struct Payload;
+impl Drop for Payload {
+    fn drop(&mut self) {
+        PAYLOADS.set(PAYLOADS.get() + 1);
+    }
+}
+
+pub(super) struct Definition(ConformanceEffect);
+impl Definition {
+    pub(super) fn new(digits: u8) -> Self {
+        Self(ConformanceEffect::new(digits))
+    }
+}
+impl Component for Definition {
+    type Processor = TestProcessor;
+    type ActivationError = Infallible;
+    fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
+        self.0.schema()
+    }
+    fn activate(
+        &self,
+        config: &ActivationConfig<'_>,
+        parameters: &ParameterStore,
+        state: &[StateEntry],
+    ) -> Result<TestProcessor, Infallible> {
+        self.0
+            .activate(config, parameters, state)
+            .map(TestProcessor)
+    }
+}
+pub(super) struct TestProcessor(chassis_conformance_dsp::ConformanceProcessor);
+impl Processor for TestProcessor {}
+impl Drop for TestProcessor {
+    fn drop(&mut self) {
+        PROCESSORS.set(PROCESSORS.get() + 1);
+    }
+}
+impl<S> Process<S> for TestProcessor
+where
+    chassis_conformance_dsp::ConformanceProcessor: Process<S>,
+{
+    fn process(&mut self, block: &mut ProcessBlock<'_, S>) -> Result<(), ProcessError> {
+        self.0.process(block)?;
+        match FAULT.replace(Fault::None) {
+            Fault::None => Ok(()),
+            Fault::Return => Err(ProcessError::Message("test failure")),
+            Fault::Panic => std::panic::panic_any(Payload),
+        }
+    }
+}
+
+fn measured(call: impl FnOnce() -> tresult) -> tresult {
+    COUNTS.set(Some((0, 0)));
+    let status = call();
+    assert_eq!(COUNTS.replace(None), Some((0, 0)));
+    status
+}
+
+struct Changes([ComWrapper<crate::queue::Queue>; 2]);
+impl Class for Changes {
+    type Interfaces = (IParameterChanges,);
+}
+impl IParameterChangesTrait for Changes {
+    unsafe fn getParameterCount(&self) -> i32 {
+        2
+    }
+    unsafe fn getParameterData(&self, index: i32) -> *mut IParamValueQueue {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| self.0.get(i))
+            .and_then(ComWrapper::as_com_ref::<IParamValueQueue>)
+            .map_or(null_mut(), |q| q.as_ptr())
+    }
+    unsafe fn addParameterData(&self, _: *const ParamID, _: *mut i32) -> *mut IParamValueQueue {
+        null_mut()
+    }
+}
+
+fn block(audio: &vst3::ComRef<'_, IAudioProcessor>, fault: Fault) {
+    let frames = i32::try_from(MAX_FRAMES).unwrap();
+    let changes = ComWrapper::new(Changes([
+        ComWrapper::new(crate::queue::Queue::new(
+            (0..frames).map(|i| (i, 0.5)).collect(),
+        )),
+        ComWrapper::new(crate::queue::Queue {
+            id: projection::BYPASS_ID,
+            ..crate::queue::Queue::new((0..frames).map(|i| (i, f64::from(i % 2))).collect())
+        }),
+    ]));
+    let mut samples = [[1.0_f64; MAX_FRAMES as usize]; 2];
+    let mut main = samples.each_mut().map(|lane| lane.as_mut_ptr());
+    let mut side = [null_mut(); 2];
+    let bus = |slots: &mut [*mut f64; 2]| AudioBusBuffers {
+        numChannels: 2,
+        silenceFlags: 3,
+        __field0: AudioBusBuffers__type0 {
+            channelBuffers64: slots.as_mut_ptr(),
+        },
+    };
+    let mut inputs = [bus(&mut main), bus(&mut side)];
+    inputs[0].silenceFlags = 0;
+    let mut output = bus(&mut main);
+    let mut data = ProcessData {
+        processMode: OFFLINE,
+        symbolicSampleSize: F64,
+        numSamples: frames,
+        numInputs: 2,
+        numOutputs: 1,
+        inputs: inputs.as_mut_ptr(),
+        outputs: &raw mut output,
+        inputParameterChanges: changes.as_com_ref::<IParameterChanges>().unwrap().as_ptr(),
+        outputParameterChanges: null_mut(),
+        inputEvents: null_mut(),
+        outputEvents: null_mut(),
+        processContext: null_mut(),
+    };
+    // SAFETY: synchronous calls with live descriptors, exact in-place stereo
+    // lanes, and a disabled auxiliary bus. The parent retains the COM owner.
+    let mut process = || unsafe { audio.process(&raw mut data) };
+    FAULT.set(fault);
+    match fault {
+        Fault::None => assert_eq!(measured(&mut process), kResultOk),
+        Fault::Return => assert_eq!(measured(&mut process), kResultFalse),
+        // Panic machinery itself can allocate. Only check containment here.
+        Fault::Panic => assert_eq!(process(), kInternalError),
+    }
+    if fault != Fault::None {
+        assert_eq!(measured(process), kResultFalse);
+    }
+    assert_eq!(
+        output.silenceFlags,
+        if fault == Fault::None { 0 } else { 3 }
+    );
+    for lane in samples {
+        for (i, value) in lane.into_iter().enumerate() {
+            let expected = if fault == Fault::None && i % 2 == 0 {
+                0.25_f64
+            } else {
+                1.0
+            };
+            assert_eq!(value.to_bits(), expected.to_bits());
+        }
+    }
+    for queue in &changes.0 {
+        assert_eq!(queue.reads.get(), MAX_FRAMES as usize);
+    }
+    if fault == Fault::None {
+        data.numInputs = 0;
+        data.numOutputs = 0;
+        data.inputs = null_mut();
+        data.outputs = null_mut();
+        // SAFETY: no audio tables, same two fully populated queues.
+        assert_eq!(
+            measured(|| unsafe { audio.process(&raw mut data) }),
+            kResultOk
+        );
+        for queue in &changes.0 {
+            assert_eq!(queue.reads.get(), 2 * MAX_FRAMES as usize);
+        }
+    }
+}
+
+fn configured() -> ComWrapper<Effect> {
+    let owner = ComWrapper::new(Effect::new());
+    let component = owner.as_com_ref::<IComponent>().unwrap();
+    let audio = owner.as_com_ref::<IAudioProcessor>().unwrap();
+    let mut setup = ProcessSetup {
+        processMode: OFFLINE,
+        symbolicSampleSize: F64,
+        maxSamplesPerBlock: 512,
+        sampleRate: 48_000.0,
+    };
+    // SAFETY: owner lives through all calls. The fixture ignores the context.
+    unsafe {
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        assert_eq!(audio.setupProcessing(&raw mut setup), kResultOk);
+    }
+    owner
+}
+
+#[test]
+fn stop_retains_normal_and_failed_processors_until_control_deactivation() {
+    let owner = configured();
+    let component = owner.as_com_ref::<IComponent>().unwrap();
+    for fault in [Fault::None, Fault::Return, Fault::Panic, Fault::None] {
+        let before = (PROCESSORS.get(), PAYLOADS.get());
+        // SAFETY: the preceding activation is inactive and no worker is live.
+        assert_eq!(unsafe { component.setActive(1) }, kResultOk);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let audio = owner.as_com_ref::<IAudioProcessor>().unwrap();
+                // SAFETY: the parent retains the object and waits for stop.
+                unsafe {
+                    assert_eq!(measured(|| audio.setProcessing(1)), kResultOk);
+                    block(&audio, fault);
+                    assert_eq!(measured(|| audio.setProcessing(0)), kResultOk);
+                    if fault != Fault::None {
+                        assert_eq!(measured(|| audio.setProcessing(1)), kResultFalse);
+                    }
+                }
+                assert_eq!((PROCESSORS.get(), PAYLOADS.get()), (0, 0));
+            });
+        });
+        assert_eq!((PROCESSORS.get(), PAYLOADS.get()), before);
+        // SAFETY: the worker has stopped and joined.
+        assert_eq!(unsafe { component.setActive(0) }, kResultOk);
+        assert_eq!(PROCESSORS.get(), before.0 + 1);
+        assert_eq!(
+            PAYLOADS.get(),
+            before.1 + usize::from(fault == Fault::Panic)
+        );
+    }
+    // SAFETY: no active processor or remaining calls.
+    assert_eq!(unsafe { component.terminate() }, kResultOk);
+}
+
+#[test]
+fn last_control_reference_reclaims_abandoned_activation() {
+    let owner = configured();
+    let component = owner.as_com_ref::<IComponent>().unwrap();
+    // SAFETY: configured, with the owning wrapper retained by this thread.
+    assert_eq!(unsafe { component.setActive(1) }, kResultOk);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let audio = owner.as_com_ref::<IAudioProcessor>().unwrap();
+            // SAFETY: no conflicting calls; parent keeps the owner alive.
+            assert_eq!(unsafe { audio.setProcessing(1) }, kResultOk);
+            block(&audio, Fault::Panic);
+            assert_eq!((PROCESSORS.get(), PAYLOADS.get()), (0, 0));
+        });
+    });
+    // Simulate a host skipping stop/deactivation after an error. It must
+    // still finish every call and release the final owner off audio.
+    let last = owner.to_com_ptr::<IComponent>().unwrap();
+    drop(owner);
+    let before = (PROCESSORS.get(), PAYLOADS.get());
+    drop(last);
+    assert_eq!(
+        (PROCESSORS.get(), PAYLOADS.get()),
+        (before.0 + 1, before.1 + 1)
+    );
+}
+
+#[test]
+fn unexpected_unwind_closes_the_lane() {
+    let lane = Lane::new(());
+    assert_eq!(lane.call(|()| panic!("outside DSP")), kInternalError);
+    assert_eq!(lane.call(|()| kResultOk), kResultFalse);
+}

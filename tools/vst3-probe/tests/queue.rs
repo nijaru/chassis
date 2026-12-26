@@ -21,7 +21,6 @@ mod state_stream;
 mod trim_reference;
 
 use std::{
-    alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
     convert::Infallible,
     num::NonZeroU32,
@@ -41,104 +40,23 @@ use chassis_runtime::{
     schema::{ComponentSchema, ComponentSchemaError},
     state::{StateEntry, StateLimits},
 };
-use projection::{BYPASS_ID, Error, HostQueue, Projection, Queues, TRIM_ID};
+use projection::{BYPASS_ID, Error, HostQueue, Projection, Queues};
 use trim_reference::{INITIAL_COORDINATE, INITIAL_GAIN, PARTITIONS, RAMP_END, dry_stereo, gain};
 use vst3::{
     Class, ComWrapper,
     Steinberg::{
-        Vst::{IParamValueQueue, IParamValueQueueTrait, ParamID},
+        Vst::{IParamValueQueue, ParamID},
         kInvalidArgument, kNotImplemented, kResultOk, tresult,
     },
 };
 
-thread_local! {
-    static COUNTS: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
-}
+#[path = "support/heap.rs"]
+mod heap;
+use heap::COUNTS;
 
-struct ProbeAllocator;
-
-// SAFETY: Forward the same allocation arguments to System; counters do not allocate.
-unsafe impl GlobalAlloc for ProbeAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = COUNTS.try_with(|counts| {
-            if let Some((allocated, freed)) = counts.get() {
-                counts.set(Some((allocated.saturating_add(1), freed)));
-            }
-        });
-        // SAFETY: Same layout supplied by the caller.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        let _ = COUNTS.try_with(|counts| {
-            if let Some((allocated, freed)) = counts.get() {
-                counts.set(Some((allocated, freed.saturating_add(1))));
-            }
-        });
-        // SAFETY: Same allocation and layout supplied by the caller.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: ProbeAllocator = ProbeAllocator;
-
-struct Queue {
-    id: ParamID,
-    points: Vec<(i32, f64)>,
-    count: Option<i32>,
-    reject_read: bool,
-    reads: Cell<usize>,
-}
-
-impl Queue {
-    fn new(points: Vec<(i32, f64)>) -> Self {
-        Self {
-            id: TRIM_ID,
-            points,
-            count: None,
-            reject_read: false,
-            reads: Cell::new(0),
-        }
-    }
-}
-
-impl Class for Queue {
-    type Interfaces = (IParamValueQueue,);
-}
-
-impl IParamValueQueueTrait for Queue {
-    unsafe fn getParameterId(&self) -> ParamID {
-        self.id
-    }
-
-    unsafe fn getPointCount(&self) -> i32 {
-        self.count
-            .unwrap_or_else(|| i32::try_from(self.points.len()).unwrap_or(i32::MAX))
-    }
-
-    unsafe fn getPoint(&self, index: i32, offset: *mut i32, value: *mut f64) -> tresult {
-        self.reads.set(self.reads.get().saturating_add(1));
-        let Some(&(sample, coordinate)) =
-            usize::try_from(index).ok().and_then(|i| self.points.get(i))
-        else {
-            return kInvalidArgument;
-        };
-        if self.reject_read || offset.is_null() || value.is_null() {
-            return kInvalidArgument;
-        }
-        // SAFETY: The VST3 getPoint caller supplies two writable out slots.
-        unsafe {
-            offset.write(sample);
-            value.write(coordinate);
-        }
-        kResultOk
-    }
-
-    unsafe fn addPoint(&self, _: i32, _: f64, _: *mut i32) -> tresult {
-        kNotImplemented
-    }
-}
+#[path = "support/queue.rs"]
+mod queue;
+use queue::Queue;
 
 fn borrow(queue: &ComWrapper<Queue>) -> HostQueue<'_> {
     // SAFETY: Our read-only queue and its vtable are kept live by the borrow.

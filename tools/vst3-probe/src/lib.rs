@@ -6,7 +6,14 @@
 mod component;
 mod controller;
 mod controls;
+#[cfg(test)]
+#[path = "../tests/support/heap.rs"]
+mod heap;
+mod lane;
 mod projection;
+#[cfg(test)]
+#[path = "../tests/support/queue.rs"]
+mod queue;
 mod render;
 mod state_stream;
 
@@ -42,8 +49,7 @@ fn boundary<T>(failure: T, f: impl FnOnce() -> T) -> T {
     })
 }
 
-// Offline only. Reject overlapping borrows of the same domain. Active saves
-// use a separate control domain and never borrow the processor.
+// Control-only domains. Processing and start/stop use the separate lane.
 struct Exclusive<T: Send>(Mutex<T>);
 impl<T: Send> Exclusive<T> {
     fn call(&self, f: impl FnOnce(&mut T) -> tresult) -> tresult {

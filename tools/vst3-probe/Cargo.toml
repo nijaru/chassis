@@ -13,7 +13,6 @@ native-host = []
 
 [lib]
 crate-type = ["cdylib"]
-test = false
 doctest = false
 
 [dependencies]
