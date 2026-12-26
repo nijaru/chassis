@@ -183,9 +183,11 @@ The workflow's patched validator at `b2f1d9b79b1d264a5747f46707d72b1aa40a02ef` r
 
 ### Main-only stereo effect
 
-The [in-process CLAP entry test](../../crates/chassis-clap/tests/host_main_only.rs) advertised one stereo main port per direction, ID 0 in each direction, with reciprocal in-place pairing. A host supplied only the main buffers. At 48 kHz, direct in-place and CLAP separate-buffer f32 processing both changed gain from 1 to 0.5 at frame 2 of 4. Each path saved after deactivation and reopened its own state in a fresh instance. Both returned gain 0.5 from the first frame without new events.
+The [in-process CLAP entry test](../../crates/chassis-clap/tests/host_main_only.rs) advertised one stereo main port per direction, ID 0 in each direction, reciprocal in-place pairing and 64-bit support. At 48 kHz, direct in-place and CLAP separate-buffer processing matched the expected samples in each precision. Both changed gain at frame 2 of 4, saved after deactivation and reopened their own state in fresh instances. The recalled gain applied from the first frame without new events.
 
-The test passed in release and in both workspace suites (505 default, 529 all features). Formatting, all-target all-feature Clippy, cargo-deny and cargo-machete passed. This is an in-process entry check, not validation of a packaged binary or a DAW.
+With δ = 3 × 2⁻²⁷, the f64 input magnitudes were 0.875 + δ and the target gain was 0.5 + δ. Both perturbations survived in f64. In f32 the input magnitude was 0.875 and the coefficient rounded to 0.5 before multiplication, giving exactly 0.4375. Rounding only the product would give the next higher f32.
+
+Both tests passed in release and in both workspace suites (506 default, 530 all features). Formatting, all-target all-feature Clippy, cargo-deny and cargo-machete passed. This is an in-process entry check, not validation of a packaged binary or a DAW.
 
 ## CLAP conformance
 

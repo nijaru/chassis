@@ -256,14 +256,27 @@ Declare `EventDialect::Midi1` for opaque three-byte MIDI and borrowed SysEx. Sup
 
 ## Sample representation
 
-`Processor` and `Process<S>` remain separate deliberately. One processor lifecycle may implement:
+Use one `Processor` for the lifecycle. Implement only the `Process<S>` precisions you support. For a dual-precision gain, share the channel loop and choose when to round the coefficient in each implementation:
 
-```text
-Process<f32>
-Process<f64>
+```rust
+impl GainProcessor {
+    fn apply<S: Copy + std::ops::Mul<Output = S>>(
+        &self,
+        block: &mut ProcessBlock<'_, S>,
+        coefficient: impl Fn(f64) -> S,
+    ) -> Result<(), ProcessError> {
+        let gain = self.0.cursor(block)?;
+        block.try_for_each_channel(|mut channel| {
+            let mut gain = gain.clone();
+            channel.try_map_samples(|frame, input| Ok(input * coefficient(gain.value_at(frame)?)))
+        })
+    }
+}
 ```
 
-Deployment/graph/device layers advertise/use only capabilities they support and qualify. Supporting another sample representation should not require another ownership architecture.
+In `Process<f32>::process`, call `self.apply(block, |value| value as f32)` for this bounded gain. In `Process<f64>::process`, call `self.apply(block, std::convert::identity)`. The first rounds the coefficient **before** multiplication. Computing the product in f64 and rounding it afterward can change the output by a sample value's last bit. Choose the policy for your algorithm.
+
+The [main-only gain test](../../crates/chassis-clap/tests/host_main_only.rs) runs both through direct buffers and `SingleComponentEntry<Gain, F32AndF64>`. For an effect that needs precision-specific arithmetic beyond coefficient conversion, the [conformance processor](../../examples/clap-conformance/dsp/src/lib.rs) passes a sample operation into the shared loop instead.
 
 ## Activation resources and latency
 
