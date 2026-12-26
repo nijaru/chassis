@@ -19,7 +19,7 @@ fn source() -> [[f64; LENGTH]; 2] {
 
 fn wet() -> InstanceRuntime<Active> {
     let mut insert = prepared();
-    let mix = insert.parameters().index(MIX).unwrap();
+    let mix = MIX.resolve(insert.parameters()).unwrap().index();
     insert
         .parameters_mut()
         .set_event_value(mix, ParameterEventValue::Float(1.))

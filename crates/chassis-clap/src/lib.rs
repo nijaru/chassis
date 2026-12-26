@@ -86,7 +86,7 @@ use parameters::{
 use process_audio::{ClapBufferSource, ClapSample, ClapSamplePrecision, sample_precision};
 
 /// Explicit CLAP audio-port projection metadata.
-pub use audio::{ClapAudioPort, DEFAULT_CLAP_AUDIO_PORTS};
+pub use audio::{ClapAudioPort, DEFAULT_CLAP_AUDIO_PORTS, STEREO_MAIN_AUDIO_PORTS};
 /// Re-export of Clack's CLAP entry macro for Chassis export crates.
 pub use clack_plugin::clack_export_entry;
 pub use controls::{ClapControlError, ClapController, ClapControls, NoController};
@@ -120,7 +120,8 @@ pub trait ClapExport: 'static {
     /// Stable CLAP audio-port IDs and layouts keyed by canonical Chassis port key.
     ///
     /// The default projects conventional stereo main input/output plus an
-    /// optional stereo sidechain. Products may provide another mapping accepted
+    /// optional stereo sidechain. Use [`STEREO_MAIN_AUDIO_PORTS`] for main-only
+    /// stereo. Products may provide another mapping accepted
     /// by their Chassis audio-port schema. Reciprocal in-place pairs are aligned
     /// into one safe CLAP process slot when the dense host layout permits it;
     /// unrelated ports sharing an index remain semantically independent.

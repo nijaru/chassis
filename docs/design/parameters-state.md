@@ -6,6 +6,8 @@ Standalone callers use [semantic controls](component-schema.md#semantic-controls
 
 ## Identity
 
+`FloatSpec` holds static declaration metadata only. Building a descriptor validates the definition. Resolving the declaration checks key and type against a store and returns a schema-local `FloatParameter`; it neither stores current values nor verifies that two schemas agree on range, mapping or defaults. Resolve again for each new schema. Use owned descriptors directly for generated metadata.
+
 Persistent parameter identity is a stable `ParameterKey`. Rust names, declaration order, display labels, backend IDs, and runtime indices are not persistence identity.
 
 Realtime processing uses a schema-local dense projection:

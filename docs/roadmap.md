@@ -4,10 +4,10 @@ Chassis currently provides standalone audio DSP, component execution, sequential
 
 ## Active milestone — effect authoring
 
-Make a conventional effect simple to write without reducing what an advanced component can express. The [redesign](design/effect-authoring.md) defines five caller cases. The [current task](next-runtime-slice.md) compares topology and control declarations. No API freeze is implied.
+Make a conventional effect simple to write without reducing what an advanced component can express. The [redesign](design/effect-authoring.md) defines five caller cases. The [current task](next-runtime-slice.md) checks the external authoring workflow. No API freeze is implied.
 
 1. **Linked DSP — complete.** The [stereo transform](design/validation.md#linked-stereo-transform) removes endpoint reconstruction from the compressor while retaining explicit views for custom routing.
-2. **Declare topology and controls once.** Compare ordinary Rust declarations with current gain and compressor setup. Exercise sidechain routing and a dynamic schema before promoting helpers. Preserve explicit deployment identities. Only evaluate derives for remaining repeated work.
+2. **Topology and float controls — complete.** Main-only schemas and their CLAP mapping no longer require manual port tables. [Static float declarations](design/authoring-api.md#parameters-and-state) reuse the same key and type for setup, automation and export. Dynamic metadata and custom layouts retain explicit paths.
 3. **Prove the developer workflow.** Provide one route from direct gain to a packaged plug-in. Repeat it outside the workspace without reading host tests. Include a stateful effect, both sample precisions, invalid setup diagnostics and state recall. Preserve standalone analysis and direct-only builds.
 
 ## Product readiness after authoring

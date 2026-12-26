@@ -27,7 +27,7 @@ fn input() -> [[f64; LENGTH]; 2] {
 
 fn run(offline: bool, omit_anchor: bool) -> [[f64; LENGTH]; 2] {
     let mut runtime = prepared();
-    let mix = runtime.parameters().index(super::MIX).unwrap();
+    let mix = super::MIX.resolve(runtime.parameters()).unwrap().index();
     let max_frames = NonZeroU32::new(MAX_FRAMES).unwrap();
     let latency = runtime.active_latency().unwrap();
     let mut audio = input();
@@ -130,7 +130,7 @@ fn playback(
     from: usize,
     schedule: &[usize],
 ) -> [[f64; LENGTH + DELAY]; 2] {
-    let mix = runtime.parameters().index(super::MIX).unwrap();
+    let mix = super::MIX.resolve(runtime.parameters()).unwrap().index();
     let [mut left, mut right] = input();
     let mut output = [[0.; LENGTH + DELAY]; 2];
     let mut start = from;
@@ -183,7 +183,7 @@ fn replay_rebuilds_detector_and_delayed_output_after_seek() {
         assert_eq!(&raw[DELAY..], &reference);
     }
 
-    let mix = runtime.parameters().index(super::MIX).unwrap();
+    let mix = super::MIX.resolve(runtime.parameters()).unwrap().index();
     for (from, schedule) in [(SEEK, &[1, 17, 29][..]), (0, &[1]), (0, &[13, 31, 2, 47])] {
         // Abandon a louder pass with a detector peak that the test input
         // cannot overwrite, and leave its output pending in the delay.

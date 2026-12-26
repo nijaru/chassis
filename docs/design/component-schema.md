@@ -181,6 +181,8 @@ Do not make state identity mandatory for every core component merely because plu
 
 ## Conventional helpers
 
+`ComponentSchema::stereo_main_with_state` declares persistent state and exactly one stereo main input and output, no event ports and only `DEFAULT_EFFECT_CONFIGURATION`. Use it when a sidechain is not part of the product. Custom and generated metadata still use the same validation.
+
 Neutral core semantics do not imply verbose common cases.
 
 `ComponentSchema::stereo_effect(...)` and `stereo_effect_with_state(...)` are explicit convention helpers. They create an ordinary schema whose audio policy permits exactly stereo main input/output with an optional stereo sidechain.

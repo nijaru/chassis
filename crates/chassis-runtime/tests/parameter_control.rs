@@ -3,7 +3,7 @@
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
     parameters::{
-        ChoiceOption, FloatMapping, ParameterControlError, ParameterControlPolicy,
+        ChoiceOption, FloatMapping, FloatSpec, ParameterControlError, ParameterControlPolicy,
         ParameterDescriptor, ParameterKind, ParameterLimits, ParameterStore, ParameterStoreError,
         ParameterValue,
     },
@@ -25,6 +25,66 @@ fn trim(precision: u8) -> ParameterDescriptor {
         .unwrap()
         .with_float_mapping(TrimMapping)
         .unwrap()
+}
+
+#[test]
+fn static_float_resolves_per_schema_and_recalls_by_key() {
+    use chassis_runtime::schema::{SemanticSchema, StateIdentity};
+    const TRIM: FloatSpec = FloatSpec::new("trim", "Trim", 0., 1., 0.5);
+    let identity = || {
+        Some(StateIdentity::new(
+            ComponentId::new("test.trim").unwrap(),
+            StateSchemaVersion::new(1),
+        ))
+    };
+    let other = ParameterDescriptor::float("other", "Other", 0., 1., 0.).unwrap();
+    let schema =
+        SemanticSchema::new(identity(), vec![TRIM.descriptor().unwrap(), other.clone()]).unwrap();
+    let mut first = schema.defaults(vec![], |_| Ok(())).unwrap();
+    let second = schema.defaults(vec![], |_| Ok(())).unwrap();
+    let trim = TRIM.resolve(first.parameters()).unwrap();
+    first.set(TRIM.key(), ParameterValue::Float(0.75)).unwrap();
+    assert_eq!(trim.value(first.parameters()), Ok(0.75));
+    assert_eq!(trim.value(second.parameters()), Ok(0.5));
+
+    // A dynamically supplied label and a different declaration order do not
+    // change persistent identity. Reusing the old dense handle would read "other".
+    let renamed =
+        ParameterDescriptor::float(TRIM.key(), String::from("Level"), 0., 1., 0.5).unwrap();
+    let reordered = SemanticSchema::new(identity(), vec![other, renamed]).unwrap();
+    let loaded = reordered
+        .admit_state(&first.state_document().unwrap(), |_| Ok(()))
+        .unwrap();
+    let rebound = TRIM.resolve(loaded.parameters()).unwrap();
+    assert_ne!(trim.index(), rebound.index());
+    assert_eq!(rebound.value(loaded.parameters()), Ok(0.75));
+}
+
+#[test]
+fn static_float_reports_definition_and_lookup_errors_at_setup() {
+    use chassis_runtime::parameters::ParameterType;
+    const TRIM: FloatSpec = FloatSpec::new("trim", "Trim", 0., 1., 0.5);
+    let missing = ParameterStore::new(&[]).unwrap();
+    assert_eq!(
+        TRIM.resolve(&missing),
+        Err(ParameterStoreError::UnknownParameter("trim".into()))
+    );
+    let wrong =
+        ParameterStore::new(&[ParameterDescriptor::boolean("trim", "Trim", false).unwrap()])
+            .unwrap();
+    assert_eq!(
+        TRIM.resolve(&wrong),
+        Err(ParameterStoreError::WrongParameterType {
+            parameter: "trim".into(),
+            expected: ParameterType::Float,
+            actual: ParameterType::Boolean,
+        })
+    );
+    let invalid = FloatSpec::new("trim", "Trim", 0., 1., 2.);
+    assert!(matches!(
+        ComponentSchemaError::from(invalid.descriptor().unwrap_err()),
+        ComponentSchemaError::Parameters(ParameterStoreError::InvalidDefinition(_))
+    ));
 }
 
 #[test]

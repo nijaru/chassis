@@ -5,8 +5,7 @@ use std::{error::Error, num::NonZeroU32};
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
     automation::{ParameterEvent, ParameterEventValue, ParameterEvents, ParameterEventsError},
-    buffer::ChannelBuffer,
-    parameters::{FloatParameter, ParameterDescriptor, ParameterStore, ParameterStoreError},
+    parameters::{FloatParameter, FloatSpec, ParameterStore, ParameterStoreError},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
     runtime::{BoundComponent, Component, Process, ProcessError, Processor},
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
@@ -14,7 +13,7 @@ use chassis_runtime::{
     transport::TransportSnapshot,
 };
 
-const GAIN: &str = "gain";
+const GAIN: FloatSpec = FloatSpec::new("gain", "Gain", 0., 1., 1.);
 const FRAMES: u32 = 4;
 const MAX_EVENTS: u32 = 1;
 
@@ -25,10 +24,10 @@ impl Component for Gain {
     type ActivationError = ParameterStoreError;
 
     fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
-        ComponentSchema::stereo_effect_with_state(
+        ComponentSchema::stereo_main_with_state(
             ComponentId::new("org.nijaru.chassis.example.embedded-gain").unwrap(),
             StateSchemaVersion::new(1),
-            vec![ParameterDescriptor::float(GAIN, "Gain", 0.0, 1.0, 1.0).unwrap()],
+            vec![GAIN.descriptor()?],
         )
     }
 
@@ -38,7 +37,7 @@ impl Component for Gain {
         parameters: &ParameterStore,
         _: &[StateEntry],
     ) -> Result<GainProcessor, ParameterStoreError> {
-        Ok(GainProcessor(parameters.float_parameter(GAIN)?))
+        Ok(GainProcessor(GAIN.resolve(parameters)?))
     }
 }
 
@@ -48,14 +47,10 @@ impl Processor for GainProcessor {}
 
 impl Process<f64> for GainProcessor {
     fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
-        let gain = self.0.cursor(block)?;
-        block.try_for_each_channel(|mut channel| {
-            if matches!(channel, ChannelBuffer::InputOnly { .. }) {
-                return Ok(()); // This effect does not use the optional sidechain.
-            }
-            // Each independent channel starts at the beginning of the same curve.
-            let mut gain = gain.clone();
-            channel.try_map_samples(|frame, input| Ok(input * gain.value_at(frame)?))
+        let mut gain = self.0.cursor(block)?;
+        block.try_map_stereo(|offset, frame| {
+            let amount = gain.value_at(offset)?;
+            Ok(frame.map(|sample| sample * amount))
         })
     }
 }
@@ -72,7 +67,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let component = BoundComponent::new(Gain)?;
     let config = ProcessConfig::new(48_000.0, None, NonZeroU32::new(FRAMES).unwrap(), MAX_EVENTS)?;
     let mut runtime = component.instantiate();
-    let gain = runtime.parameters().float_parameter(GAIN)?.index();
+    let gain = GAIN.resolve(runtime.parameters())?.index();
     runtime.activate(&component, config, DEFAULT_EFFECT_CONFIGURATION)?;
 
     let input = [[1.0; FRAMES as usize], [-1.0; FRAMES as usize]];

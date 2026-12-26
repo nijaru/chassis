@@ -9,7 +9,7 @@ mod control;
 mod handles;
 mod mapping;
 
-pub use handles::{BooleanParameter, ChoiceParameter, FloatParameter, IntegerParameter};
+pub use handles::{BooleanParameter, ChoiceParameter, FloatParameter, FloatSpec, IntegerParameter};
 
 pub use control::{DefaultParameterControl, ParameterControlError, ParameterControlPolicy};
 pub use mapping::{FloatMapping, ParameterMappingError};

@@ -13,6 +13,66 @@ use crate::{
     process::ProcessBlock,
 };
 
+/// Static declaration for a float control. Holds no instance value or dense index.
+/// Use [`ParameterDescriptor::float`] directly for runtime-generated metadata.
+#[derive(Debug, Clone, Copy)]
+pub struct FloatSpec {
+    key: &'static str,
+    name: &'static str,
+    minimum: f64,
+    maximum: f64,
+    default: f64,
+}
+
+impl FloatSpec {
+    /// Declare metadata. Validation happens in [`Self::descriptor`] during setup.
+    #[must_use]
+    pub const fn new(
+        key: &'static str,
+        name: &'static str,
+        minimum: f64,
+        maximum: f64,
+        default: f64,
+    ) -> Self {
+        Self {
+            key,
+            name,
+            minimum,
+            maximum,
+            default,
+        }
+    }
+
+    /// Persistent semantic key, also usable in format-specific ID tables.
+    #[must_use]
+    pub const fn key(&self) -> &'static str {
+        self.key
+    }
+
+    /// Build the normal descriptor, which can be customized before binding.
+    ///
+    /// # Errors
+    /// Rejects an invalid key, label, range or default.
+    pub fn descriptor(&self) -> Result<ParameterDescriptor, super::ParameterDefinitionError> {
+        ParameterDescriptor::float(
+            self.key,
+            self.name,
+            self.minimum,
+            self.maximum,
+            self.default,
+        )
+    }
+
+    /// Resolve by stable key and float type off the audio thread. The bound store
+    /// supplies the domain and mapping; this does not compare labels or defaults.
+    ///
+    /// # Errors
+    /// Returns the store's unknown-key or wrong-type diagnostic.
+    pub fn resolve(&self, store: &ParameterStore) -> Result<FloatParameter, ParameterStoreError> {
+        store.float_parameter(self.key)
+    }
+}
+
 /// A schema-local floating-point parameter resolved during setup.
 ///
 /// Like dense indices, handles must only be used with the schema that resolved

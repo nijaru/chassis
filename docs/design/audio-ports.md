@@ -158,7 +158,7 @@ main output:  stereo, required
 sidechain:    stereo, optional/inactive
 ```
 
-`ComponentSchema::stereo_effect(...)` and `stereo_effect_with_state(...)` construct this schema/policy combination. The current CLAP adapter still requires a per-format stable-ID/layout mapping; the default covers the conventional stereo configuration.
+`ComponentSchema::stereo_effect(...)` and `stereo_effect_with_state(...)` construct this schema/policy combination. The default CLAP mapping includes the sidechain. For a main-only effect, pair `ComponentSchema::stereo_main_with_state` with `chassis_clap::STEREO_MAIN_AUDIO_PORTS`. Both use the same main keys and direction-local CLAP IDs. Activating the main pair alone does not change a host's advertised ports.
 
 ## Qualification and remaining limits
 

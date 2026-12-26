@@ -69,7 +69,7 @@ fn check_controls(
 
 fn compare(first: usize, schedule: &[u32], offline: bool) -> (Error, [[f64; LENGTH]; 2]) {
     let mut runtime = prepared();
-    let mix = runtime.parameters().index(MIX).unwrap();
+    let mix = MIX.resolve(runtime.parameters()).unwrap().index();
     let ramp = Ramp::Plain(mix);
     let mut audio = input();
     let mut detector = fixed(RATE).unwrap();

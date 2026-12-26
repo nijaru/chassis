@@ -12,12 +12,9 @@ use host::Host;
 use std::{error::Error, num::NonZeroU32};
 
 use chassis_runtime::{
-    audio::{
-        AudioIoConfigurationSpec, AudioIoPolicy, AudioPortRole, ChannelLayout,
-        DEFAULT_EFFECT_CONFIGURATION, DEFAULT_EFFECT_PORTS, MAIN_INPUT, MAIN_OUTPUT,
-    },
+    audio::DEFAULT_EFFECT_CONFIGURATION,
     automation::{ParameterEvent, ParameterEventValue, ParameterEvents, ParameterEventsError},
-    parameters::{FloatParameter, ParameterDescriptor, ParameterStore, ParameterStoreError},
+    parameters::{FloatParameter, FloatSpec, ParameterStore, ParameterStoreError},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
     runtime::{BoundComponent, Component, Process, ProcessError, Processor},
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
@@ -25,7 +22,7 @@ use chassis_runtime::{
     transport::TransportSnapshot,
 };
 
-const GAIN: &str = "gain";
+const GAIN: FloatSpec = FloatSpec::new("gain", "Gain", 0., 1., 1.);
 const FRAMES: u32 = 4;
 const MAX_EVENTS: u32 = 1;
 
@@ -36,19 +33,10 @@ impl Component for Gain {
     type ActivationError = ParameterStoreError;
 
     fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
-        ComponentSchema::new(
+        ComponentSchema::stereo_main_with_state(
             ComponentId::new("org.nijaru.chassis.test.main-only").unwrap(),
             StateSchemaVersion::new(1),
-            DEFAULT_EFFECT_PORTS
-                .iter()
-                .filter(|port| port.role == AudioPortRole::Main)
-                .cloned()
-                .collect(),
-            AudioIoPolicy::enumerated(vec![AudioIoConfigurationSpec::new(
-                DEFAULT_EFFECT_CONFIGURATION.ports().to_vec(),
-            )]),
-            vec![],
-            vec![ParameterDescriptor::float(GAIN, "Gain", 0.0, 1.0, 1.0).unwrap()],
+            vec![GAIN.descriptor()?],
         )
     }
 
@@ -58,7 +46,7 @@ impl Component for Gain {
         parameters: &ParameterStore,
         _: &[StateEntry],
     ) -> Result<GainProcessor, ParameterStoreError> {
-        Ok(GainProcessor(parameters.float_parameter(GAIN)?))
+        Ok(GainProcessor(GAIN.resolve(parameters)?))
     }
 }
 
@@ -72,10 +60,10 @@ impl GainProcessor {
         block: &mut ProcessBlock<'_, S>,
         coefficient: impl Fn(f64) -> S,
     ) -> Result<(), ProcessError> {
-        let gain = self.0.cursor(block)?;
-        block.try_for_each_channel(|mut channel| {
-            let mut gain = gain.clone();
-            channel.try_map_samples(|frame, input| Ok(input * coefficient(gain.value_at(frame)?)))
+        let mut gain = self.0.cursor(block)?;
+        block.try_map_stereo(|offset, frame| {
+            let amount = coefficient(gain.value_at(offset)?);
+            Ok(frame.map(|sample| sample * amount))
         })
     }
 }
@@ -111,11 +99,8 @@ impl ClapExport for Gain {
 
     const CLAP_DESCRIPTOR: ClapDescriptor =
         ClapDescriptor::new("org.nijaru.chassis.test.main-only", "Main only");
-    const CLAP_AUDIO_PORTS: &'static [ClapAudioPort] = &[
-        ClapAudioPort::new(MAIN_INPUT, 0, ChannelLayout::Stereo, Some(MAIN_OUTPUT)),
-        ClapAudioPort::new(MAIN_OUTPUT, 0, ChannelLayout::Stereo, Some(MAIN_INPUT)),
-    ];
-    const CLAP_PARAMETER_IDS: &'static [(&'static str, u32)] = &[(GAIN, 77)];
+    const CLAP_AUDIO_PORTS: &'static [ClapAudioPort] = &chassis_clap::STEREO_MAIN_AUDIO_PORTS;
+    const CLAP_PARAMETER_IDS: &'static [(&'static str, u32)] = &[(GAIN.key(), 77)];
     const CLAP_MAX_PARAMETER_EVENTS: u32 = MAX_EVENTS;
 }
 
@@ -231,7 +216,7 @@ where
     let component = BoundComponent::new(Gain)?;
     let config = ProcessConfig::new(48_000., None, NonZeroU32::new(FRAMES).unwrap(), MAX_EVENTS)?;
     let mut direct = component.instantiate();
-    let gain = direct.parameters().float_parameter(GAIN)?.index();
+    let gain = GAIN.resolve(direct.parameters())?.index();
     direct.activate(&component, config, DEFAULT_EFFECT_CONFIGURATION)?;
     let mut samples = input;
     let events = [ParameterEvent::set(

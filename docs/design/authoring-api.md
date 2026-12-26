@@ -130,19 +130,20 @@ Neutral core semantics do not assume a plugin or stereo effect. Conventional hel
 
 `ComponentSchema::stereo_effect(...)` and `stereo_effect_with_state(...)` create an ordinary schema with stereo main input/output and an optional stereo sidechain, backed by an explicit `AudioIoPolicy`.
 
-For **one stereo input and one stereo output only**, use the [main-only gain fixture](../../crates/chassis-clap/tests/host_main_only.rs). Activating the default two-port configuration in a direct host does not remove a declared sidechain from a CLAP export. Make both declarations agree:
+For **one stereo input and one stereo output only**, follow the [gain example](../../crates/chassis-runtime/examples/embedded_gain.rs). The main-only constructor supplies both port descriptors and the single legal layout. Inside `Component::schema`:
 
-1. In `ComponentSchema::new`, select the descriptors with `AudioPortRole::Main` from `DEFAULT_EFFECT_PORTS`. Pass `AudioIoPolicy::enumerated` with one `AudioIoConfigurationSpec` built from `DEFAULT_EFFECT_CONFIGURATION.ports().to_vec()`. The direct host activates that same configuration.
-2. Override `ClapExport::CLAP_AUDIO_PORTS` with just these mappings. IDs are local to each direction; the last argument names the opposite port for in-place processing.
-
-```rust
-const CLAP_AUDIO_PORTS: &'static [ClapAudioPort] = &[
-    ClapAudioPort::new(MAIN_INPUT, 0, ChannelLayout::Stereo, Some(MAIN_OUTPUT)),
-    ClapAudioPort::new(MAIN_OUTPUT, 0, ChannelLayout::Stereo, Some(MAIN_INPUT)),
-];
+```rust,ignore
+ComponentSchema::stereo_main_with_state(id, version, vec![GAIN.descriptor()?])
 ```
 
-The schema and adapter validate the declarations. No custom validator or processing branch for an unused sidechain is needed. Keep the conventional helpers and default mapping for effects that actually accept a sidechain.
+Activate with `DEFAULT_EFFECT_CONFIGURATION` directly. In the [CLAP export](../../crates/chassis-clap/tests/host_main_only.rs), explicitly select the matching projection and supply the product's stable parameter ID:
+
+```rust,ignore
+const CLAP_AUDIO_PORTS: &'static [ClapAudioPort] = &chassis_clap::STEREO_MAIN_AUDIO_PORTS;
+const CLAP_PARAMETER_IDS: &'static [(&'static str, u32)] = &[(GAIN.key(), 77)];
+```
+
+The main ports retain ID 0 in each direction and reciprocal in-place pairing. Leaving the default CLAP mapping on a main-only schema fails setup: it references an undeclared sidechain. Existing sidechain-capable exports keep their original mapping.
 
 The layering is:
 
@@ -188,7 +189,7 @@ Use `runtime.process` with explicit channel views for active sidechains, additio
 
 `InstanceRuntime` validates dense endpoints against the activation-owned resolved configuration before product DSP, rejecting unknown/inactive ports, wrong direction, and out-of-range channels. Adapters still own raw-pointer, aliasing, null-buffer, and other backend-specific proofs before constructing safe core views.
 
-For independent sample transforms, [gain](../../crates/chassis-runtime/examples/embedded_gain.rs) and [trim/bypass](../../examples/clap-conformance/dsp/src/lib.rs) use the same loop for in-place and separate channels:
+For independent sample transforms, [trim/bypass](../../examples/clap-conformance/dsp/src/lib.rs) uses the same loop for in-place and separate channels:
 
 ```rust,ignore
 let gain = self.gain.cursor(block)?;
@@ -210,6 +211,18 @@ block.try_map_stereo(|_, [l, r]| Ok([l + r, l - r]))
 Use `with_channels` for active sidechains and other custom routing. The stereo transform rejects those layouts even if a sidechain is silent.
 
 ## Parameters and state
+
+For fixed float metadata, declare a `FloatSpec` once. Build the descriptor during schema construction, then resolve a handle against the current store during setup:
+
+```rust,ignore
+const GAIN: FloatSpec = FloatSpec::new("gain", "Gain", 0., 1., 1.);
+// In activate:
+let processor = GainProcessor(GAIN.resolve(parameters)?);
+// In the direct caller, before processing:
+let index = GAIN.resolve(runtime.parameters())?.index();
+```
+
+`descriptor()?` validates metadata and returns an ordinary descriptor for further customization. `resolve` checks the stable key and float type, not equality of metadata. It uses the bound domain and mapping. Never resolve names in the processing loop or carry indices between schema generations. Keep `ParameterDescriptor::float` for dynamic names and keys.
 
 Persistent identity uses stable parameter keys. Dense `ParameterIndex` values are schema-local realtime projections and are never serialized.
 
@@ -273,10 +286,10 @@ impl GainProcessor {
         block: &mut ProcessBlock<'_, S>,
         coefficient: impl Fn(f64) -> S,
     ) -> Result<(), ProcessError> {
-        let gain = self.0.cursor(block)?;
-        block.try_for_each_channel(|mut channel| {
-            let mut gain = gain.clone();
-            channel.try_map_samples(|frame, input| Ok(input * coefficient(gain.value_at(frame)?)))
+        let mut gain = self.0.cursor(block)?;
+        block.try_map_stereo(|offset, frame| {
+            let amount = coefficient(gain.value_at(offset)?);
+            Ok(frame.map(|sample| sample * amount))
         })
     }
 }
@@ -381,7 +394,7 @@ The heterogeneous fixtures establish that the explicit model can express these w
 
 When adapting [embedded gain](../../crates/chassis-runtime/examples/embedded_gain.rs), move the component and processor into a library and make both types public. Keep the direct driver in a DSP example. The gain example implements only `Process<f64>`; the [conformance export](../../examples/clap-conformance/src/lib.rs) selects `F32AndF64`, so implement `Process<f32>` as well. Map each parameter key to a stable CLAP ID.
 
-For a direct/export comparison, query the plug-in's audio ports before allocating buffers. The default stereo effect advertises two stereo inputs (main and sidechain) and one stereo output. Unlike `process_stereo_in_place`, a CLAP host must supply the advertised sidechain buffers even if this effect ignores them. Supply silence for an unused sidechain. Match the sample rate, precision, starting state and event offsets, then compare the samples before and after saving and reopening each instance. A validator pass does not compare the two renders.
+For a direct/export comparison, query the plug-in's audio ports before allocating buffers. The main-only gain needs no sidechain. The default sidechain-capable export advertises two stereo inputs (main and sidechain) and one stereo output. Unlike `process_stereo_in_place`, a CLAP host must supply the advertised sidechain buffers even if this effect ignores them. Supply silence for an unused sidechain. Match the sample rate, precision, starting state and event offsets, then compare the samples before and after saving and reopening each instance. A validator pass does not compare the two renders.
 
 To build the example outside the Chassis workspace, copy the [export's `src/`](../../examples/clap-conformance/src) and the [DSP crate's `dsp/src/` and `dsp/examples/`](../../examples/clap-conformance/dsp) from one commit into a separate directory. Use independent manifests instead of copying the workspace-inherited ones. Replace `<commit SHA>` with that full commit hash in both files.
 

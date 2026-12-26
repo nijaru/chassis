@@ -9,8 +9,9 @@ use std::{string::String, sync::Arc, vec::Vec};
 
 use crate::{
     audio::{
-        AudioIoConfigurationError, AudioIoPolicy, AudioIoPolicyError, AudioPortDescriptor,
-        AudioPortIndex, AudioPortKey, DEFAULT_EFFECT_PORTS, audio_port_index,
+        AudioIoConfigurationError, AudioIoConfigurationSpec, AudioIoPolicy, AudioIoPolicyError,
+        AudioPortDescriptor, AudioPortIndex, AudioPortKey, AudioPortRole,
+        DEFAULT_EFFECT_CONFIGURATION_PORTS, DEFAULT_EFFECT_PORTS, audio_port_index,
         validate_audio_port_schema,
     },
     events::{
@@ -18,8 +19,8 @@ use crate::{
         validate_event_port_schema,
     },
     parameters::{
-        ParameterDescriptor, ParameterIndex, ParameterLimits, ParameterSchema, ParameterStore,
-        ParameterStoreError,
+        ParameterDefinitionError, ParameterDescriptor, ParameterIndex, ParameterLimits,
+        ParameterSchema, ParameterStore, ParameterStoreError,
     },
 };
 
@@ -291,6 +292,32 @@ impl ComponentSchema {
         )
     }
 
+    /// One stereo main input and output with persistent state and no other ports.
+    /// Use [`Self::stereo_effect_with_state`] to also allow an optional sidechain.
+    ///
+    /// # Errors
+    /// Returns [`ComponentSchemaError`] for invalid parameter schemas.
+    pub fn stereo_main_with_state(
+        id: ComponentId,
+        state_schema: StateSchemaVersion,
+        parameters: Vec<ParameterDescriptor>,
+    ) -> Result<Self, ComponentSchemaError> {
+        Self::new(
+            id,
+            state_schema,
+            DEFAULT_EFFECT_PORTS
+                .iter()
+                .filter(|port| port.role == AudioPortRole::Main)
+                .cloned()
+                .collect(),
+            AudioIoPolicy::enumerated(vec![AudioIoConfigurationSpec::new(
+                DEFAULT_EFFECT_CONFIGURATION_PORTS.to_vec(),
+            )]),
+            Vec::new(),
+            parameters,
+        )
+    }
+
     /// Construct a conventional stereo-effect schema with semantic state identity.
     ///
     /// # Errors
@@ -419,6 +446,12 @@ pub enum ComponentSchemaError {
     EventPorts(EventPortSchemaError),
     /// Parameter schema is invalid.
     Parameters(ParameterStoreError),
+}
+
+impl From<ParameterDefinitionError> for ComponentSchemaError {
+    fn from(error: ParameterDefinitionError) -> Self {
+        Self::Parameters(ParameterStoreError::InvalidDefinition(error))
+    }
 }
 
 impl fmt::Display for ComponentSchemaError {

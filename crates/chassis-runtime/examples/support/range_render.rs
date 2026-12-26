@@ -34,7 +34,7 @@ fn run(
     mut emit: impl FnMut(usize, [f64; 2]),
 ) -> RenderReport {
     assert_eq!(runtime.active_latency(), Some(super::LatencySamples::ZERO));
-    let mix = runtime.parameters().index(MIX).unwrap();
+    let mix = MIX.resolve(runtime.parameters()).unwrap().index();
     let plan = RenderPlan {
         source: source.clone(),
         max_frames: NonZeroU32::new(MAX_FRAMES).unwrap(),

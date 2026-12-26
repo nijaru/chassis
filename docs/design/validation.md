@@ -189,11 +189,15 @@ All nine release compressor tests passed, including standalone history, wet auto
 
 ### Main-only stereo effect
 
+The [gain](../../crates/chassis-clap/tests/host_main_only.rs) and [compressor](../../crates/chassis-runtime/examples/embedded_compressor.rs) now use one schema constructor instead of selecting port descriptors and building an enumerated policy separately. The gain export selects a shared two-port mapping instead of spelling out two reciprocal bindings. The adapter rejected the default mapping's undeclared sidechain. Existing sidechain and dynamic schema tests remained green.
+
+[Control tests](../../crates/chassis-runtime/tests/parameter_control.rs) resolved one static float declaration against reordered controls with a dynamically supplied new label. The dense index changed; saved state followed the key. A second instance kept its default. Invalid metadata, missing keys and wrong types failed during setup. The declaration removes repeated type selection, not the lookup at activation.
+
+The release gain example rendered and reopened, nine release compressor tests and both release in-process gain tests passed. Workspace suites passed (512 default, 536 all features), as did formatting, all-target all-feature Clippy, runtime and adapter rustdoc, cargo-deny and cargo-machete. No packaged plug-in or DAW was tested for this change.
+
 The [in-process CLAP entry test](../../crates/chassis-clap/tests/host_main_only.rs) advertised one stereo main port per direction, ID 0 in each direction, reciprocal in-place pairing and 64-bit support. At 48 kHz, direct in-place and CLAP separate-buffer processing matched the expected samples in each precision. Both changed gain at frame 2 of 4, saved after deactivation and reopened their own state in fresh instances. The recalled gain applied from the first frame without new events.
 
 With δ = 3 × 2⁻²⁷, the f64 input magnitudes were 0.875 + δ and the target gain was 0.5 + δ. Both perturbations survived in f64. In f32 the input magnitude was 0.875 and the coefficient rounded to 0.5 before multiplication, giving exactly 0.4375. Rounding only the product would give the next higher f32.
-
-Both tests passed in release and in both workspace suites (506 default, 530 all features). Formatting, all-target all-feature Clippy, cargo-deny and cargo-machete passed. This is an in-process entry check, not validation of a packaged binary or a DAW.
 
 ## CLAP conformance
 

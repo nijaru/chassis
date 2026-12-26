@@ -1,6 +1,6 @@
 # Effect authoring redesign
 
-**Design direction, not a shipped API.** Use the [authoring guide](authoring-api.md) for working code. The sketches below specify what the caller should own. Names, types and the mechanism for binding declarations are open until tested in Rust.
+Use the [authoring guide](authoring-api.md) for working code. Main-only stereo, static float declarations and linked frame traversal are implemented. Other sketches below describe caller responsibilities, not additional shipped APIs.
 
 ## What an author should decide
 
@@ -8,9 +8,9 @@ Start with the smallest useful program. A measurement needs samples. A managed e
 
 The [external trial](validation.md#external-effect-authoring-trial) and [main-only test](validation.md#main-only-stereo-effect) exposed three distinct costs:
 
-- A main-only effect declares descriptors, a legal configuration and the same stereo relationship again in CLAP. Activating only the main pair does not hide a declared sidechain from the host.
-- Gain, wet mix and trim are declared as floats, then looked up as floats again during activation. A wrong key or type surfaces late. The stable key is necessary; repeating the lookup by hand is not.
-- The [linked compressor](../../crates/chassis-runtime/examples/embedded_compressor.rs) previously reconstructed endpoints by hand. It now uses the [implemented stereo transform](process-buffers.md#linked-stereo-frames); the declaration sketches remain proposals.
+- A main-only effect previously declared ports, an explicit layout policy and a matching CLAP table. It now selects one schema constructor and one adapter mapping. The export must still choose the mapping: direct activation cannot decide which ports a host sees.
+- Gain and wet mix now use one float declaration each for descriptors, typed activation and event addressing. Setup still resolves each handle against its own store; no derive or implicit injection is necessary.
+- The [linked compressor](../../crates/chassis-runtime/examples/embedded_compressor.rs) previously reconstructed endpoints by hand. It now uses the [stereo transform](process-buffers.md#linked-stereo-frames).
 
 Solve these independently. Do not require a new processor trait, package, global registry or procedural macro to get any one improvement.
 
@@ -19,18 +19,16 @@ Solve these independently. Do not require a new processor trait, package, global
 ### 1. Gain: declare the meaning once
 
 ```rust,ignore
-const LEVEL: FloatSpec = FloatSpec::linear("level", "Level", 0.0..=1.0, 1.0);
-
-let effect = Effect::stereo_main(identity, version)
-    .controls(LEVEL)
-    .activate(|_, level| Gain { level });
+const LEVEL: FloatSpec = FloatSpec::new("level", "Level", 0., 1., 1.);
+// Schema:
+ComponentSchema::stereo_main_with_state(identity, version, vec![LEVEL.descriptor()?])
+// Activation:
+GainProcessor(LEVEL.resolve(parameters)?)
 ```
 
-`LEVEL` describes a control, not its current value or index. Binding validates the schema and defaults. Activation supplies a typed, schema-local handle; the processor obtains a block cursor from it. No string lookup in processing, second parameter store or global handle. The direct caller should be able to address the same declaration for events. Reject an absent or mismatched declaration during setup with the offending key. Dynamic, owned metadata must remain expressible through the explicit API.
+The spec is not live state. The store checks the key and type during setup. Explicit handles keep indices local and allow runtime-generated descriptors alongside static declarations. Keep the existing `Component` factory rather than adding a builder that must also model custom state and activation errors. Revisit generated binding only if larger schemas show significant repeated work.
 
-`stereo_main` means exactly two ports. A CLAP export chooses a matching main-only mapping, descriptor ID, persistent numeric parameter IDs and event limits. It should not reconstruct the audio topology. Validate the projection against the bound schema before activation. Never derive stable IDs from declaration order, Rust names or dense indices. Do not change the existing sidechain-capable convention or silently remove ports from existing exports.
-
-Keep [one processing loop](authoring-api.md#sample-representation) across precisions where appropriate. A float-only effect need not implement double precision. Rounding, smoothing and subnormal policy remain DSP choices.
+The CLAP export still chooses descriptor identity, numeric parameter IDs and event bounds. Existing sidechain-capable exports retain their ports. Keep [one processing loop](authoring-api.md#sample-representation) across precisions where appropriate. Rounding, smoothing and subnormal policy remain DSP choices.
 
 ### 2. Linked compressor: work in frames
 

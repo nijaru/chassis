@@ -52,13 +52,22 @@ impl ClapAudioPort {
     }
 }
 
+const MAIN_IN: ClapAudioPort =
+    ClapAudioPort::new(MAIN_INPUT, 0, ChannelLayout::Stereo, Some(MAIN_OUTPUT));
+const MAIN_OUT: ClapAudioPort =
+    ClapAudioPort::new(MAIN_OUTPUT, 0, ChannelLayout::Stereo, Some(MAIN_INPUT));
+
+/// Main-only mapping for [`chassis_runtime::schema::ComponentSchema::stereo_main_with_state`].
+/// Each direction uses ID 0 and permits in-place processing.
+pub static STEREO_MAIN_AUDIO_PORTS: [ClapAudioPort; 2] = [MAIN_IN, MAIN_OUT];
+
 /// Stable default CLAP mapping for the conventional effect schema.
 ///
 /// Main input/output intentionally share ID 0 because CLAP IDs are scoped by
 /// direction. The optional sidechain is input ID 1 and has no in-place pair.
 pub static DEFAULT_CLAP_AUDIO_PORTS: [ClapAudioPort; 3] = [
-    ClapAudioPort::new(MAIN_INPUT, 0, ChannelLayout::Stereo, Some(MAIN_OUTPUT)),
-    ClapAudioPort::new(MAIN_OUTPUT, 0, ChannelLayout::Stereo, Some(MAIN_INPUT)),
+    MAIN_IN,
+    MAIN_OUT,
     ClapAudioPort::new(SIDECHAIN_INPUT, 1, ChannelLayout::Stereo, None),
 ];
 
@@ -559,6 +568,22 @@ mod tests {
         AudioPortDescriptor, AudioPortDirection, AudioPortKey, AudioPortRole, MAIN_INPUT,
         MAIN_OUTPUT, SIDECHAIN_INPUT,
     };
+
+    #[test]
+    fn main_only_schema_rejects_an_undeclared_sidechain() {
+        use chassis_runtime::schema::{ComponentId, ComponentSchema, StateSchemaVersion};
+        let schema = ComponentSchema::stereo_main_with_state(
+            ComponentId::new("test.main-only").unwrap(),
+            StateSchemaVersion::new(1),
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(schema.audio_ports().len(), 2);
+        assert!(matches!(
+            ClapAudioConfiguration::new(schema.audio_ports(), &DEFAULT_CLAP_AUDIO_PORTS),
+            Err(AudioMappingError::UnknownMappedPort(key)) if key == SIDECHAIN_INPUT
+        ));
+    }
 
     #[test]
     fn default_mapping_projects_main_and_sidechain_without_derived_ids() {

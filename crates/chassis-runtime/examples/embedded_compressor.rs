@@ -16,12 +16,9 @@ use std::num::NonZeroU32;
 
 use chassis_dsp::dynamics::{Compressor, CompressorError};
 use chassis_runtime::{
-    audio::{
-        AudioIoConfigurationSpec, AudioIoPolicy, DEFAULT_EFFECT_CONFIGURATION,
-        DEFAULT_EFFECT_CONFIGURATION_PORTS, DEFAULT_EFFECT_PORTS,
-    },
+    audio::DEFAULT_EFFECT_CONFIGURATION,
     automation::{ParameterEvent, ParameterEventValue, ParameterEvents},
-    parameters::{FloatParameter, ParameterDescriptor, ParameterStore},
+    parameters::{FloatParameter, FloatSpec, ParameterStore},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
     runtime::{
         BoundComponent, Component, LatencySamples, Process, ProcessError, Processor, TailLength,
@@ -31,7 +28,7 @@ use chassis_runtime::{
     transport::TransportSnapshot,
 };
 
-const MIX: &str = "mix";
+const MIX: FloatSpec = FloatSpec::new("mix", "Wet", 0., 1., 0.);
 const RATE: f64 = 48_000.;
 const MAX_FRAMES: u32 = 64;
 const MAX_EVENTS: u32 = 4;
@@ -47,15 +44,10 @@ impl Component for Insert {
     type ActivationError = CompressorError;
 
     fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
-        ComponentSchema::new(
+        ComponentSchema::stereo_main_with_state(
             ComponentId::new("org.nijaru.chassis.example.embedded-compressor").unwrap(),
             StateSchemaVersion::new(1),
-            DEFAULT_EFFECT_PORTS.to_vec(),
-            AudioIoPolicy::enumerated(vec![AudioIoConfigurationSpec::new(
-                DEFAULT_EFFECT_CONFIGURATION_PORTS.to_vec(),
-            )]),
-            vec![],
-            vec![ParameterDescriptor::float(MIX, "Wet", 0., 1., 0.).unwrap()],
+            vec![MIX.descriptor()?],
         )
     }
 
@@ -67,7 +59,7 @@ impl Component for Insert {
     ) -> Result<Active, CompressorError> {
         Ok(Active {
             compressor: fixed(config.process().sample_rate())?,
-            mix: parameters.float_parameter(MIX).expect("declared float"),
+            mix: MIX.resolve(parameters).expect("declared float"),
         })
     }
 }
@@ -126,7 +118,7 @@ fn prepared() -> chassis_runtime::runtime::InstanceRuntime<Active> {
 fn verify(chunk: usize) {
     let component = BoundComponent::new(Insert).unwrap();
     let mut runtime = component.instantiate();
-    let index = runtime.parameters().index(MIX).unwrap();
+    let index = MIX.resolve(runtime.parameters()).unwrap().index();
     let config =
         ProcessConfig::new(RATE, None, NonZeroU32::new(MAX_FRAMES).unwrap(), MAX_EVENTS).unwrap();
     runtime
@@ -250,7 +242,7 @@ fn split_and_paired_views_can_arrive_out_of_order() {
     let output = component.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
     let events = [ParameterEvent::set(
         0,
-        runtime.parameters().index(MIX).unwrap(),
+        MIX.resolve(runtime.parameters()).unwrap().index(),
         ParameterEventValue::Float(1.),
     )];
     let config = ProcessConfig::new(RATE, None, NonZeroU32::new(1).unwrap(), MAX_EVENTS).unwrap();
