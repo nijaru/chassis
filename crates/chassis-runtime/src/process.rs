@@ -5,7 +5,7 @@ use core::{fmt, num::NonZeroU32};
 use crate::{
     audio::AudioIoConfiguration,
     automation::{ParameterEvent, ParameterEvents},
-    buffer::ChannelBuffer,
+    buffer::{BufferAccessError, ChannelBuffer},
     events::{
         EventDialect, EventOutputError, EventPortDescriptor, EventPortDirection, EventSink,
         NoteEvent, NoteEventKind, NoteEvents, OutputEvent,
@@ -570,6 +570,7 @@ impl<S> ProcessBufferSource<S> for ChannelBufferSlice<'_, '_, S> {
 /// be resolved outside the hot path rather than rescanned with allocation or
 /// quadratic semantic lookup work every block.
 pub struct ProcessBlock<'a, S> {
+    stereo_main_only: bool,
     frame_count: u32,
     context: ProcessContext<'a>,
     parameters: &'a ParameterStore,
@@ -596,8 +597,10 @@ impl<'a, S> ProcessBlock<'a, S> {
         frame_count: u32,
         context: ProcessContext<'a>,
         source: &'a mut dyn ProcessBufferSource<S>,
+        stereo_main_only: bool,
     ) -> Self {
         Self {
+            stereo_main_only,
             frame_count,
             context,
             parameters,
@@ -875,6 +878,84 @@ impl<'a, S> ProcessBlock<'a, S> {
             result = Some(visitor(channels));
         });
         result.expect("buffer source must invoke its visitor exactly once")
+    }
+
+    /// Transform the active main stereo pair in frame order, reading both
+    /// inputs before writing either output. The closure receives a block offset
+    /// and [left, right], regardless of view order or in-place pairing.
+    ///
+    /// # Errors
+    /// Returns [`BufferAccessError::NotStereoEffect`] before traversal unless
+    /// only the main stereo input and output are active. On a closure error,
+    /// earlier frames remain written; neither output of the failing frame changes.
+    pub fn try_map_stereo<E>(
+        &mut self,
+        mut transform: impl FnMut(u32, [S; 2]) -> Result<[S; 2], E>,
+    ) -> Result<(), E>
+    where
+        S: Copy,
+        E: From<BufferAccessError>,
+    {
+        enum Input<'a, S> {
+            Separate(&'a [S]),
+            InPlace(usize),
+        }
+        if !self.stereo_main_only {
+            return Err(BufferAccessError::NotStereoEffect.into());
+        }
+        let frames = self.frame_count;
+        self.with_channels(|channels| {
+            // Admission proved exact coverage and lengths. An in-place input
+            // reads the plane of its paired output, not necessarily its own lane.
+            let mut inputs = [None, None];
+            let mut outputs = [None, None];
+            for view in channels {
+                match view {
+                    ChannelBuffer::InPlace {
+                        input,
+                        output,
+                        samples,
+                    } => {
+                        let lane = output.channel() as usize;
+                        inputs[input.channel() as usize] = Some(Input::InPlace(lane));
+                        outputs[lane] = Some(samples);
+                    }
+                    ChannelBuffer::Separate {
+                        input,
+                        input_samples,
+                        output,
+                        output_samples,
+                    } => {
+                        inputs[input.channel() as usize] = Some(Input::Separate(input_samples));
+                        outputs[output.channel() as usize] = Some(output_samples);
+                    }
+                    ChannelBuffer::InputOnly { input, samples } => {
+                        inputs[input.channel() as usize] = Some(Input::Separate(samples));
+                    }
+                    ChannelBuffer::OutputOnly { output, samples } => {
+                        outputs[output.channel() as usize] = Some(samples);
+                    }
+                }
+            }
+            let [Some(left), Some(right)] = inputs else {
+                return Err(BufferAccessError::MissingInput.into());
+            };
+            let [Some(out_l), Some(out_r)] = outputs else {
+                return Err(BufferAccessError::MissingOutput.into());
+            };
+            let outputs = [out_l, out_r];
+            for offset in 0..frames {
+                let i = offset as usize;
+                let dry = [&left, &right].map(|input| match input {
+                    Input::Separate(samples) => samples[i],
+                    Input::InPlace(lane) => outputs[*lane][i],
+                });
+                let [l, r] = transform(offset, dry)?;
+                outputs[0][i] = l;
+                outputs[1][i] = r;
+            }
+            Ok(())
+        })
     }
 
     /// Visit every channel, with simultaneous disjoint input/output access by
@@ -1193,8 +1274,15 @@ mod tests {
             &TransportSnapshot::UNKNOWN,
             ParameterEvents::empty_for_block(2),
         );
-        let mut block =
-            ProcessBlock::from_validated(&activation, &parameters, &[], 2, context, &mut source);
+        let mut block = ProcessBlock::from_validated(
+            &activation,
+            &parameters,
+            &[],
+            2,
+            context,
+            &mut source,
+            true,
+        );
 
         block.for_each_channel(|channel| {
             let ChannelBuffer::Separate {
@@ -1307,8 +1395,15 @@ mod tests {
         );
         let mut buffers: [ChannelBuffer<'_, f32>; 0] = [];
         let mut source = ChannelBufferSlice::new(&mut buffers);
-        let block =
-            ProcessBlock::from_validated(&activation, &parameters, &[], 2, context, &mut source);
+        let block = ProcessBlock::from_validated(
+            &activation,
+            &parameters,
+            &[],
+            2,
+            context,
+            &mut source,
+            true,
+        );
 
         assert_eq!(block.note_events().len(), 1);
         assert_eq!(block.note_events().iter().next(), Some(&raw_notes[0]));

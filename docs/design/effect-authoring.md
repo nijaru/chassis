@@ -10,7 +10,7 @@ The [external trial](validation.md#external-effect-authoring-trial) and [main-on
 
 - A main-only effect declares descriptors, a legal configuration and the same stereo relationship again in CLAP. Activating only the main pair does not hide a declared sidechain from the host.
 - Gain, wet mix and trim are declared as floats, then looked up as floats again during activation. A wrong key or type surfaces late. The stable key is necessary; repeating the lookup by hand is not.
-- The [linked compressor](../../crates/chassis-runtime/examples/embedded_compressor.rs) reconstructs left and right from several legal buffer representations before it can call its existing DSP. Changing how parameters are declared would do nothing for that problem.
+- The [linked compressor](../../crates/chassis-runtime/examples/embedded_compressor.rs) previously reconstructed endpoints by hand. It now uses the [implemented stereo transform](process-buffers.md#linked-stereo-frames); the declaration sketches remain proposals.
 
 Solve these independently. Do not require a new processor trait, package, global registry or procedural macro to get any one improvement.
 
@@ -42,7 +42,7 @@ block.try_map_stereo(|offset, dry| {
 })
 ```
 
-The product prepares the detector at the accepted sample rate, advances it once per frame even when dry, and owns reset, latency and tail. The runtime should resolve the main pair at activation. A frame operation reads both input samples before either output write, including reordered, split and mixed in-place views. It must not collect a block, allocate, silently skip an endpoint or transform an auxiliary input as main audio. Preserve the [buffer borrowing rules](process-buffers.md) and existing failure semantics. Keep the independent-channel transform for unlinked effects.
+The product prepares the detector at the accepted sample rate, advances it once per frame even when dry, and owns reset, latency and tail. The runtime resolves the main pair at activation. A frame operation reads both input samples before either output write, including reordered, split and mixed in-place views. It must not collect a block, allocate, silently skip an endpoint or transform an auxiliary input as main audio. Preserve the [buffer borrowing rules](process-buffers.md) and existing failure semantics. Keep the independent-channel transform for unlinked effects.
 
 ### 3. Sidechain compressor: require an explicit routing choice
 

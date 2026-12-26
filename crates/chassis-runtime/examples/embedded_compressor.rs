@@ -21,7 +21,6 @@ use chassis_runtime::{
         DEFAULT_EFFECT_CONFIGURATION_PORTS, DEFAULT_EFFECT_PORTS,
     },
     automation::{ParameterEvent, ParameterEventValue, ParameterEvents},
-    buffer::ChannelBuffer,
     parameters::{FloatParameter, ParameterDescriptor, ParameterStore},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
     runtime::{
@@ -88,49 +87,13 @@ impl Processor for Active {
 impl Process<f64> for Active {
     fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
         let mut mix = self.mix.cursor(block)?;
-        block.with_channels(|channels| {
-            // One stereo port in each direction. Endpoint order is not guaranteed.
-            // For in-place channels read the output slice before overwriting it.
-            let mut inputs = [None, None];
-            let mut outputs = [None, None];
-            for view in channels {
-                match view {
-                    ChannelBuffer::InPlace {
-                        output, samples, ..
-                    } => outputs[output.channel() as usize] = Some(samples),
-                    ChannelBuffer::Separate {
-                        input,
-                        input_samples,
-                        output,
-                        output_samples,
-                    } => {
-                        inputs[input.channel() as usize] = Some(input_samples);
-                        outputs[output.channel() as usize] = Some(output_samples);
-                    }
-                    ChannelBuffer::InputOnly { input, samples } => {
-                        inputs[input.channel() as usize] = Some(samples);
-                    }
-                    ChannelBuffer::OutputOnly { output, samples } => {
-                        outputs[output.channel() as usize] = Some(samples);
-                    }
-                }
-            }
-            let [Some(left), Some(right)] = outputs else {
-                return Err(ProcessError::Message("missing stereo output"));
-            };
-            for (offset, (l, r)) in (0_u32..).zip(left.iter_mut().zip(right)) {
-                let i = offset as usize;
-                let dry = [
-                    inputs[0].map_or(*l, |x| x[i]),
-                    inputs[1].map_or(*r, |x| x[i]),
-                ];
-                // Do not freeze the detector when fully dry.
-                let wet = self.compressor.process_stereo(dry);
-                let amount = mix.value_at(offset)?;
-                *l = dry[0] * (1. - amount) + wet[0] * amount;
-                *r = dry[1] * (1. - amount) + wet[1] * amount;
-            }
-            Ok(())
+        block.try_map_stereo(|offset, dry| {
+            // Do not freeze the detector when fully dry.
+            let wet = self.compressor.process_stereo(dry);
+            let amount = mix.value_at(offset)?;
+            Ok(std::array::from_fn(|i| {
+                dry[i] * (1. - amount) + wet[i] * amount
+            }))
         })
     }
 }
@@ -279,7 +242,7 @@ fn main() {
 fn split_and_paired_views_can_arrive_out_of_order() {
     use chassis_runtime::{
         audio::{MAIN_INPUT, MAIN_OUTPUT},
-        buffer::{InputEndpoint, OutputEndpoint},
+        buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
     };
     let component = BoundComponent::new(Insert).unwrap();
     let mut runtime = component.instantiate();

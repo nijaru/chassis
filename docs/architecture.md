@@ -58,6 +58,8 @@ Keep format, toolkit, device, codec, and OS concepts at their integration bounda
 
 ### Authoring boundary
 
+For [linked stereo processing](design/process-buffers.md#linked-stereo-frames), activation determines whether only the main pair is active. The block can then lend a frame transform over the admitted views. The processor owns sample arithmetic and history; keyed and multi-bus processors retain explicit routing.
+
 The [effect authoring redesign](design/effect-authoring.md) targets repeated declarations and buffer handling. Conventional authoring should produce the same component, schema, processor and deployment contracts as explicit authoring. Convenience must not introduce a second lifecycle or state owner. Keep signal kernels independently usable and deployment metadata outside the component. See the [authoring guide](design/authoring-api.md) for implemented APIs.
 
 ## Ownership

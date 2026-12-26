@@ -13,13 +13,14 @@ use chassis_runtime::transport::TransportSnapshot;
 use chassis_runtime::{
     audio::{AudioEndpointError, AudioPortIndex, DEFAULT_EFFECT_CONFIGURATION},
     automation::ParameterEvents,
-    buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
+    buffer::{BufferAccessError, ChannelBuffer, InputEndpoint, OutputEndpoint},
     process::{
         ActivationConfig, ProcessBlock, ProcessBufferSource, ProcessConfig, ProcessContext,
         ProcessMode,
     },
     runtime::{
-        BoundComponent, Component, InstanceProcessError, InstanceRuntime, Process, Processor,
+        BoundComponent, Component, InstanceProcessError, InstanceRuntime, Process, ProcessError,
+        Processor,
     },
 };
 
@@ -63,19 +64,21 @@ struct ProbeProcessor {
 impl Processor for ProbeProcessor {}
 
 impl Process<f32> for ProbeProcessor {
-    fn process(
-        &mut self,
-        _block: &mut ProcessBlock<'_, f32>,
-    ) -> Result<(), chassis_runtime::runtime::ProcessError> {
+    fn process(&mut self, block: &mut ProcessBlock<'_, f32>) -> Result<(), ProcessError> {
         self.process_calls.fetch_add(1, Ordering::Relaxed);
-        Ok(())
+        block.try_map_stereo(|_, [left, right]| {
+            if !left.is_finite() || !right.is_finite() {
+                return Err(ProcessError::Message("nonfinite input"));
+            }
+            Ok([left + right, left - right])
+        })
     }
 }
 
 fn process_config() -> ProcessConfig {
     ProcessConfig::new(
         48_000.0,
-        NonZeroU32::new(1),
+        None,
         NonZeroU32::new(64).expect("maximum is non-zero"),
         0,
     )
@@ -157,6 +160,121 @@ fn valid_dense_endpoints_reach_product_dsp() {
         .process(1, process_context(1), &mut buffers)
         .expect("valid resolved endpoints process");
     assert_eq!(process_calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn stereo_transform_routes_crossed_in_place_and_split_endpoints() {
+    let (_, mut runtime) = active_runtime();
+    // Left input shares the right output. Right input and left output are split.
+    let mut right = [5., 9.];
+    let mut left = [-99.; 2];
+    let mut views = [
+        ChannelBuffer::output_only(OutputEndpoint::new(MAIN_OUTPUT_INDEX, 0), &mut left, 2)
+            .unwrap(),
+        ChannelBuffer::in_place(
+            InputEndpoint::new(MAIN_INPUT_INDEX, 0),
+            OutputEndpoint::new(MAIN_OUTPUT_INDEX, 1),
+            &mut right,
+            2,
+        )
+        .unwrap(),
+        ChannelBuffer::input_only(InputEndpoint::new(MAIN_INPUT_INDEX, 1), &[2., 4.], 2).unwrap(),
+    ];
+    runtime.process(2, process_context(2), &mut views).unwrap();
+    assert_eq!(left, [7., 13.]);
+    assert_eq!(right, [3., 5.]);
+
+    // Each output now aliases the opposite input. Both reads precede either write.
+    let mut crossed = [
+        ChannelBuffer::in_place(
+            InputEndpoint::new(MAIN_INPUT_INDEX, 1),
+            OutputEndpoint::new(MAIN_OUTPUT_INDEX, 0),
+            &mut left,
+            2,
+        )
+        .unwrap(),
+        ChannelBuffer::in_place(
+            InputEndpoint::new(MAIN_INPUT_INDEX, 0),
+            OutputEndpoint::new(MAIN_OUTPUT_INDEX, 1),
+            &mut right,
+            2,
+        )
+        .unwrap(),
+    ];
+    runtime
+        .process(2, process_context(2), &mut crossed)
+        .unwrap();
+    assert_eq!(left, [10., 18.]);
+    assert_eq!(right, [-4., -8.]);
+}
+
+#[test]
+fn stereo_transform_commits_complete_frames_only_and_propagates_failure() {
+    let (_, mut runtime) = active_runtime();
+    runtime
+        .process_stereo_in_place(process_context(0), &mut [[0_f32; 0]; 2])
+        .unwrap();
+    let mut planes = [[5., 6., 8.], [2., f32::INFINITY, 1.]];
+    assert_eq!(
+        runtime.process_stereo_in_place(process_context(3), &mut planes),
+        Err(InstanceProcessError::Processor(ProcessError::Message(
+            "nonfinite input"
+        )))
+    );
+    assert_eq!(planes, [[7., 6., 8.], [3., f32::INFINITY, 1.]]);
+    assert_eq!(
+        runtime.process_stereo_in_place(process_context(3), &mut planes),
+        Err(InstanceProcessError::ActivationFailed)
+    );
+}
+
+#[test]
+fn stereo_transform_does_not_ignore_an_active_sidechain() {
+    use chassis_runtime::audio::{
+        AudioIoConfiguration, ChannelLayout, ConfiguredAudioPort, MAIN_INPUT, MAIN_OUTPUT,
+        SIDECHAIN_INPUT,
+    };
+    let component = BoundComponent::new(ProbeComponent {
+        process_calls: Arc::new(AtomicU32::new(0)),
+    })
+    .unwrap();
+    let mut runtime = component.instantiate();
+    let ports = [MAIN_INPUT, MAIN_OUTPUT, SIDECHAIN_INPUT]
+        .map(|key| ConfiguredAudioPort::new(key, ChannelLayout::Stereo));
+    runtime
+        .activate(
+            &component,
+            process_config(),
+            AudioIoConfiguration::new(&ports),
+        )
+        .unwrap();
+    let mut left = [1.];
+    let mut right = [2.];
+    let mut views = [
+        ChannelBuffer::in_place(
+            InputEndpoint::new(MAIN_INPUT_INDEX, 0),
+            OutputEndpoint::new(MAIN_OUTPUT_INDEX, 0),
+            &mut left,
+            1,
+        )
+        .unwrap(),
+        ChannelBuffer::in_place(
+            InputEndpoint::new(MAIN_INPUT_INDEX, 1),
+            OutputEndpoint::new(MAIN_OUTPUT_INDEX, 1),
+            &mut right,
+            1,
+        )
+        .unwrap(),
+        ChannelBuffer::input_only(InputEndpoint::new(SIDECHAIN_INPUT_INDEX, 0), &[0.], 1).unwrap(),
+        ChannelBuffer::input_only(InputEndpoint::new(SIDECHAIN_INPUT_INDEX, 1), &[0.], 1).unwrap(),
+    ];
+    assert_eq!(
+        runtime.process(1, process_context(1), &mut views),
+        Err(InstanceProcessError::Processor(ProcessError::Buffer(
+            BufferAccessError::NotStereoEffect
+        )))
+    );
+    assert_eq!([left, right], [[1.], [2.]]);
 }
 
 #[test]

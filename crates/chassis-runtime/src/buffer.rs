@@ -475,6 +475,8 @@ impl std::error::Error for ChannelBufferError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BufferAccessError {
+    /// The active ports are not exactly one main stereo input and output.
+    NotStereoEffect,
     /// A manually constructed slice exceeds the process frame domain.
     FrameCountTooLarge,
     /// Separate input and output slices have different lengths.
@@ -498,6 +500,9 @@ impl fmt::Display for BufferAccessError {
                 formatter,
                 "input buffer has {input} samples but output buffer has {output}"
             ),
+            Self::NotStereoEffect => {
+                formatter.write_str("expected only a stereo main input and output")
+            }
             Self::MissingOutput => formatter.write_str("channel has no output buffer"),
             Self::MissingInput => formatter.write_str("channel has no input buffer"),
         }

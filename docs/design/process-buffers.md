@@ -64,6 +64,12 @@ Every callback covers each active input/output endpoint exactly once, in any ord
 
 `process_stereo_in_place(context, &mut planes)` builds two stack views and calls `process` with the context's frame count. Activation resolves the pair by role, direction and layout, independent of port keys and declaration order. Only a main stereo input and a main stereo output may be active. An inactive optional sidechain is fine; an active sidechain, auxiliary port or two-channel discrete layout is not. The helper rejects incompatible topology or mismatched slice lengths before DSP rather than dropping endpoints or trimming samples.
 
+## Linked stereo frames
+
+`ProcessBlock::try_map_stereo` is the processor-side counterpart to the embedding helper. It uses the same activation-time test for a single main stereo pair, but also accepts separate, split and mixed views. It returns `BufferAccessError::NotStereoEffect` before requesting views on other layouts. This is a processor operation, not host preflight: propagating a failure from `Process::process` ends the activation.
+
+After normal admission, one scoped traversal borrows at most four views. Two input slots refer to separate slices or identify the output planes holding in-place input. Two output slots borrow writable slices. Input and output lane numbers are independent, even in one in-place view. For each offset in ascending order, the helper reads both samples before calling the transform and writes both results only on success. Zero frames make no transform calls. No block copy, heap storage or rollback is involved. Earlier frames remain written on error; the failing and subsequent frames are untouched by the helper. Processor history and closure side effects are not restored.
+
 ## ProcessBlock
 
 `ProcessBlock<'a, S>` exposes actual frame count, process mode/transport context, borrowed canonical base parameters, bounded ordered parameter and note events, and one borrowed buffer source. Activation configuration is used for validation, not retained as a public block accessor.

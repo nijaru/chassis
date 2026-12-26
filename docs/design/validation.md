@@ -181,6 +181,12 @@ At 48 kHz the direct and exported f64 paths both received four frames of (+1, âˆ
 
 The workflow's patched validator at `b2f1d9b79b1d264a5747f46707d72b1aa40a02ef` reported 35 passed, 9 skipped, no failures or warnings. No DAW scan, live playback, f32 comparison or other platform was tested.
 
+### Linked stereo transform
+
+The [compressor](../../crates/chassis-runtime/examples/embedded_compressor.rs) replaced manual channel collection with `try_map_stereo`. Its old in-place fallback assumed matching input and output lane numbers. The [endpoint probe](../../crates/chassis-runtime/tests/audio_endpoint_runtime.rs) uses sums and differences to distinguish crossed input/output lanes from ordinary reordering. Mixed split/in-place and fully crossed views produced the expected channels. Zero frames succeeded, an active sidechain was rejected without writes, and a transform error retained only the earlier complete frames. The failed activation refused the next call.
+
+All nine release compressor tests passed, including standalone history, wet automation, reset and reordered split/separate views. The heap probe detected no allocation or release during the measured processing calls. The release endpoint and realtime allocation suites also passed. These checks do not establish callback deadline headroom. Both workspace suites passed (509 default, 533 all features), as did formatting, all-target all-feature Clippy, cargo-deny and cargo-machete.
+
 ### Main-only stereo effect
 
 The [in-process CLAP entry test](../../crates/chassis-clap/tests/host_main_only.rs) advertised one stereo main port per direction, ID 0 in each direction, reciprocal in-place pairing and 64-bit support. At 48 kHz, direct in-place and CLAP separate-buffer processing matched the expected samples in each precision. Both changed gain at frame 2 of 4, saved after deactivation and reopened their own state in fresh instances. The recalled gain applied from the first frame without new events.

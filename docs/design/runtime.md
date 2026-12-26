@@ -190,7 +190,7 @@ A source must repeat the same finite topology and dimensions across traversals. 
 - canonical consumed base parameter state and held modulation baseline;
 - sample-accurate bounded parameter/note/event sources;
 - transport/process context;
-- one borrowed object-safe `dyn ProcessBufferSource<S>`, lending a scoped iterator through `with_channels` for cross-channel DSP, or uniform views through `for_each_channel` / early-stopping `try_for_each_channel`;
+- one borrowed object-safe `dyn ProcessBufferSource<S>`, supporting [linked stereo frames](process-buffers.md#linked-stereo-frames) through `try_map_stereo`, arbitrary scoped traversal through `with_channels`, or independent views through `for_each_channel` / `try_for_each_channel`;
 - one optional caller-owned bounded note/MIDI output sink, shared by native notes, MIDI 1/SysEx, and opaque MIDI 2/UMP.
 
 Adapters/embeddings prove raw pointer/alias facts before safe channel views enter core. Setup owns stable-to-dense endpoint translation and whole-I/O policy acceptance. Callback code consumes pre-resolved dense identities without callback-owned channel vectors or stable-string lookup.

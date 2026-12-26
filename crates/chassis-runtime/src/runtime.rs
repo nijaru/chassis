@@ -1174,6 +1174,7 @@ where
             frame_count,
             dsp_context,
             source,
+            audio_buffers.stereo_pair.is_some(),
         );
         block.preparation = *preparation;
         #[cfg(feature = "shared-preparation")]

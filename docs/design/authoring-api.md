@@ -201,7 +201,13 @@ block.try_for_each_channel(|mut channel| {
 })
 ```
 
-The transform receives each input value and returns its replacement. It requires a pair; it never treats an unpaired output as silence. The processor decides which channels to skip and how to advance controls. For a kernel that needs a whole mutable slice, `copy_input_to_output()` initializes separate output with one bounded copy. For linked channels, use `with_channels` and evaluate shared controls once per frame.
+The transform receives each input value and returns its replacement. It requires a pair; it never treats an unpaired output as silence. The processor decides which channels to skip and how to advance controls. For a kernel that needs a whole mutable slice, `copy_input_to_output()` initializes separate output with one bounded copy. For a linked main pair, use [`try_map_stereo`](process-buffers.md#linked-stereo-frames) and evaluate shared controls once per frame. For example, a sum/difference transform reads both channels before either write:
+
+```rust,ignore
+block.try_map_stereo(|_, [l, r]| Ok([l + r, l - r]))
+```
+
+Use `with_channels` for active sidechains and other custom routing. The stereo transform rejects those layouts even if a sidechain is silent.
 
 ## Parameters and state
 
