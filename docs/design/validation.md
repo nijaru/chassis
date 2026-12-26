@@ -199,6 +199,19 @@ The [in-process CLAP entry test](../../crates/chassis-clap/tests/host_main_only.
 
 With δ = 3 × 2⁻²⁷, the f64 input magnitudes were 0.875 + δ and the target gain was 0.5 + δ. Both perturbations survived in f64. In f32 the input magnitude was 0.875 and the coefficient rounded to 0.5 before multiplication, giving exactly 0.4375. Rounding only the product would give the next higher f32.
 
+### First stereo plug-in walkthrough
+
+On macOS arm64, the [walkthrough](../../examples/stereo-gain/README.md) built in a fresh directory against Git pin `a797b0e`. The direct dependency tree contained only the consumer and `chassis-runtime`. A second temporary project substituted the linked compressor with attack 0 ms, release 100 ms, threshold −18 dBFS and ratio 4:1. It added only `chassis-dsp` to the direct dependencies and used f64 detector arithmetic for both sample representations.
+
+A disposable C host using CLAP 1.2.6 headers loaded each packaged executable. Both advertised one stereo main port per direction, reciprocal pairing and 64-bit support. At 48 kHz, a four-frame block set gain or wet mix to 0.5 at frame 2. Both packages matched their direct references in f64 and the f32-rounded expectations for these inputs. Fresh instances restored each package's own saved control without new events. For compression, a right-channel peak at frame 0 affected wet output after two dry frames. No DAW was used.
+
+The workflow's patched validator at `b2f1d9b79b1d264a5747f46707d72b1aa40a02ef` ran 44 tests per package:
+
+- Gain: 34 passed, 9 skipped, one denormal timing warning. Three repeats on the same binary each passed 35 with 9 skipped. This does not establish a performance bound.
+- Compressor: 34 passed, 9 skipped, one failure. `process-varying-sample-rates` requested 768,000 Hz and activation rejected it under the [8–384 kHz detector contract](dynamics.md). This package did not pass validation.
+
+The [workspace host fixture](../../crates/chassis-clap/tests/host_main_only.rs) compiles the three gain sources directly. All three release tests passed, as did both workspace suites (513 default, 537 all features), formatting, all-target all-feature Clippy, cargo-deny and cargo-machete. The external packaging steps, package-level sample comparison and compressor substitution were manual checks.
+
 ## CLAP conformance
 
 The [workflow](../../.github/workflows/clap-conformance.yml) builds and packages the effect, delayed effect, instrument and MIDI processor. It validates all four packages and runs a five-second, two-worker fuzz pass on each. It also runs the direct DSP examples outside the workspace and validates a separately packaged Git consumer. A validator pass does not establish DAW behavior.

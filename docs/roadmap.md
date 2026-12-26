@@ -2,13 +2,9 @@
 
 Chassis currently provides standalone audio DSP, component execution, sequential rendering and CLAP export. [Media time](design/media-execution.md) and [standalone controls](design/component-schema.md#semantic-controls-versus-audio-topology) also work without audio processing. See the [workspace](../README.md#workspace) for available packages and the [validation record](design/validation.md) for what has been qualified.
 
-## Active milestone — effect authoring
+## Active milestone — deployment readiness
 
-Make a conventional effect simple to write without reducing what an advanced component can express. The [redesign](design/effect-authoring.md) defines five caller cases. The [current task](next-runtime-slice.md) checks the external authoring workflow. No API freeze is implied.
-
-1. **Linked DSP — complete.** The [stereo transform](design/validation.md#linked-stereo-transform) removes endpoint reconstruction from the compressor while retaining explicit views for custom routing.
-2. **Topology and float controls — complete.** Main-only schemas and their CLAP mapping no longer require manual port tables. [Static float declarations](design/authoring-api.md#parameters-and-state) reuse the same key and type for setup, automation and export. Dynamic metadata and custom layouts retain explicit paths.
-3. **Prove the developer workflow.** Provide one route from direct gain to a packaged plug-in. Repeat it outside the workspace without reading host tests. Include a stateful effect, both sample precisions, invalid setup diagnostics and state recall. Preserve standalone analysis and direct-only builds.
+The [first plug-in walkthrough](../examples/stereo-gain/README.md) completes the [authoring pass](design/effect-authoring.md): linked stereo traversal, main-only declarations and typed float controls now work in an external project. Both packaged effects matched their direct references at 48 kHz, but the compressor [failed one validator check](design/validation.md#first-stereo-plug-in-walkthrough). The [next task](next-runtime-slice.md) is to determine the supported sample-rate envelope and qualify activation at its boundaries before making wider deployment claims.
 
 ## Product readiness after authoring
 

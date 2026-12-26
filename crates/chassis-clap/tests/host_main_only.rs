@@ -2,7 +2,23 @@
 #[path = "support/host.rs"]
 mod host;
 
-use chassis_clap::{ClapAudioPort, ClapDescriptor, ClapExport, F32AndF64, SingleComponentEntry};
+// Compile the walkthrough's source files against the current workspace.
+#[path = "../../../examples/stereo-gain/gain.rs"]
+mod stereo_gain;
+mod direct {
+    use super::stereo_gain;
+    include!("../../../examples/stereo-gain/render.rs");
+
+    #[test]
+    fn walkthrough_renders_and_reopens() {
+        main().unwrap();
+    }
+}
+mod plugin {
+    use super::stereo_gain;
+    include!("../../../examples/stereo-gain/plugin.rs");
+}
+use chassis_clap::{F32AndF64, SingleComponentEntry};
 use clack_extensions::{
     audio_ports::{AudioPortFlags, AudioPortInfoBuffer, AudioPortType, PluginAudioPorts},
     state::PluginState,
@@ -10,77 +26,19 @@ use clack_extensions::{
 use clack_host::{events::event_types::ParamValueEvent, prelude::*};
 use host::Host;
 use std::{error::Error, num::NonZeroU32};
+use stereo_gain::{GAIN, Gain, GainProcessor};
 
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
     automation::{ParameterEvent, ParameterEventValue, ParameterEvents, ParameterEventsError},
-    parameters::{FloatParameter, FloatSpec, ParameterStore, ParameterStoreError},
-    process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
-    runtime::{BoundComponent, Component, Process, ProcessError, Processor},
-    schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
-    state::{StateEntry, StateLimits},
+    process::{ProcessConfig, ProcessContext, ProcessMode},
+    runtime::{BoundComponent, Process},
+    state::StateLimits,
     transport::TransportSnapshot,
 };
 
-const GAIN: FloatSpec = FloatSpec::new("gain", "Gain", 0., 1., 1.);
 const FRAMES: u32 = 4;
 const MAX_EVENTS: u32 = 1;
-
-struct Gain;
-
-impl Component for Gain {
-    type Processor = GainProcessor;
-    type ActivationError = ParameterStoreError;
-
-    fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
-        ComponentSchema::stereo_main_with_state(
-            ComponentId::new("org.nijaru.chassis.test.main-only").unwrap(),
-            StateSchemaVersion::new(1),
-            vec![GAIN.descriptor()?],
-        )
-    }
-
-    fn activate(
-        &self,
-        _: &ActivationConfig<'_>,
-        parameters: &ParameterStore,
-        _: &[StateEntry],
-    ) -> Result<GainProcessor, ParameterStoreError> {
-        Ok(GainProcessor(GAIN.resolve(parameters)?))
-    }
-}
-
-struct GainProcessor(FloatParameter);
-
-impl Processor for GainProcessor {}
-
-impl GainProcessor {
-    fn apply<S: Copy + std::ops::Mul<Output = S>>(
-        &self,
-        block: &mut ProcessBlock<'_, S>,
-        coefficient: impl Fn(f64) -> S,
-    ) -> Result<(), ProcessError> {
-        let mut gain = self.0.cursor(block)?;
-        block.try_map_stereo(|offset, frame| {
-            let amount = coefficient(gain.value_at(offset)?);
-            Ok(frame.map(|sample| sample * amount))
-        })
-    }
-}
-
-impl Process<f32> for GainProcessor {
-    fn process(&mut self, block: &mut ProcessBlock<'_, f32>) -> Result<(), ProcessError> {
-        // Gain is bounded to [0, 1]; round before multiplying.
-        #[allow(clippy::cast_possible_truncation)]
-        self.apply(block, |value| value as f32)
-    }
-}
-
-impl Process<f64> for GainProcessor {
-    fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
-        self.apply(block, std::convert::identity)
-    }
-}
 
 fn offline(events: &[ParameterEvent]) -> Result<ProcessContext<'_>, ParameterEventsError> {
     Ok(ProcessContext::new(
@@ -88,20 +46,6 @@ fn offline(events: &[ParameterEvent]) -> Result<ProcessContext<'_>, ParameterEve
         &TransportSnapshot::UNKNOWN,
         ParameterEvents::new(events, FRAMES, MAX_EVENTS)?,
     ))
-}
-
-impl ClapExport for Gain {
-    type Component = Self;
-
-    fn create_component() -> Self {
-        Self
-    }
-
-    const CLAP_DESCRIPTOR: ClapDescriptor =
-        ClapDescriptor::new("org.nijaru.chassis.test.main-only", "Main only");
-    const CLAP_AUDIO_PORTS: &'static [ClapAudioPort] = &chassis_clap::STEREO_MAIN_AUDIO_PORTS;
-    const CLAP_PARAMETER_IDS: &'static [(&'static str, u32)] = &[(GAIN.key(), 77)];
-    const CLAP_MAX_PARAMETER_EVENTS: u32 = MAX_EVENTS;
 }
 
 type Stereo<S> = [[S; 4]; 2];
@@ -185,14 +129,15 @@ where
 {
     let input = [[dry; 4], [-dry; 4]];
     let wet = dry * coefficient;
-    let entry = PluginEntry::load_from_clack::<SingleComponentEntry<Gain, F32AndF64>>(c"")?;
+    let entry =
+        PluginEntry::load_from_clack::<SingleComponentEntry<plugin::Export, F32AndF64>>(c"")?;
     let info = HostInfo::new("main-only", "", "", "")?;
     let open = || {
         PluginInstance::<Host>::new(
             |()| Host,
             |_| Host,
             &entry,
-            c"org.nijaru.chassis.test.main-only",
+            c"org.example.stereo-gain",
             &info,
         )
         .unwrap()

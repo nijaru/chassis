@@ -392,11 +392,13 @@ The heterogeneous fixtures establish that the explicit model can express these w
 
 ## Build and package a CLAP plug-in
 
-When adapting [embedded gain](../../crates/chassis-runtime/examples/embedded_gain.rs), move the component and processor into a library and make both types public. Keep the direct driver in a DSP example. The gain example implements only `Process<f64>`; the [conformance export](../../examples/clap-conformance/src/lib.rs) selects `F32AndF64`, so implement `Process<f32>` as well. Map each parameter key to a stable CLAP ID.
+Start with [your first stereo CLAP effect](../../examples/stereo-gain/README.md). It separates the single-file gain into a runtime-only component, a direct program and a CLAP export. The component adds `Process<f32>` alongside `Process<f64>` for `F32AndF64`. The export maps each parameter key to a stable CLAP ID.
 
 For a direct/export comparison, query the plug-in's audio ports before allocating buffers. The main-only gain needs no sidechain. The default sidechain-capable export advertises two stereo inputs (main and sidechain) and one stereo output. Unlike `process_stereo_in_place`, a CLAP host must supply the advertised sidechain buffers even if this effect ignores them. Supply silence for an unused sidechain. Match the sample rate, precision, starting state and event offsets, then compare the samples before and after saving and reopening each instance. A validator pass does not compare the two renders.
 
-To build the example outside the Chassis workspace, copy the [export's `src/`](../../examples/clap-conformance/src) and the [DSP crate's `dsp/src/` and `dsp/examples/`](../../examples/clap-conformance/dsp) from one commit into a separate directory. Use independent manifests instead of copying the workspace-inherited ones. Replace `<commit SHA>` with that full commit hash in both files.
+### Larger conformance example
+
+To build the trim/bypass example outside the Chassis workspace, copy the [export's `src/`](../../examples/clap-conformance/src) and the [DSP crate's `dsp/src/` and `dsp/examples/`](../../examples/clap-conformance/dsp) from one commit into a separate directory. Use independent manifests instead of copying the workspace-inherited ones. Replace `<commit SHA>` with that full commit hash in both files.
 
 `dsp/Cargo.toml`:
 
