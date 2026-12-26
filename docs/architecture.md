@@ -56,6 +56,10 @@ The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. See [plug
 
 Keep format, toolkit, device, codec, and OS concepts at their integration boundaries. Do not wrap a dependency merely to hide its name; wrap where Chassis must own stronger semantic or lifecycle guarantees.
 
+### Authoring boundary
+
+The [effect authoring redesign](design/effect-authoring.md) targets repeated declarations and buffer handling. Conventional authoring should produce the same component, schema, processor and deployment contracts as explicit authoring. Convenience must not introduce a second lifecycle or state owner. Keep signal kernels independently usable and deployment metadata outside the component. See the [authoring guide](design/authoring-api.md) for implemented APIs.
+
 ## Ownership
 
 | Owner | Authority |

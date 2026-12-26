@@ -2,6 +2,8 @@
 
 The [pre-alpha SDK baseline](sdk-baseline.md) covers direct embedding and CLAP export. `ComponentSchema`, `BoundComponent<C>` and `InstanceRuntime<P>` own the schema, bound definition and live instance respectively.
 
+This guide covers implemented APIs. The [effect authoring redesign](effect-authoring.md) describes proposed simplifications and their acceptance checks.
+
 ## Goal
 
 A normal audio component should mostly contain:
@@ -367,7 +369,7 @@ A convenience earns promotion when:
 
 Plugin/effect conveniences should be excellent, but they are facades over the neutral component/runtime model rather than the model itself.
 
-The current heterogeneous schema/runtime fixtures did not expose a need for more constructors or a richer I/O-policy language. Treat that as evidence against speculative authoring abstraction until real clients provide pressure.
+The heterogeneous fixtures establish that the explicit model can express these workloads. They do not establish that authoring them is straightforward. Compare repeated setup and routing work in the [caller sketches](effect-authoring.md#five-caller-sketches) before promoting any helper.
 
 ## Build and package a CLAP plug-in
 
