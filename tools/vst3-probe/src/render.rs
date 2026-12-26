@@ -1,16 +1,16 @@
-//! Offline stereo translation shared with the in-process tests.
+//! Stereo translation shared with the in-process tests.
 use super::{
     MAX_FRAMES,
     projection::{Error, HostQueue, Projection, Queues},
 };
-use chassis_runtime::runtime::Process;
+use chassis_runtime::{process::ProcessMode, runtime::Process};
 use std::{ops::Range, ptr::copy_nonoverlapping};
 use vst3::{
     ComRef,
     Steinberg::{
         Vst::{
             AudioBusBuffers, IParameterChangesTrait, ProcessData,
-            ProcessModes_::kOffline,
+            ProcessModes_::{kOffline, kPrefetch, kRealtime},
             SymbolicSampleSizes_::{kSample32, kSample64},
         },
         kInvalidArgument, kResultFalse, tresult,
@@ -20,6 +20,28 @@ use vst3::{
 const SLOTS: usize = MAX_FRAMES as usize;
 // The generated C++ enum has platform-dependent signedness; the SDK fields are i32.
 pub const OFFLINE: i32 = i32::from_ne_bytes(kOffline.to_ne_bytes());
+pub const REALTIME: i32 = i32::from_ne_bytes(kRealtime.to_ne_bytes());
+pub const PREFETCH: i32 = i32::from_ne_bytes(kPrefetch.to_ne_bytes());
+
+// VST3 permits realtime <-> prefetch without another setup. Only the
+// scheduling family is fixed for the activation, not the per-block mode.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ModeFamily {
+    Realtime,
+    Offline,
+}
+
+impl ModeFamily {
+    pub fn decode(raw: i32) -> Option<(Self, ProcessMode)> {
+        match raw {
+            REALTIME => Some((Self::Realtime, ProcessMode::Realtime)),
+            PREFETCH => Some((Self::Realtime, ProcessMode::BufferedRealtime)),
+            OFFLINE => Some((Self::Offline, ProcessMode::Offline)),
+            _ => None,
+        }
+    }
+}
+
 pub const F32: i32 = i32::from_ne_bytes(kSample32.to_ne_bytes());
 pub const F64: i32 = i32::from_ne_bytes(kSample64.to_ne_bytes());
 
@@ -55,12 +77,13 @@ unsafe impl Sample for f64 {
 /// pointers must have the provenance and extent claimed by the descriptor.
 /// Inputs are initialized. Outputs (including output silence flags) have
 /// exclusive write access; metadata and queue storage are disjoint from audio.
-/// Foreign methods are synchronous, do not unwind or reenter, and do not
+/// Foreign methods are synchronous, do not unwind, and must not
 /// access the caller's runtime or buffers. Numeric and overlap checks cannot
 /// establish those host obligations. No host pointer escapes the call.
 pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     projection: &mut Projection<P>,
     max: u32,
+    family: ModeFamily,
     data: *mut ProcessData,
 ) -> Result<(), tresult> {
     if !aligned(data) {
@@ -69,7 +92,8 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     // SAFETY: Initialized host descriptor for this call, copied before visiting tables.
     let data = unsafe { data.read() };
     let frames = u32::try_from(data.numSamples).map_err(|_| kInvalidArgument)?;
-    if data.processMode != OFFLINE
+    let (requested, mode) = ModeFamily::decode(data.processMode).ok_or(kInvalidArgument)?;
+    if requested != family
         || data.symbolicSampleSize != S::FORMAT
         || frames > max
         || frames > MAX_FRAMES
@@ -118,6 +142,7 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     }
     projection
         .process(
+            mode,
             queues,
             samples.each_mut().map(|channel| &mut channel[..frames]),
         )

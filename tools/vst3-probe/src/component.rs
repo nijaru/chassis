@@ -3,7 +3,7 @@ use crate::controls::{Controls, Publication};
 use crate::lane::Lane;
 use crate::{
     projection::{Projection, trim_position},
-    render::{F32, F64, OFFLINE, render},
+    render::{F32, F64, ModeFamily, render},
 };
 #[cfg(not(test))]
 use chassis_conformance_dsp::{ConformanceEffect as Definition, ConformanceProcessor};
@@ -33,6 +33,7 @@ impl Precision {
 struct Setup {
     process: ProcessConfig,
     precision: Precision,
+    family: ModeFamily,
 }
 #[derive(Clone, Copy)]
 enum Phase {
@@ -365,9 +366,9 @@ impl IAudioProcessorTrait for Effect {
         let Some(precision) = Precision::from_sdk(setup.symbolicSampleSize) else {
             return kResultFalse;
         };
-        if setup.processMode != OFFLINE {
+        let Some((family, _)) = ModeFamily::decode(setup.processMode) else {
             return kResultFalse;
-        }
+        };
         let Some(frames) = u32::try_from(setup.maxSamplesPerBlock)
             .ok()
             .filter(|n| *n <= MAX_FRAMES)
@@ -386,6 +387,7 @@ impl IAudioProcessorTrait for Effect {
             s.phase = Phase::Configured(Setup {
                 process: config,
                 precision,
+                family,
             });
             kResultOk
         })
@@ -424,13 +426,13 @@ impl IAudioProcessorTrait for Effect {
                 );
             }
             let max = config.process.max_frames().get();
-            // SAFETY: the external offline host supplies the live descriptor
+            // SAFETY: the external host supplies the live descriptor
             // tables and synchronous borrows specified by render. Dispatch by
             // negotiated precision, never by the unverified block tag.
             let result = catch_unwind(AssertUnwindSafe(|| unsafe {
                 match config.precision {
-                    Precision::Single => render::<f32, _>(&mut s.dsp, max, data),
-                    Precision::Double => render::<f64, _>(&mut s.dsp, max, data),
+                    Precision::Single => render::<f32, _>(&mut s.dsp, max, config.family, data),
+                    Precision::Double => render::<f64, _>(&mut s.dsp, max, config.family, data),
                 }
             }));
             match result {

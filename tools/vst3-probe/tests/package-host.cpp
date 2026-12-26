@@ -121,7 +121,9 @@ void checkFullBlock(IAudioProcessor& audio) {
 struct Instance {
     IComponent* component;
     IAudioProcessor* audio;
-    explicit Instance(IPluginFactory& factory, const PClassInfo& effect, int32 format = kSample64) {
+    int32 mode, format;
+    explicit Instance(IPluginFactory& factory, const PClassInfo& effect, int32 format = kSample64,
+                      int32 mode = kOffline) : mode(mode), format(format) {
         void* ptr = nullptr;
         REQUIRE(factory.createInstance(effect.cid, INLINE_UID_OF(IComponent), &ptr) == kResultOk && ptr);
         component = static_cast<IComponent*>(ptr);
@@ -146,10 +148,16 @@ struct Instance {
         REQUIRE(component->setActive(true) != kResultOk);
         REQUIRE(audio->canProcessSampleSize(format) == kResultOk);
         REQUIRE(audio->canProcessSampleSize(-1) != kResultOk);
-        ProcessSetup setup{kOffline, format, 513, 48000.0};
+        ProcessSetup setup{mode, format, 513, 48000.0};
         REQUIRE(audio->setupProcessing(setup) != kResultOk);
-        setup.maxSamplesPerBlock = 512;
+        configure(mode);
+    }
+    void configure(int32 next) {
+        ProcessSetup setup{next, format, 512, 48000.0};
         REQUIRE(audio->setupProcessing(setup) == kResultOk);
+        mode = next;
+        setup.processMode = -1;
+        REQUIRE(audio->setupProcessing(setup) != kResultOk);
     }
     void start() {
         REQUIRE(component->setActive(true) == kResultOk);
@@ -255,10 +263,12 @@ int main(int argc, char** argv) {
     REQUIRE(render<2>(*reopened.audio, nullptr, {0.25,0.25,0.25,0.25}, 0));
     reopened.stop();
     reopened.release();
-    precisionCases<float>(*factory, effect, trim.id, root, initial, *controller, bypass.id);
-    precisionCases<double>(*factory, effect, trim.id, root, initial, *controller, bypass.id);
+    for (int32 mode : {kOffline, kRealtime, kPrefetch}) {
+        precisionCases<float>(*factory, effect, trim.id, root, initial, *controller, bypass.id, mode);
+        precisionCases<double>(*factory, effect, trim.id, root, initial, *controller, bypass.id, mode);
+    }
     REQUIRE(controller->terminate() == kResultOk && controller->release() == 0);
     REQUIRE(factory->release() == 0);
     module.close();
-    std::puts("VST3 module: factory, offline stereo, automation, fresh recall and unload passed");
+    std::puts("VST3 module: factory, stereo, automation, fresh recall and unload passed");
 }

@@ -21,7 +21,7 @@ void stereoBus(AudioBusBuffers& bus, S** slots) {
 }
 
 template<typename S>
-void processBlock(IAudioProcessor& audio, const Stereo<S>& dry, const Stereo<S>& expected,
+void processBlock(const Instance& instance, const Stereo<S>& dry, const Stereo<S>& expected,
                   bool inPlace, int32 start, int32 count, IParameterChanges* changes,
                   tresult status = kResultOk) {
     REQUIRE(start >= 0 && count > 0 && count <= 16 - start);
@@ -37,7 +37,7 @@ void processBlock(IAudioProcessor& audio, const Stereo<S>& dry, const Stereo<S>&
     stereoBus(output, out);
     output.silenceFlags = 3;
     ProcessData block;
-    block.processMode = kOffline;
+    block.processMode = instance.mode;
     block.symbolicSampleSize = formatOf<S>;
     block.numSamples = count;
     block.numInputs = 2;
@@ -45,7 +45,7 @@ void processBlock(IAudioProcessor& audio, const Stereo<S>& dry, const Stereo<S>&
     block.inputs = inputs;
     block.outputs = &output;
     block.inputParameterChanges = changes;
-    REQUIRE(audio.process(block) == status);
+    REQUIRE(instance.audio->process(block) == status);
     REQUIRE(output.silenceFlags == (status == kResultOk ? 0u : 3u));
     if (!inPlace) REQUIRE(source == dry);
     for (int c = 0; c < 2; ++c) {
@@ -131,7 +131,7 @@ private:
 template<typename S>
 tresult flush(Instance& instance, IParameterChanges& changes, bool descriptors, int32 count = 0) {
     ProcessData block;
-    block.processMode = kOffline;
+    block.processMode = instance.mode;
     block.symbolicSampleSize = formatOf<S>;
     block.numSamples = count;
     block.inputParameterChanges = &changes;
@@ -151,7 +151,7 @@ tresult flush(Instance& instance, IParameterChanges& changes, bool descriptors, 
 template<typename S>
 void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID trim,
                     const std::string& root, const std::vector<std::uint8_t>& initial,
-                    IEditController& controller, ParamID bypass) {
+                    IEditController& controller, ParamID bypass, int32 mode) {
     const auto bypassed = readFile(root + "bypassed.chss");
     const auto before = readFile(root + "ramp.chss");
     const auto after = readFile(root + "held.chss");
@@ -175,7 +175,7 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
             REQUIRE(file >> segment.count >> segment.offset >> segment.endpoint);
         }
         for (bool inPlace : {false, true}) {
-            Instance instance(factory, effect, formatOf<S>);
+            Instance instance(factory, effect, formatOf<S>, mode);
             restore(instance, initial);
             instance.start();
             // Supply valid slots of the wrong negotiated type, not a mistagged union.
@@ -183,23 +183,33 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
             Stereo<Other> wrong{};
             wrong[0].fill(1);
             wrong[1].fill(-1);
-            Changes rejected(trim, 1.0);
-            processBlock(*instance.audio, wrong, wrong, inPlace, 0, 4, &rejected, kInvalidArgument);
-            processBlock(*instance.audio, dry, rounded, inPlace, 0, 16, nullptr);
+            Changes rejected(trim, 1.0, 0);
+            const int32 other = mode == kOffline ? kRealtime : kOffline;
+            ProcessSetup activeSetup{other, formatOf<S>, 512, 48000.0};
+            REQUIRE(instance.audio->setupProcessing(activeSetup) != kResultOk);
+            for (int32 invalid : {other, int32{-1}}) {
+                instance.mode = invalid;
+                processBlock(instance, dry, rounded, inPlace, 0, 4, &rejected, kInvalidArgument);
+                REQUIRE(flush<S>(instance, rejected, inPlace) == kInvalidArgument);
+                expectState(instance, initial);
+            }
+            instance.mode = mode;
+            processBlock(instance, wrong, wrong, inPlace, 0, 4, &rejected, kInvalidArgument);
+            processBlock(instance, dry, rounded, inPlace, 0, 16, nullptr);
             // Load twice while an older block owns DSP. Its output is valid,
             // but its endpoint must not replace the newer clean-mode preset.
             QueuePause pause;
             // Exercise the same rejected operations from inside the foreign
             // queue callback and from another thread while it is suspended.
             pause.reenter = [&] {
-                processBlock(*instance.audio, dry, held, !inPlace, 0, 4, nullptr, kResultFalse);
+                processBlock(instance, dry, held, !inPlace, 0, 4, nullptr, kResultFalse);
                 REQUIRE(instance.audio->setProcessing(false) == kResultFalse);
                 REQUIRE(instance.component->setActive(false) == kResultFalse);
             };
             Queue high(trim, 0.75, 0), off(bypass, 0, 0);
             Pair old(high, off, inPlace, &pause);
             std::thread worker([&] {
-                processBlock(*instance.audio, dry, held, inPlace, 0, 4, &old);
+                processBlock(instance, dry, held, inPlace, 0, 4, &old);
             });
             pause.reading.wait();
             pause.reenter();
@@ -216,34 +226,42 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
             // The next implicit ramp must use the replacement's anchor, even
             // when a rejected audio request consumes the load first.
             if (inPlace) {
-                processBlock(*instance.audio, wrong, wrong, inPlace, 0, 4, &rejected, kInvalidArgument);
+                processBlock(instance, wrong, wrong, inPlace, 0, 4, &rejected, kInvalidArgument);
                 expectState(instance, before);
             }
             int32 start = 0;
             for (const auto& segment : segments) {
+                // Realtime and prefetch can alternate without setup, even mid-ramp.
+                if (mode != kOffline) {
+                    instance.mode = instance.mode == kRealtime ? kPrefetch : kRealtime;
+                }
                 Changes changes(trim, segment.endpoint, segment.offset);
-                processBlock(*instance.audio, dry, ramped, inPlace, start, segment.count,
+                processBlock(instance, dry, ramped, inPlace, start, segment.count,
                              segment.offset < 0 ? nullptr : &changes);
                 start += segment.count;
             }
             REQUIRE(start == 16);
             instance.stop();
+            instance.configure(other);
+            instance.start();
+            processBlock(instance, dry, held, inPlace, 0, 16, nullptr);
+            instance.stop();
             Stream saved;
             REQUIRE(instance.component->getState(&saved) == kResultOk);
             REQUIRE(saved.matches(after.data(), after.size()));
             instance.release();
-            Instance fresh(factory, effect, formatOf<S>);
+            Instance fresh(factory, effect, formatOf<S>, mode);
             saved.rewind();
             REQUIRE(fresh.component->setState(&saved) == kResultOk);
             fresh.start();
-            processBlock(*fresh.audio, dry, held, inPlace, 0, 16, nullptr);
+            processBlock(fresh, dry, held, inPlace, 0, 16, nullptr);
             // Stop without any further audio or flush. Handback must carry
             // pending bypass and mode as well as trim into the next activation.
             restore(fresh, bypassed);
             fresh.stop();
             expectState(fresh, bypassed);
             fresh.start();
-            processBlock(*fresh.audio, dry, dry, inPlace, 0, 16, nullptr);
+            processBlock(fresh, dry, dry, inPlace, 0, 16, nullptr);
             fresh.stop();
             fresh.release();
         }
@@ -251,7 +269,7 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
     const auto midpoint = readFile(root + "expected.chss"); // Plain trim 0.25, bypass off.
     const auto flushed = readFile(root + "flushed.chss");
     for (bool reverse : {false, true}) {
-        Instance instance(factory, effect, formatOf<S>);
+        Instance instance(factory, effect, formatOf<S>, mode);
         restore(instance, initial);
         instance.start();
         REQUIRE(controller.setParamNormalized(bypass, 0) == kResultOk);
@@ -264,7 +282,7 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
         REQUIRE(flush<S>(instance, invalid, reverse) == kInvalidArgument);
         REQUIRE(flush<S>(instance, duplicate, reverse) == kInvalidArgument);
         REQUIRE(flush<S>(instance, delayed, reverse) == kInvalidArgument);
-        processBlock(*instance.audio, dry, dry, reverse, 0, 4, &invalid, kInvalidArgument);
+        processBlock(instance, dry, dry, reverse, 0, 4, &invalid, kInvalidArgument);
         Stream current;
         REQUIRE(instance.component->getState(&current) == kResultOk);
         REQUIRE(current.matches(flushed.data(), flushed.size()));
@@ -275,7 +293,7 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
         PausedSave previous;
         Pair first(mid, off, reverse, &previous.pause), second(end, again, reverse);
         std::thread worker([&] {
-            processBlock(*instance.audio, dry, mixed, reverse, 0, 4, &first);
+            processBlock(instance, dry, mixed, reverse, 0, 4, &first);
             previous.processed.send();
         });
         // Capture while process owns the runtime. Then suspend a second save
@@ -292,16 +310,16 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
         Stream next;
         REQUIRE(instance.component->getState(&next) == kResultOk);
         REQUIRE(next.matches(midpoint.data(), midpoint.size()));
-        processBlock(*instance.audio, dry, mixed, reverse, 4, 4, &second);
-        processBlock(*instance.audio, dry, mixed, reverse, 8, 8, nullptr);
+        processBlock(instance, dry, mixed, reverse, 4, 4, &second);
+        processBlock(instance, dry, mixed, reverse, 8, 8, nullptr);
         Stream latest;
         REQUIRE(instance.component->getState(&latest) == kResultOk);
         REQUIRE(latest.matches(bypassed.data(), bypassed.size()));
-        Instance snapshot(factory, effect, formatOf<S>);
+        Instance snapshot(factory, effect, formatOf<S>, mode);
         previous.rewind();
         REQUIRE(snapshot.component->setState(&previous) == kResultOk);
         snapshot.start();
-        processBlock(*snapshot.audio, dry, dry, reverse, 0, 16, nullptr);
+        processBlock(snapshot, dry, dry, reverse, 0, 16, nullptr);
         snapshot.stop();
         snapshot.release();
         instance.stop();
@@ -310,7 +328,7 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
         REQUIRE(saved.matches(bypassed.data(), bypassed.size()));
         instance.release();
 
-        Instance reopened(factory, effect, formatOf<S>);
+        Instance reopened(factory, effect, formatOf<S>, mode);
         saved.rewind();
         REQUIRE(reopened.component->setState(&saved) == kResultOk);
         saved.rewind();
@@ -318,22 +336,23 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
         REQUIRE(controller.getParamNormalized(bypass) == 1 && controller.getParamNormalized(trim) == 0.75);
         REQUIRE(controller.setParamNormalized(bypass, 0) == kResultOk);
         reopened.start();
-        processBlock(*reopened.audio, dry, dry, reverse, 0, 16, nullptr);
+        processBlock(reopened, dry, dry, reverse, 0, 16, nullptr);
         Changes unbypass(bypass, 0, 3);
         REQUIRE(flush<S>(reopened, unbypass, !reverse, 4) == kResultOk);
-        processBlock(*reopened.audio, dry, held, reverse, 0, 16, nullptr);
+        processBlock(reopened, dry, held, reverse, 0, 16, nullptr);
         // Flush follows the pending load. Only its addressed control wins.
         restore(reopened, initial);
         Changes enable(bypass, 1, 0);
         REQUIRE(flush<S>(reopened, enable, reverse) == kResultOk);
-        processBlock(*reopened.audio, dry, dry, reverse, 0, 16, nullptr);
+        processBlock(reopened, dry, dry, reverse, 0, 16, nullptr);
         REQUIRE(flush<S>(reopened, unbypass, !reverse, 4) == kResultOk);
         expectState(reopened, initial);
-        processBlock(*reopened.audio, dry, rounded, reverse, 0, 16, nullptr);
+        processBlock(reopened, dry, rounded, reverse, 0, 16, nullptr);
         reopened.stop();
         reopened.release();
     }
-    std::printf("VST3 %s: partitions, precision, flush, timed bypass, overlap rejection, concurrent save, active load and recall passed\n",
+    std::printf("VST3 %s %s: partitions, precision, flush, timed bypass, overlap rejection, concurrent save, active load and recall passed\n",
+                mode == kOffline ? "offline" : (mode == kRealtime ? "realtime" : "prefetch"),
                 formatOf<S> == kSample32 ? "f32" : "f64");
 }
 } // namespace

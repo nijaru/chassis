@@ -24,8 +24,9 @@ use std::{
 // partition of the module's normalized trajectory. Never cast the rendered audio.
 fn reference<S: Copy + Into<f64>>(
     bound: &BoundComponent<ConformanceEffect>,
-    path: &Path,
-    sample: impl Fn(f64) -> S,
+    mode: ProcessMode,
+    file: &mut Vec<u8>,
+    sample: &impl Fn(f64) -> S,
 ) -> Result<[Vec<u8>; 4], Box<dyn Error>>
 where
     ConformanceProcessor: Process<S>,
@@ -34,14 +35,14 @@ where
     let trim = instance.parameters().float_parameter("trim")?.index();
     let limits = StateLimits::default();
     let config = ProcessConfig::new(48000., None, NonZeroU32::new(16).unwrap(), 18)?;
-    let dry = trim::dry_stereo().map(|channel| channel.map(&sample));
+    let dry = trim::dry_stereo().map(|channel| channel.map(sample));
     let render =
         |instance: &mut chassis_runtime::runtime::InstanceRuntime<ConformanceProcessor>,
          events: &[ParameterEvent]| {
             let mut audio = dry;
             instance.process_stereo_in_place(
                 ProcessContext::new(
-                    ProcessMode::Offline,
+                    mode,
                     &TransportSnapshot::UNKNOWN,
                     ParameterEvents::new(events, 16, 18)?,
                 ),
@@ -100,7 +101,6 @@ where
     let bypassed = render(&mut instance, &mixed)?;
     instance.deactivate()?;
     let saved = instance.encode_state(limits)?;
-    let mut file = fs::File::create(path)?;
     for block in [dry, rounded, ramp, held, bypassed] {
         for channel in block {
             for value in channel {
@@ -126,6 +126,27 @@ where
     Ok([before, after, flushed, saved])
 }
 
+// This effect has no mode-dependent quality path. Share the host oracle only
+// after direct renders agree in all three modes, including their state bytes.
+fn checked_reference<S: Copy + Into<f64>>(
+    bound: &BoundComponent<ConformanceEffect>,
+    path: &Path,
+    sample: impl Fn(f64) -> S,
+) -> Result<[Vec<u8>; 4], Box<dyn Error>>
+where
+    ConformanceProcessor: Process<S>,
+{
+    let mut offline = Vec::new();
+    let states = reference(bound, ProcessMode::Offline, &mut offline, &sample)?;
+    for mode in [ProcessMode::Realtime, ProcessMode::BufferedRealtime] {
+        let mut output = Vec::new();
+        assert_eq!(reference(bound, mode, &mut output, &sample)?, states);
+        assert_eq!(output, offline);
+    }
+    fs::write(path, offline)?;
+    Ok(states)
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let destination = PathBuf::from(env::args_os().nth(1).ok_or("missing reference directory")?);
     let bound = BoundComponent::new(ConformanceEffect::new(2))?;
@@ -133,8 +154,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         clippy::cast_possible_truncation,
         reason = "convert dry input before processing"
     )]
-    let single = reference(&bound, &destination.join("single.txt"), |x| x as f32)?;
-    let double = reference(
+    let single = checked_reference(&bound, &destination.join("single.txt"), |x| x as f32)?;
+    let double = checked_reference(
         &bound,
         &destination.join("double.txt"),
         std::convert::identity,

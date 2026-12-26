@@ -1,4 +1,4 @@
-//! Offline-only VST3 module for the isolated native host, not an SDK adapter.
+//! Experimental VST3 module for the isolated native host, not an SDK adapter.
 //! Host obligations: live COM owners throughout calls, valid SDK pointer extents,
 //! disjoint out slots, synchronous non-throwing callbacks, and no calls after exit.
 #![allow(non_snake_case, clippy::wildcard_imports)]
@@ -105,7 +105,7 @@ impl IPluginFactoryTrait for Factory {
     }
     unsafe fn getClassInfo(&self, index: i32, info: *mut PClassInfo) -> tresult {
         let (cid, category, name) = match index {
-            0 => (EFFECT, "Audio Module Class", "Chassis Offline Trim"),
+            0 => (EFFECT, "Audio Module Class", "Chassis Trim"),
             1 => (
                 CONTROLLER,
                 "Component Controller Class",

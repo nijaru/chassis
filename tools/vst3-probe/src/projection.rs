@@ -1,4 +1,4 @@
-//! Continuous trim and stepped bypass for the offline stereo fixture.
+//! Continuous trim and stepped bypass for the stereo fixture.
 
 use chassis_runtime::{
     audio::{AudioPortIndex, MAIN_INPUT, MAIN_OUTPUT},
@@ -188,6 +188,7 @@ impl<P: Processor> Projection<P> {
 
     pub fn process<S>(
         &mut self,
+        mode: ProcessMode,
         queues: Queues<'_>,
         [left, right]: [&mut [S]; 2],
     ) -> Result<(), Error>
@@ -252,11 +253,7 @@ impl<P: Processor> Projection<P> {
             .map_err(|_| Error::AudioShape)
         };
         let mut channels = [channel(0, left)?, channel(1, right)?];
-        let context = ProcessContext::new(
-            ProcessMode::Offline,
-            &TransportSnapshot::UNKNOWN,
-            event_view,
-        );
+        let context = ProcessContext::new(mode, &TransportSnapshot::UNKNOWN, event_view);
         self.runtime
             .process(frames, context, &mut channels)
             .map_err(Error::Runtime)?;

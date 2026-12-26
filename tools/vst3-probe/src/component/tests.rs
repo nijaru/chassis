@@ -1,6 +1,10 @@
 //! The package's real COM implementation, with a drop witness around its DSP.
 use super::*;
-use crate::heap::COUNTS;
+use crate::{
+    heap::COUNTS,
+    render::{OFFLINE, PREFETCH, REALTIME},
+};
+use chassis_runtime::process::ProcessMode;
 use chassis_runtime::{
     parameters::ParameterStore,
     process::{ActivationConfig, ProcessBlock},
@@ -17,6 +21,7 @@ enum Fault {
     Panic,
 }
 thread_local! {
+    static OBSERVED: Cell<Option<ProcessMode>> = const { Cell::new(None) };
     static FAULT: Cell<Fault> = const { Cell::new(Fault::None) };
     static PROCESSORS: Cell<usize> = const { Cell::new(0) };
     static PAYLOADS: Cell<usize> = const { Cell::new(0) };
@@ -63,6 +68,7 @@ where
     chassis_conformance_dsp::ConformanceProcessor: Process<S>,
 {
     fn process(&mut self, block: &mut ProcessBlock<'_, S>) -> Result<(), ProcessError> {
+        OBSERVED.set(Some(block.mode()));
         self.0.process(block)?;
         match FAULT.replace(Fault::None) {
             Fault::None => Ok(()),
@@ -99,7 +105,7 @@ impl IParameterChangesTrait for Changes {
     }
 }
 
-fn block(audio: &vst3::ComRef<'_, IAudioProcessor>, fault: Fault) {
+fn block(audio: &vst3::ComRef<'_, IAudioProcessor>, fault: Fault, mode: i32) {
     let frames = i32::try_from(MAX_FRAMES).unwrap();
     let changes = ComWrapper::new(Changes([
         ComWrapper::new(crate::queue::Queue::new(
@@ -124,7 +130,7 @@ fn block(audio: &vst3::ComRef<'_, IAudioProcessor>, fault: Fault) {
     inputs[0].silenceFlags = 0;
     let mut output = bus(&mut main);
     let mut data = ProcessData {
-        processMode: OFFLINE,
+        processMode: mode,
         symbolicSampleSize: F64,
         numSamples: frames,
         numInputs: 2,
@@ -147,6 +153,13 @@ fn block(audio: &vst3::ComRef<'_, IAudioProcessor>, fault: Fault) {
         // Panic machinery itself can allocate. Only check containment here.
         Fault::Panic => assert_eq!(process(), kInternalError),
     }
+    let expected_mode = match mode {
+        REALTIME => ProcessMode::Realtime,
+        PREFETCH => ProcessMode::BufferedRealtime,
+        OFFLINE => ProcessMode::Offline,
+        _ => unreachable!(),
+    };
+    assert_eq!(OBSERVED.take(), Some(expected_mode));
     if fault != Fault::None {
         assert_eq!(measured(process), kResultFalse);
     }
@@ -177,18 +190,19 @@ fn block(audio: &vst3::ComRef<'_, IAudioProcessor>, fault: Fault) {
             measured(|| unsafe { audio.process(&raw mut data) }),
             kResultOk
         );
+        assert_eq!(OBSERVED.take(), None);
         for queue in &changes.0 {
             assert_eq!(queue.reads.get(), 2 * MAX_FRAMES as usize);
         }
     }
 }
 
-fn configured() -> ComWrapper<Effect> {
+fn configured(mode: i32) -> ComWrapper<Effect> {
     let owner = ComWrapper::new(Effect::new());
     let component = owner.as_com_ref::<IComponent>().unwrap();
     let audio = owner.as_com_ref::<IAudioProcessor>().unwrap();
     let mut setup = ProcessSetup {
-        processMode: OFFLINE,
+        processMode: mode,
         symbolicSampleSize: F64,
         maxSamplesPerBlock: 512,
         sampleRate: 48_000.0,
@@ -203,7 +217,13 @@ fn configured() -> ComWrapper<Effect> {
 
 #[test]
 fn stop_retains_normal_and_failed_processors_until_control_deactivation() {
-    let owner = configured();
+    for mode in [OFFLINE, REALTIME, PREFETCH] {
+        lifecycle(mode);
+    }
+}
+
+fn lifecycle(mode: i32) {
+    let owner = configured(mode);
     let component = owner.as_com_ref::<IComponent>().unwrap();
     for fault in [Fault::None, Fault::Return, Fault::Panic, Fault::None] {
         let before = (PROCESSORS.get(), PAYLOADS.get());
@@ -215,7 +235,14 @@ fn stop_retains_normal_and_failed_processors_until_control_deactivation() {
                 // SAFETY: the parent retains the object and waits for stop.
                 unsafe {
                     assert_eq!(measured(|| audio.setProcessing(1)), kResultOk);
-                    block(&audio, fault);
+                    if fault == Fault::None && mode != OFFLINE {
+                        block(
+                            &audio,
+                            fault,
+                            if mode == REALTIME { PREFETCH } else { REALTIME },
+                        );
+                    }
+                    block(&audio, fault, mode);
                     assert_eq!(measured(|| audio.setProcessing(0)), kResultOk);
                     if fault != Fault::None {
                         assert_eq!(measured(|| audio.setProcessing(1)), kResultFalse);
@@ -239,7 +266,7 @@ fn stop_retains_normal_and_failed_processors_until_control_deactivation() {
 
 #[test]
 fn last_control_reference_reclaims_abandoned_activation() {
-    let owner = configured();
+    let owner = configured(REALTIME);
     let component = owner.as_com_ref::<IComponent>().unwrap();
     // SAFETY: configured, with the owning wrapper retained by this thread.
     assert_eq!(unsafe { component.setActive(1) }, kResultOk);
@@ -248,7 +275,7 @@ fn last_control_reference_reclaims_abandoned_activation() {
             let audio = owner.as_com_ref::<IAudioProcessor>().unwrap();
             // SAFETY: no conflicting calls; parent keeps the owner alive.
             assert_eq!(unsafe { audio.setProcessing(1) }, kResultOk);
-            block(&audio, Fault::Panic);
+            block(&audio, Fault::Panic, REALTIME);
             assert_eq!((PROCESSORS.get(), PAYLOADS.get()), (0, 0));
         });
     });

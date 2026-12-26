@@ -35,7 +35,7 @@ use chassis_conformance_dsp::{ConformanceEffect, ConformanceProcessor};
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
     parameters::{ParameterStore, ParameterValue},
-    process::{ActivationConfig, ProcessBlock, ProcessConfig},
+    process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessMode},
     runtime::{BoundComponent, Component, InstanceProcessError, Process, ProcessError, Processor},
     schema::{ComponentSchema, ComponentSchemaError},
     state::{StateEntry, StateLimits},
@@ -167,6 +167,7 @@ fn check_trajectory(knots: &[(usize, f64)], expected_gain: impl Fn(usize) -> f64
             let queue = ComWrapper::new(Queue::new(host_points(block.clone(), knots)));
             probe
                 .process(
+                    ProcessMode::Offline,
                     queues(&queue).unwrap(),
                     audio.each_mut().map(|c| &mut c[block.clone()]),
                 )
@@ -300,7 +301,11 @@ fn maximum_point_budget_includes_the_synthesized_anchor_without_heap_traffic() {
     borrowed.insert(borrow(&bypass)).unwrap();
     let mut samples = [[1.0; MAX_FRAMES as usize]; 2];
     COUNTS.set(Some((0, 0)));
-    let result = probe.process(borrowed, samples.each_mut().map(|c| &mut c[..]));
+    let result = probe.process(
+        ProcessMode::Offline,
+        borrowed,
+        samples.each_mut().map(|c| &mut c[..]),
+    );
     let counts = COUNTS.replace(None);
     result.unwrap();
     assert_eq!(counts, Some((0, 0)));
@@ -373,8 +378,11 @@ fn malformed_and_unseeded_queues_are_rejected_before_dsp() {
     for (queue, error, reads) in cases {
         let queue = ComWrapper::new(queue);
         assert_eq!(
-            queues(&queue)
-                .and_then(|input| probe.process(input, audio.each_mut().map(|c| &mut c[..]))),
+            queues(&queue).and_then(|input| probe.process(
+                ProcessMode::Offline,
+                input,
+                audio.each_mut().map(|c| &mut c[..])
+            )),
             Err(error)
         );
         assert_eq!(queue.reads.get(), reads);
@@ -385,6 +393,7 @@ fn malformed_and_unseeded_queues_are_rejected_before_dsp() {
     let queue = ComWrapper::new(Queue::new(vec![(0, 0.5)]));
     probe
         .process(
+            ProcessMode::Offline,
             queues(&queue).unwrap(),
             audio.each_mut().map(|c| &mut c[..]),
         )
@@ -465,6 +474,7 @@ fn dsp_failure_reaches_the_caller_without_committing_the_failed_queue() {
     let first = ComWrapper::new(Queue::new(vec![(3, 0.5)]));
     probe
         .process(
+            ProcessMode::Offline,
             queues(&first).unwrap(),
             audio.each_mut().map(|c| &mut c[..]),
         )
@@ -473,6 +483,7 @@ fn dsp_failure_reaches_the_caller_without_committing_the_failed_queue() {
     let second = ComWrapper::new(Queue::new(vec![(3, 0.75)]));
     assert_eq!(
         probe.process(
+            ProcessMode::Offline,
             queues(&second).unwrap(),
             audio.each_mut().map(|c| &mut c[..])
         ),
@@ -497,7 +508,11 @@ fn dsp_failure_reaches_the_caller_without_committing_the_failed_queue() {
         Some(0.5_f64.to_bits())
     );
     assert_eq!(
-        probe.process(Queues::default(), audio.each_mut().map(|c| &mut c[..])),
+        probe.process(
+            ProcessMode::Offline,
+            Queues::default(),
+            audio.each_mut().map(|c| &mut c[..])
+        ),
         Err(Error::Runtime(InstanceProcessError::ActivationFailed))
     );
     probe.runtime.deactivate().unwrap();
