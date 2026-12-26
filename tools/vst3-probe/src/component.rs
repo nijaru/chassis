@@ -1,15 +1,13 @@
 use super::*;
+use crate::controls::{Controls, Publication};
 use crate::{
     projection::{Projection, trim_position},
     render::{F32, F64, OFFLINE, render},
 };
 use chassis_conformance_dsp::ConformanceProcessor;
+use chassis_runtime::runtime::InstanceRuntime;
 use chassis_runtime::{audio::DEFAULT_EFFECT_CONFIGURATION, process::ProcessConfig};
-use chassis_runtime::{parameters::ParameterValue, runtime::InstanceRuntime};
-use std::{
-    num::NonZeroU32,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::num::NonZeroU32;
 
 #[derive(Clone, Copy)]
 enum Precision {
@@ -45,32 +43,31 @@ impl Phase {
     }
 }
 struct Instance {
-    bound: BoundComponent<ConformanceEffect>,
     dsp: Projection<ConformanceProcessor>,
     phase: Phase,
     main: [bool; 2],
 }
-// Only trim and bypass change during activation. The control side retains
-// the other admitted values (including mode) in a never-activated runtime.
+// The unexposed mode stays on the control side. The fixed processor never
+// reads it and the default component policy rejects all custom payloads.
 type Export = InstanceRuntime<ConformanceProcessor>;
 pub(super) struct Effect {
+    bound: BoundComponent<ConformanceEffect>,
+    controls: Controls,
     instance: Exclusive<Instance>,
     active_export: Exclusive<Option<Export>>,
-    completed: AtomicU64,
+    publication: Publication,
 }
 
-// Bit 62 is clear for every binary64 trim in [0, 1], including -0.
-// Publish both plain values without rounding, retries or shared owners.
-const BYPASS: u64 = 1 << 62;
 impl Effect {
     pub(super) fn new() -> Self {
         let bound = BoundComponent::new(ConformanceEffect::new(2)).expect("fixed schema");
         let dsp = Projection::new(bound.instantiate());
         Self {
             active_export: Exclusive(Mutex::new(None)),
-            completed: AtomicU64::new(0),
+            controls: dsp.controls,
+            bound,
+            publication: Publication::default(),
             instance: Exclusive(Mutex::new(Instance {
-                bound,
                 dsp,
                 phase: Phase::New,
                 main: [true; 2],
@@ -89,21 +86,6 @@ impl Effect {
         })
     }
 
-    fn publish(&self, dsp: &Projection<ConformanceProcessor>) {
-        let params = dsp.runtime.parameters();
-        let Some(ParameterValue::Float(trim)) = params.get_index(dsp.trim) else {
-            unreachable!("bound trim")
-        };
-        let Some(ParameterValue::Boolean(bypass)) = params.get_index(dsp.bypass) else {
-            unreachable!("bound bypass")
-        };
-        assert_eq!(trim.to_bits() & BYPASS, 0);
-        self.completed.store(
-            trim.to_bits() | if *bypass { BYPASS } else { 0 },
-            Ordering::Release,
-        );
-    }
-
     fn save(&self, export: Option<&mut Export>) -> Result<Vec<u8>, tresult> {
         let limits = StateLimits::default();
         let Some(export) = export else {
@@ -117,20 +99,7 @@ impl Effect {
                 .encode_state(limits)
                 .map_err(|_| kResultFalse);
         };
-        let word = self.completed.load(Ordering::Acquire);
-        let params = export.parameters();
-        let trim = params.float_parameter("trim").expect("bound trim").index();
-        let bypass = params
-            .boolean_parameter("bypass")
-            .expect("bound bypass")
-            .index();
-        let mut values = export.parameters_mut();
-        values
-            .set_index(trim, ParameterValue::Float(f64::from_bits(word & !BYPASS)))
-            .expect("published trim");
-        values
-            .set_index(bypass, ParameterValue::Boolean(word & BYPASS != 0))
-            .expect("published bypass");
+        self.controls.apply(export, self.publication.latest());
         export.encode_state(limits).map_err(|_| kResultFalse)
     }
 }
@@ -227,22 +196,23 @@ impl IComponentTrait for Effect {
                         let Some(anchor) = trim_position(s.dsp.runtime.parameters()) else {
                             return kResultFalse;
                         };
-                        let mut export = s.bound.instantiate();
+                        let mut export = self.bound.instantiate();
                         let Ok(document) = s.dsp.runtime.state_document() else {
                             return kResultFalse;
                         };
-                        if export.apply_state(&s.bound, &document).is_err() {
+                        if export.apply_state(&self.bound, &document).is_err() {
                             return kResultFalse;
                         }
                         if s.dsp
                             .runtime
-                            .activate(&s.bound, config.process, DEFAULT_EFFECT_CONFIGURATION)
+                            .activate(&self.bound, config.process, DEFAULT_EFFECT_CONFIGURATION)
                             .is_err()
                         {
                             return kResultFalse;
                         }
                         s.dsp.restore_anchor = Some(anchor);
-                        self.publish(&s.dsp);
+                        self.publication
+                            .activate(self.controls.read(s.dsp.runtime.parameters()));
                         *slot = Some(export);
                         Phase::Active(config)
                     }
@@ -250,7 +220,19 @@ impl IComponentTrait for Effect {
                         if s.dsp.runtime.deactivate().is_err() {
                             return kResultFalse;
                         }
-                        *slot = None;
+                        // Stopped handback. Preserve normalized provenance
+                        // unless a load is still pending.
+                        let (latest, pending) = self.publication.begin();
+                        if pending {
+                            self.controls.apply(&mut s.dsp.runtime, latest);
+                        }
+                        let export = slot.take().expect("active export");
+                        let mode = export.parameters().get("mode").expect("fixed mode").clone();
+                        s.dsp
+                            .runtime
+                            .parameters_mut()
+                            .set("mode", mode)
+                            .expect("admitted mode");
                         Phase::Configured(config)
                     }
                     _ => return kResultFalse,
@@ -260,27 +242,36 @@ impl IComponentTrait for Effect {
         })
     }
     unsafe fn setState(&self, raw: *mut IBStream) -> tresult {
-        self.inactive_call(|s| {
-            if !s.phase.inactive() {
-                return kResultFalse;
-            }
+        self.active_export.call(|slot| {
             let limits = StateLimits::default();
-            // SAFETY: host lends a live stream only for this state call.
-            let bytes = match unsafe { StateStream::borrow(&raw) }
-                .and_then(|stream| stream.read_state(limits.max_total_bytes))
-            {
-                Ok(bytes) => bytes,
-                Err(status) => return status,
+            let load = |runtime: &mut Export| {
+                // SAFETY: the host lends this stream for the synchronous call.
+                let bytes =
+                    unsafe { StateStream::borrow(&raw) }?.read_state(limits.max_total_bytes)?;
+                runtime
+                    .apply_state_bytes(&self.bound, &bytes, limits)
+                    .map_err(|_| kInvalidArgument)
             };
-            if s.dsp
-                .runtime
-                .apply_state_bytes(&s.bound, &bytes, limits)
-                .is_err()
-            {
-                return kInvalidArgument;
+            if let Some(export) = slot {
+                if let Err(status) = load(export) {
+                    return status;
+                }
+                // All foreign reads and admission precede the commit. The
+                // control gate keeps saves paired with this preset's mode.
+                self.publication
+                    .replace(self.controls.read(export.parameters()));
+                return kResultOk;
             }
-            s.dsp.restore_anchor = None;
-            kResultOk
+            self.instance.call(|s| {
+                if !s.phase.inactive() {
+                    return kResultFalse;
+                }
+                if let Err(status) = load(&mut s.dsp.runtime) {
+                    return status;
+                }
+                s.dsp.restore_anchor = None;
+                kResultOk
+            })
         })
     }
     unsafe fn getState(&self, raw: *mut IBStream) -> tresult {
@@ -397,6 +388,19 @@ impl IAudioProcessorTrait for Effect {
             if s.dsp.runtime.check_processing().is_err() {
                 return kResultFalse;
             }
+            // A load belongs to this boundary even if host input is later
+            // rejected. Keep its plain bits and reseed the first implicit ramp.
+            let (start, pending) = self.publication.begin();
+            if pending {
+                self.controls.apply(&mut s.dsp.runtime, start);
+                s.dsp.restore_anchor = Some(
+                    s.dsp
+                        .runtime
+                        .parameters()
+                        .normalized_value(self.controls.trim)
+                        .expect("fixed mapping"),
+                );
+            }
             let max = config.process.max_frames().get();
             // SAFETY: the external offline host supplies the live descriptor
             // tables and synchronous borrows specified by render. Dispatch by
@@ -410,7 +414,8 @@ impl IAudioProcessorTrait for Effect {
             if let Err(status) = result {
                 return status;
             }
-            self.publish(&s.dsp);
+            self.publication
+                .finish(start, self.controls.read(s.dsp.runtime.parameters()));
             kResultOk
         })
     }

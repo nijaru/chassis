@@ -9,6 +9,8 @@ mod processor;
 mod processor_cases;
 const MAX_FRAMES: u32 = 8;
 const INPUT_BUSES: i32 = 1;
+#[path = "../src/controls.rs"]
+mod controls;
 #[path = "../src/projection.rs"]
 mod projection;
 #[path = "../src/render.rs"]
@@ -321,6 +323,38 @@ fn multiple_slopes_adjacent_jump_carried_anchor_and_empty_hold() {
         },
         8.0 * f64::EPSILON,
     );
+}
+
+#[test]
+fn active_replacement_preserves_plain_bits_without_callback_heap_traffic() {
+    let bound = BoundComponent::new(ConformanceEffect::new(1)).unwrap();
+    let mut probe = activate(&bound, true);
+    let mut preset = bound.instantiate();
+    preset
+        .parameters_mut()
+        .set(
+            "trim",
+            chassis_runtime::parameters::ParameterValue::Float(0.3),
+        )
+        .unwrap();
+    let controls = probe.controls;
+    let publication = controls::Publication::default();
+    publication.replace(controls.read(preset.parameters()));
+    COUNTS.set(Some((0, 0)));
+    let (start, pending) = publication.begin();
+    controls.apply(&mut probe.runtime, start);
+    let anchor = probe
+        .runtime
+        .parameters()
+        .normalized_value(controls.trim)
+        .unwrap();
+    publication.finish(start, controls.read(probe.runtime.parameters()));
+    let counts = COUNTS.replace(None);
+    assert!(pending);
+    assert_eq!(counts, Some((0, 0)));
+    assert_eq!(anchor.to_bits(), 0.3_f64.sqrt().to_bits());
+    assert_eq!(publication.latest().trim().to_bits(), 0.3_f64.to_bits());
+    probe.runtime.deactivate().unwrap();
 }
 
 #[test]

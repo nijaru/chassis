@@ -5,6 +5,7 @@
 
 mod component;
 mod controller;
+mod controls;
 mod projection;
 mod render;
 mod state_stream;

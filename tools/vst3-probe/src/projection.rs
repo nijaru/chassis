@@ -4,7 +4,6 @@ use chassis_runtime::{
     audio::{AudioPortIndex, MAIN_INPUT, MAIN_OUTPUT},
     automation::{ParameterEvent, ParameterEventValue, ParameterEvents},
     buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
-    parameters::ParameterIndex,
     process::{ProcessContext, ProcessMode},
     runtime::{InstanceProcessError, InstanceRuntime, Process, Processor},
     transport::TransportSnapshot,
@@ -17,7 +16,7 @@ use vst3::{
     },
 };
 
-use super::MAX_FRAMES;
+use super::{MAX_FRAMES, controls::Controls};
 pub const TRIM_ID: ParamID = 7002;
 pub const BYPASS_ID: ParamID = 7003;
 pub const MAX_EVENTS: u32 = 2 * MAX_FRAMES;
@@ -134,8 +133,7 @@ pub struct Projection<P: Processor> {
     pub runtime: InstanceRuntime<P>,
     // A newly agreed host position after restore, not preceding DSP history.
     pub restore_anchor: Option<f64>,
-    pub(super) trim: ParameterIndex,
-    pub(super) bypass: ParameterIndex,
+    pub(super) controls: Controls,
     events: Vec<ParameterEvent>,
     input: AudioPortIndex,
     output: AudioPortIndex,
@@ -144,23 +142,13 @@ pub struct Projection<P: Processor> {
 impl<P: Processor> Projection<P> {
     pub fn new(runtime: InstanceRuntime<P>) -> Self {
         // Setup for the known trim/bypass fixture and its exact stereo layout.
-        let trim = runtime
-            .parameters()
-            .float_parameter("trim")
-            .unwrap()
-            .index();
-        let bypass = runtime
-            .parameters()
-            .boolean_parameter("bypass")
-            .unwrap()
-            .index();
+        let controls = Controls::bind(runtime.parameters());
         let input = runtime.schema().audio_port_index(&MAIN_INPUT).unwrap();
         let output = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
         Self {
             runtime,
             restore_anchor: None,
-            trim,
-            bypass,
+            controls,
             events: Vec::with_capacity(MAX_EVENTS as usize),
             input,
             output,
@@ -183,13 +171,16 @@ impl<P: Processor> Projection<P> {
         let mut parameters = self.runtime.parameters_mut();
         if let Some(value) = trim {
             parameters
-                .set_normalized_index(self.trim, value)
+                .set_normalized_index(self.controls.trim, value)
                 .map_err(|_| Error::InvalidPoint)?;
             self.restore_anchor = None;
         }
         if let Some(value) = bypass {
             parameters
-                .set_event_value(self.bypass, ParameterEventValue::Boolean(bypass_on(value)))
+                .set_event_value(
+                    self.controls.bypass,
+                    ParameterEventValue::Boolean(bypass_on(value)),
+                )
                 .expect("bound Boolean slot");
         }
         Ok(())
@@ -213,7 +204,7 @@ impl<P: Processor> Projection<P> {
             let anchor = self
                 .runtime
                 .parameters()
-                .normalized_coordinate(self.trim)
+                .normalized_coordinate(self.controls.trim)
                 .map_err(|_| Error::WrongParameter)?
                 .or(self.restore_anchor);
             queue.visit(frames, |offset, value| {
@@ -222,12 +213,12 @@ impl<P: Processor> Projection<P> {
                     // zero was absent, so synthesis stays inside the frame cap.
                     let anchor = anchor.ok_or(Error::MissingAnchor)?;
                     let zero = anchor + (value - anchor) / f64::from(offset + 1);
-                    events.push(ParameterEvent::normalized_set(0, self.trim, zero));
+                    events.push(ParameterEvent::normalized_set(0, self.controls.trim, zero));
                 }
                 events.push(if events.is_empty() {
-                    ParameterEvent::normalized_set(offset, self.trim, value)
+                    ParameterEvent::normalized_set(offset, self.controls.trim, value)
                 } else {
-                    ParameterEvent::normalized_linear(offset, self.trim, value)
+                    ParameterEvent::normalized_linear(offset, self.controls.trim, value)
                 });
                 Ok(())
             })?;
@@ -237,7 +228,7 @@ impl<P: Processor> Projection<P> {
             queue.visit(frames, |offset, value| {
                 events.push(ParameterEvent::set(
                     offset,
-                    self.bypass,
+                    self.controls.bypass,
                     ParameterEventValue::Boolean(bypass_on(value)),
                 ));
                 Ok(())
@@ -245,7 +236,8 @@ impl<P: Processor> Projection<P> {
             // Each queue has unique offsets. The secondary key makes matching
             // offsets deterministic regardless of the host's queue order.
             if has_trim {
-                events.sort_unstable_by_key(|e| (e.offset(), e.parameter() == self.bypass));
+                events
+                    .sort_unstable_by_key(|e| (e.offset(), e.parameter() == self.controls.bypass));
             }
         }
         let event_view =

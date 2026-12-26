@@ -67,6 +67,12 @@ void restore(Instance& instance, const std::vector<std::uint8_t>& bytes) {
     REQUIRE(instance.component->setState(&stream) == kResultOk);
 }
 
+void expectState(Instance& instance, const std::vector<std::uint8_t>& expected) {
+    Stream saved;
+    REQUIRE(instance.component->getState(&saved) == kResultOk);
+    REQUIRE(saved.matches(expected.data(), expected.size()));
+}
+
 // Only the host waits. A timeout fails the test rather than hanging CI.
 struct Signal {
     std::promise<void> event;
@@ -77,9 +83,12 @@ struct Signal {
     }
 };
 
+struct QueuePause { Signal reading, resume; };
+
 class PausedSave final : public Stream {
 public:
-    Signal reading, writing, processed;
+    QueuePause pause;
+    Signal processed;
 private:
     bool first = true;
     tresult PLUGIN_API write(void* buffer, int32 size, int32* count) override {
@@ -87,7 +96,7 @@ private:
         if (first) {
             first = false;
             REQUIRE(*count > 0 && *count < size);
-            writing.send();
+            pause.resume.send();
             processed.wait();
         }
         return status;
@@ -96,7 +105,7 @@ private:
 
 class Pair final : public Loan<IParameterChanges> {
 public:
-    Pair(Queue& trim, Queue& bypass, bool reverse, PausedSave* pause = nullptr)
+    Pair(Queue& trim, Queue& bypass, bool reverse, QueuePause* pause = nullptr)
         : queues{&trim, &bypass}, pause(pause) {
         if (reverse) std::swap(queues[0], queues[1]);
     }
@@ -105,13 +114,13 @@ private:
     IParamValueQueue* PLUGIN_API getParameterData(int32 index) override {
         if (pause && index == 1) {
             pause->reading.send();
-            pause->writing.wait();
+            pause->resume.wait();
         }
         return index >= 0 && index < 2 ? queues[index] : nullptr;
     }
     IParamValueQueue* PLUGIN_API addParameterData(const ParamID&, int32&) override { return nullptr; }
     Queue* queues[2];
-    PausedSave* pause;
+    QueuePause* pause;
 };
 
 template<typename S>
@@ -138,6 +147,7 @@ template<typename S>
 void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID trim,
                     const std::string& root, const std::vector<std::uint8_t>& initial,
                     IEditController& controller, ParamID bypass) {
+    const auto bypassed = readFile(root + "bypassed.chss");
     const auto before = readFile(root + "ramp.chss");
     const auto after = readFile(root + "held.chss");
     std::ifstream file(root + (formatOf<S> == kSample32 ? "single.txt" : "double.txt"));
@@ -171,9 +181,31 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
             Changes rejected(trim, 1.0);
             processBlock(*instance.audio, wrong, wrong, inPlace, 0, 4, &rejected, kInvalidArgument);
             processBlock(*instance.audio, dry, rounded, inPlace, 0, 16, nullptr);
-            instance.stop();
+            // Load twice while an older block owns DSP. Its output is valid,
+            // but its endpoint must not replace the newer clean-mode preset.
+            QueuePause pause;
+            Queue high(trim, 0.75, 0), off(bypass, 0, 0);
+            Pair old(high, off, inPlace, &pause);
+            std::thread worker([&] {
+                processBlock(*instance.audio, dry, held, inPlace, 0, 4, &old);
+            });
+            pause.reading.wait();
+            restore(instance, bypassed);
+            expectState(instance, bypassed);
             restore(instance, before);
-            instance.start();
+            Stream truncated;
+            REQUIRE(truncated.load(initial.data(), initial.size() - 1));
+            REQUIRE(instance.component->setState(&truncated) != kResultOk);
+            expectState(instance, before);
+            pause.resume.send();
+            worker.join();
+            expectState(instance, before);
+            // The next implicit ramp must use the replacement's anchor, even
+            // when a rejected audio request consumes the load first.
+            if (inPlace) {
+                processBlock(*instance.audio, wrong, wrong, inPlace, 0, 4, &rejected, kInvalidArgument);
+                expectState(instance, before);
+            }
             int32 start = 0;
             for (const auto& segment : segments) {
                 Changes changes(trim, segment.endpoint, segment.offset);
@@ -192,13 +224,19 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
             REQUIRE(fresh.component->setState(&saved) == kResultOk);
             fresh.start();
             processBlock(*fresh.audio, dry, held, inPlace, 0, 16, nullptr);
+            // Stop without any further audio or flush. Handback must carry
+            // pending bypass and mode as well as trim into the next activation.
+            restore(fresh, bypassed);
+            fresh.stop();
+            expectState(fresh, bypassed);
+            fresh.start();
+            processBlock(*fresh.audio, dry, dry, inPlace, 0, 16, nullptr);
             fresh.stop();
             fresh.release();
         }
     }
     const auto midpoint = readFile(root + "expected.chss"); // Plain trim 0.25, bypass off.
     const auto flushed = readFile(root + "flushed.chss");
-    const auto bypassed = readFile(root + "bypassed.chss");
     for (bool reverse : {false, true}) {
         Instance instance(factory, effect, formatOf<S>);
         restore(instance, initial);
@@ -222,15 +260,14 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
         // must reach 0.75 even though the last eleven frames sound dry.
         Queue mid(trim, 0.5, 3), off(bypass, 0, 3), end(trim, 0.75, 3), again(bypass, 1, 1);
         PausedSave previous;
-        Pair first(mid, off, reverse, &previous), second(end, again, reverse);
+        Pair first(mid, off, reverse, &previous.pause), second(end, again, reverse);
         std::thread worker([&] {
             processBlock(*instance.audio, dry, mixed, reverse, 0, 4, &first);
             previous.processed.send();
         });
         // Capture while process owns the runtime. Then suspend a second save
         // after a short write until audio has changed both controls.
-        previous.reading.wait();
-        REQUIRE(instance.component->setState(&current) == kResultFalse);
+        previous.pause.reading.wait();
         ReentrantStream nested(instance.component);
         REQUIRE(instance.component->getState(&nested) == kResultOk && nested.checked);
         Stream during;
@@ -272,10 +309,18 @@ void precisionCases(IPluginFactory& factory, const PClassInfo& effect, ParamID t
         Changes unbypass(bypass, 0, 3);
         REQUIRE(flush<S>(reopened, unbypass, !reverse, 4) == kResultOk);
         processBlock(*reopened.audio, dry, held, reverse, 0, 16, nullptr);
+        // Flush follows the pending load. Only its addressed control wins.
+        restore(reopened, initial);
+        Changes enable(bypass, 1, 0);
+        REQUIRE(flush<S>(reopened, enable, reverse) == kResultOk);
+        processBlock(*reopened.audio, dry, dry, reverse, 0, 16, nullptr);
+        REQUIRE(flush<S>(reopened, unbypass, !reverse, 4) == kResultOk);
+        expectState(reopened, initial);
+        processBlock(*reopened.audio, dry, rounded, reverse, 0, 16, nullptr);
         reopened.stop();
         reopened.release();
     }
-    std::printf("VST3 %s: partitions, precision, flush, timed bypass, concurrent save and recall passed\n",
+    std::printf("VST3 %s: partitions, precision, flush, timed bypass, concurrent save, active load and recall passed\n",
                 formatOf<S> == kSample32 ? "f32" : "f64");
 }
 } // namespace

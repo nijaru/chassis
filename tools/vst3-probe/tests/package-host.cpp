@@ -222,7 +222,7 @@ int main(int argc, char** argv) {
     // Disabled auxiliary buses still require a descriptor and a slot array.
     REQUIRE(render<1>(*a.audio, nullptr, {1,1,1,1}, 0, kInvalidArgument));
     saved.rewind();
-    REQUIRE(b.component->setState(&saved) == kResultFalse);
+    REQUIRE(a.component->setState(&saved) == kResultOk);
     // A bypass-only block must not discard the restored trim ramp anchor.
     Changes bypassOnly(bypass.id, 0.0, 0);
     REQUIRE(render<2>(*a.audio, &bypassOnly, {0.3,0.3,0.3,0.3}, 0));
