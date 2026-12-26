@@ -1,8 +1,8 @@
-//! One continuous VST3 parameter projected into a bounded stereo runtime block.
+//! Continuous trim and stepped bypass for the offline stereo fixture.
 
 use chassis_runtime::{
     audio::{AudioPortIndex, MAIN_INPUT, MAIN_OUTPUT},
-    automation::{ParameterEvent, ParameterEvents},
+    automation::{ParameterEvent, ParameterEventValue, ParameterEvents},
     buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
     parameters::ParameterIndex,
     process::{ProcessContext, ProcessMode},
@@ -19,6 +19,35 @@ use vst3::{
 
 use super::MAX_FRAMES;
 pub const TRIM_ID: ParamID = 7002;
+pub const BYPASS_ID: ParamID = 7003;
+pub const MAX_EVENTS: u32 = 2 * MAX_FRAMES;
+
+// Match the runtime's Boolean normalization for controller, flush and audio.
+pub fn bypass_on(normalized: f64) -> bool {
+    normalized >= 0.5
+}
+
+#[derive(Default)]
+pub struct Queues<'a> {
+    trim: Option<HostQueue<'a>>,
+    bypass: Option<HostQueue<'a>>,
+}
+
+impl<'a> Queues<'a> {
+    pub fn insert(&mut self, queue: HostQueue<'a>) -> Result<(), Error> {
+        // SAFETY: the caller lends the queue for this block.
+        let slot = match unsafe { queue.0.getParameterId() } {
+            TRIM_ID => &mut self.trim,
+            BYPASS_ID => &mut self.bypass,
+            _ => return Err(Error::WrongParameter),
+        };
+        if slot.is_some() {
+            return Err(Error::WrongParameter);
+        }
+        *slot = Some(queue);
+        Ok(())
+    }
+}
 
 #[cfg_attr(all(test, not(feature = "native-host")), allow(dead_code))]
 pub(super) fn trim_position(store: &chassis_runtime::parameters::ParameterStore) -> Option<f64> {
@@ -66,49 +95,38 @@ impl<'a> HostQueue<'a> {
         Ok((offset, value))
     }
 
-    fn project(
+    fn visit(
         &self,
-        frames: u32,
-        trim: ParameterIndex,
-        anchor: Option<f64>,
-        events: &mut [ParameterEvent; MAX_FRAMES as usize],
-    ) -> Result<usize, Error> {
-        // SAFETY: The host borrow promises the read method is callable here.
-        if unsafe { self.0.getParameterId() } != TRIM_ID {
-            return Err(Error::WrongParameter);
-        }
+        offsets: u32,
+        mut point: impl FnMut(u32, f64) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         // SAFETY: The host borrow promises the read method is callable here.
         let count = unsafe { self.0.getPointCount() };
-        if u32::try_from(count).ok().is_none_or(|count| count > frames) {
+        if u32::try_from(count)
+            .ok()
+            .is_none_or(|count| count > offsets)
+        {
             return Err(Error::PointCount);
         }
-        let mut len = 0;
         let mut previous = None;
         for index in 0..count {
-            let (offset, value) = self.read(index, frames)?;
-            if let Some(previous) = previous {
-                if offset <= previous {
-                    return Err(Error::InvalidPoint);
-                }
-            } else if offset != 0 {
-                // The VST3 source starts this segment at -1, not at 0.
-                // Insert its sample-zero value in the *source* domain.
-                let anchor = anchor.ok_or(Error::MissingAnchor)?;
-                let zero = anchor + (value - anchor) / f64::from(offset + 1);
-                events[len] = ParameterEvent::normalized_set(0, trim, zero);
-                len += 1;
+            let (offset, value) = self.read(index, offsets)?;
+            if previous.is_some_and(|prior| offset <= prior) {
+                return Err(Error::InvalidPoint);
             }
-            // Strict offsets in 0..frames bound the total to `frames` even
-            // after inserting one point: offset zero was absent in that case.
-            events[len] = if len == 0 {
-                ParameterEvent::normalized_set(offset, trim, value)
-            } else {
-                ParameterEvent::normalized_linear(offset, trim, value)
-            };
-            len += 1;
+            point(offset, value)?;
             previous = Some(offset);
         }
-        Ok(len)
+        Ok(())
+    }
+
+    fn endpoint(&self, offsets: u32) -> Result<Option<f64>, Error> {
+        let mut last = None;
+        self.visit(offsets, |_, value| {
+            last = Some(value);
+            Ok(())
+        })?;
+        Ok(last)
     }
 }
 
@@ -117,6 +135,8 @@ pub struct Projection<P: Processor> {
     // A newly agreed host position after restore, not preceding DSP history.
     pub restore_anchor: Option<f64>,
     trim: ParameterIndex,
+    bypass: ParameterIndex,
+    events: Vec<ParameterEvent>,
     input: AudioPortIndex,
     output: AudioPortIndex,
 }
@@ -129,20 +149,55 @@ impl<P: Processor> Projection<P> {
             .float_parameter("trim")
             .unwrap()
             .index();
+        let bypass = runtime
+            .parameters()
+            .boolean_parameter("bypass")
+            .unwrap()
+            .index();
         let input = runtime.schema().audio_port_index(&MAIN_INPUT).unwrap();
         let output = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
         Self {
             runtime,
             restore_anchor: None,
             trim,
+            bypass,
+            events: Vec::with_capacity(MAX_EVENTS as usize),
             input,
             output,
         }
     }
 
+    pub fn flush(&mut self, queues: Queues<'_>, frames: u32) -> Result<(), Error> {
+        // A zero-frame flush admits only offset zero. There is no DSP frame.
+        let offsets = frames.max(1);
+        let endpoint = |queue: Option<HostQueue<'_>>| {
+            queue
+                .map(|q| q.endpoint(offsets))
+                .transpose()
+                .map(Option::flatten)
+        };
+        let trim = endpoint(queues.trim)?;
+        let bypass = endpoint(queues.bypass)?;
+        // Complete every foreign read before changing either control. Trim is
+        // the sole fallible mapping. The Boolean slot was resolved at binding.
+        let mut parameters = self.runtime.parameters_mut();
+        if let Some(value) = trim {
+            parameters
+                .set_normalized_index(self.trim, value)
+                .map_err(|_| Error::InvalidPoint)?;
+            self.restore_anchor = None;
+        }
+        if let Some(value) = bypass {
+            parameters
+                .set_event_value(self.bypass, ParameterEventValue::Boolean(bypass_on(value)))
+                .expect("bound Boolean slot");
+        }
+        Ok(())
+    }
+
     pub fn process<S>(
         &mut self,
-        queue: Option<HostQueue<'_>>,
+        queues: Queues<'_>,
         [left, right]: [&mut [S]; 2],
     ) -> Result<(), Error>
     where
@@ -152,20 +207,49 @@ impl<P: Processor> Projection<P> {
         if frames == 0 || frames > MAX_FRAMES || left.len() != right.len() {
             return Err(Error::AudioShape);
         }
-        let mut events = [ParameterEvent::normalized_set(0, self.trim, 0.0); MAX_FRAMES as usize];
-        let len = if let Some(queue) = queue {
+        let events = &mut self.events;
+        events.clear();
+        if let Some(queue) = queues.trim {
             let anchor = self
                 .runtime
                 .parameters()
                 .normalized_coordinate(self.trim)
                 .map_err(|_| Error::WrongParameter)?
                 .or(self.restore_anchor);
-            queue.project(frames, self.trim, anchor, &mut events)?
-        } else {
-            0
-        };
-        let event_view = ParameterEvents::new(&events[..len], frames, MAX_FRAMES)
-            .map_err(|_| Error::InvalidPoint)?;
+            queue.visit(frames, |offset, value| {
+                if events.is_empty() && offset != 0 {
+                    // Interpolate from sample -1 in the source domain. Offset
+                    // zero was absent, so synthesis stays inside the frame cap.
+                    let anchor = anchor.ok_or(Error::MissingAnchor)?;
+                    let zero = anchor + (value - anchor) / f64::from(offset + 1);
+                    events.push(ParameterEvent::normalized_set(0, self.trim, zero));
+                }
+                events.push(if events.is_empty() {
+                    ParameterEvent::normalized_set(offset, self.trim, value)
+                } else {
+                    ParameterEvent::normalized_linear(offset, self.trim, value)
+                });
+                Ok(())
+            })?;
+        }
+        let has_trim = !events.is_empty();
+        if let Some(queue) = queues.bypass {
+            queue.visit(frames, |offset, value| {
+                events.push(ParameterEvent::set(
+                    offset,
+                    self.bypass,
+                    ParameterEventValue::Boolean(bypass_on(value)),
+                ));
+                Ok(())
+            })?;
+            // Each queue has unique offsets. The secondary key makes matching
+            // offsets deterministic regardless of the host's queue order.
+            if has_trim {
+                events.sort_unstable_by_key(|e| (e.offset(), e.parameter() == self.bypass));
+            }
+        }
+        let event_view =
+            ParameterEvents::new(events, frames, MAX_EVENTS).map_err(|_| Error::InvalidPoint)?;
         let channel = |index, samples| {
             ChannelBuffer::in_place(
                 InputEndpoint::new(self.input, index),
@@ -184,7 +268,7 @@ impl<P: Processor> Projection<P> {
         self.runtime
             .process(frames, context, &mut channels)
             .map_err(Error::Runtime)?;
-        if len != 0 {
+        if has_trim {
             // Successful automation publishes its own exact source coordinate.
             self.restore_anchor = None;
         }

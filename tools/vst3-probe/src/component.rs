@@ -281,7 +281,7 @@ impl IAudioProcessorTrait for Effect {
             if !s.phase.inactive() {
                 return kResultFalse;
             }
-            let Ok(config) = ProcessConfig::new(setup.sampleRate, None, frames, frames.get())
+            let Ok(config) = ProcessConfig::new(setup.sampleRate, None, frames, 2 * frames.get())
             else {
                 return kInvalidArgument;
             };

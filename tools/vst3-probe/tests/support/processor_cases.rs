@@ -126,6 +126,58 @@ fn with_block(
 }
 
 #[test]
+fn flush_commits_only_the_last_point_without_invoking_dsp() {
+    let fixture = configured(FailSecond(ConformanceEffect::new(1), Fault::Return), 4);
+    let audio: ComRef<'_, IAudioProcessor> = fixture.as_com_ref().unwrap();
+    let changes = Changes::one(vec![(0, 0.25), (3, 0.5)]);
+    let flush = || {
+        with_block(
+            4,
+            [null_mut(); 2],
+            [null_mut(); 2],
+            Some(&changes),
+            |data| {
+                data.numInputs = 0;
+                data.numOutputs = 0;
+                data.inputs = null_mut();
+                data.outputs = null_mut();
+                // SAFETY: no bus descriptors are requested and changes remains live.
+                unsafe { audio.process(data) }
+            },
+        )
+    };
+    assert_eq!(flush(), (kNotInitialized, 3));
+    assert_eq!(changes.requests.get(), 0);
+    // SAFETY: the fixture stays alive and all lifecycle calls are serialized.
+    assert_eq!(unsafe { audio.setProcessing(1) }, kResultOk);
+    COUNTS.set(Some((0, 0)));
+    let status = flush();
+    let counts = COUNTS.replace(None);
+    assert_eq!(status, (kResultOk, 3));
+    assert_eq!(counts, Some((0, 0)));
+
+    // The second DSP invocation fails. Only the first real audio block may succeed.
+    let mut samples = [[1.0; 4]; 2];
+    for expected in [(kResultOk, 0), (kResultFalse, 3)] {
+        let slots = samples.each_mut().map(|lane| lane.as_mut_ptr());
+        let result = with_block(4, slots, slots, None, |data| {
+            // SAFETY: two initialized, disjoint lanes with exact in-place pairing.
+            unsafe { audio.process(data) }
+        });
+        assert_eq!(result, expected);
+        assert_eq!(
+            samples.map(|c| c.map(f64::to_bits)),
+            [[0.25_f64.to_bits(); 4]; 2]
+        );
+    }
+    assert_eq!(flush(), (kResultFalse, 3));
+    assert_eq!(changes.requests.get(), 1);
+    // SAFETY: stop processing before reclaiming the failed processor.
+    assert_eq!(unsafe { audio.setProcessing(0) }, kResultOk);
+    fixture.deactivate();
+}
+
+#[test]
 fn processor_vtable_matches_shared_reference_with_disjoint_and_exact_in_place_audio() {
     let bound = BoundComponent::new(ConformanceEffect::new(1)).unwrap();
     let dry = dry_stereo();
@@ -318,7 +370,7 @@ fn invalid_aliases_and_parameter_lists_are_rejected_before_touching_output() {
             (kInvalidArgument, 3)
         );
         assert_eq!(changes.requests.get(), 0);
-        for (count, requests) in [(-1, 0), (2, 0), (1, 1)] {
+        for (count, requests) in [(-1, 0), (3, 0), (2, 1), (1, 1)] {
             let malformed = ComWrapper::new(Changes {
                 count,
                 queue: None,

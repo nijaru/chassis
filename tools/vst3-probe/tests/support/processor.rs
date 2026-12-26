@@ -199,7 +199,7 @@ where
         else {
             return kInvalidArgument;
         };
-        let Ok(config) = ProcessConfig::new(setup.sampleRate, None, max, max.get()) else {
+        let Ok(config) = ProcessConfig::new(setup.sampleRate, None, max, 2 * max.get()) else {
             return kInvalidArgument;
         };
         let Ok(mut state) = self.state.try_borrow_mut() else {

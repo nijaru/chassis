@@ -26,14 +26,14 @@ fn reference<S: Copy + Into<f64>>(
     bound: &BoundComponent<ConformanceEffect>,
     path: &Path,
     sample: impl Fn(f64) -> S,
-) -> Result<(Vec<u8>, Vec<u8>), Box<dyn Error>>
+) -> Result<[Vec<u8>; 4], Box<dyn Error>>
 where
     ConformanceProcessor: Process<S>,
 {
     let mut instance = bound.instantiate();
     let trim = instance.parameters().float_parameter("trim")?.index();
     let limits = StateLimits::default();
-    let config = ProcessConfig::new(48000., None, NonZeroU32::new(16).unwrap(), 16)?;
+    let config = ProcessConfig::new(48000., None, NonZeroU32::new(16).unwrap(), 18)?;
     let dry = trim::dry_stereo().map(|channel| channel.map(&sample));
     let render =
         |instance: &mut chassis_runtime::runtime::InstanceRuntime<ConformanceProcessor>,
@@ -43,7 +43,7 @@ where
                 ProcessContext::new(
                     ProcessMode::Offline,
                     &TransportSnapshot::UNKNOWN,
-                    ParameterEvents::new(events, 16, 16)?,
+                    ParameterEvents::new(events, 16, 18)?,
                 ),
                 &mut audio,
             )?;
@@ -70,8 +70,33 @@ where
     let ramp = render(&mut instance, &events)?;
     let held = render(&mut instance, &[])?;
     instance.deactivate()?;
+    let after = instance.encode_state(limits)?;
+
+    // Model the flush as direct control writes, then use one block of plain
+    // steps as the oracle for the host's two independently ordered queues.
+    let bypass = instance.parameters().boolean_parameter("bypass")?.index();
+    instance.activate(bound, config, DEFAULT_EFFECT_CONFIGURATION)?;
+    instance
+        .parameters_mut()
+        .set_normalized_index(trim, trim::INITIAL_COORDINATE)?;
+    instance
+        .parameters_mut()
+        .set_event_value(bypass, ParameterEventValue::Boolean(true))?;
+    let flushed = instance.encode_state(limits)?;
+    let mut mixed = events.to_vec();
+    for (at, on) in [(3, false), (5, true)] {
+        mixed.push(ParameterEvent::set(
+            at,
+            bypass,
+            ParameterEventValue::Boolean(on),
+        ));
+    }
+    mixed.sort_by_key(|event| event.offset());
+    let bypassed = render(&mut instance, &mixed)?;
+    instance.deactivate()?;
+    let saved = instance.encode_state(limits)?;
     let mut file = fs::File::create(path)?;
-    for block in [dry, rounded, ramp, held] {
+    for block in [dry, rounded, ramp, held, bypassed] {
         for channel in block {
             for value in channel {
                 write!(file, "{} ", value.into())?;
@@ -93,7 +118,7 @@ where
         }
         assert_eq!(start, 16);
     }
-    Ok((before, instance.encode_state(limits)?))
+    Ok([before, after, flushed, saved])
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -110,8 +135,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         std::convert::identity,
     )?;
     assert_eq!(single, double);
-    fs::write(destination.join("ramp.chss"), double.0)?;
-    fs::write(destination.join("held.chss"), double.1)?;
+    for (name, bytes) in ["ramp.chss", "held.chss", "flushed.chss", "bypassed.chss"]
+        .into_iter()
+        .zip(double)
+    {
+        fs::write(destination.join(name), bytes)?;
+    }
 
     let mut instance = bound.instantiate();
     let trim = instance.parameters().float_parameter("trim")?.index();

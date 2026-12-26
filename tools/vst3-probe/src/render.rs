@@ -1,7 +1,7 @@
 //! Offline stereo translation shared with the in-process tests.
 use super::{
     MAX_FRAMES,
-    projection::{Error, HostQueue, Projection},
+    projection::{Error, HostQueue, Projection, Queues},
 };
 use chassis_runtime::runtime::Process;
 use std::{ops::Range, ptr::copy_nonoverlapping};
@@ -68,18 +68,35 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     }
     // SAFETY: Initialized host descriptor for this call, copied before visiting tables.
     let data = unsafe { data.read() };
-    let frames = usize::try_from(data.numSamples).map_err(|_| kInvalidArgument)?;
+    let frames = u32::try_from(data.numSamples).map_err(|_| kInvalidArgument)?;
     if data.processMode != OFFLINE
         || data.symbolicSampleSize != S::FORMAT
-        || frames == 0
-        || frames > max as usize
-        || frames > SLOTS
-        || data.numInputs != super::INPUT_BUSES
-        || data.numOutputs != 1
+        || frames > max
+        || frames > MAX_FRAMES
         || !data.inputEvents.is_null()
     {
         return Err(kInvalidArgument);
     }
+    // Hosts may omit both tables or supply the full topology with zero
+    // channels on every bus. Reject partial shapes; do not follow any slots.
+    let omitted = (data.numInputs, data.numOutputs) == (0, 0);
+    if !omitted && (data.numInputs, data.numOutputs) != (super::INPUT_BUSES, 1) {
+        return Err(kInvalidArgument);
+    }
+    // SAFETY: the full tables have the validated extents if present.
+    if omitted
+        || unsafe { zero_channels(data.inputs, data.numInputs)? && zero_channels(data.outputs, 1)? }
+    {
+        // SAFETY: only synchronous parameter objects are borrowed, no audio.
+        let queues = unsafe { host_queues(&data)? };
+        return projection
+            .flush(queues, frames)
+            .map_err(|_| kInvalidArgument);
+    }
+    if frames == 0 {
+        return Err(kInvalidArgument);
+    }
+    let frames = frames as usize;
     // SAFETY: The first entry of each validated table is the stereo main bus;
     // the host provides the live descriptor and slot extents for that shape.
     let (inputs, outputs) = unsafe { (slots::<S>(data.inputs)?, slots::<S>(data.outputs)?) };
@@ -90,7 +107,7 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     }
     validate_aliases(inputs, outputs, frames)?;
     // SAFETY: Live callable VST3 objects with stable queue data for this block.
-    let queue = unsafe { host_queue(&data)? };
+    let queues = unsafe { host_queues(&data)? };
     // Two bounded copies avoid constructing Rust references into foreign audio.
     // Publish neither output samples nor output metadata until DSP succeeds.
     let mut samples = [[S::default(); SLOTS]; 2];
@@ -101,7 +118,7 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     }
     projection
         .process(
-            queue,
+            queues,
             samples.each_mut().map(|channel| &mut channel[..frames]),
         )
         .map_err(|error| {
@@ -181,10 +198,24 @@ fn validate_aliases<S>(
     Ok(())
 }
 
-unsafe fn host_queue(data: &ProcessData) -> Result<Option<HostQueue<'_>>, tresult> {
+unsafe fn zero_channels(buses: *mut AudioBusBuffers, count: i32) -> Result<bool, tresult> {
+    if !aligned(buses) {
+        return Err(kInvalidArgument);
+    }
+    for index in 0..usize::try_from(count).map_err(|_| kInvalidArgument)? {
+        // SAFETY: the host supplies the validated number of descriptors.
+        if unsafe { (&raw const (*buses.add(index)).numChannels).read() } != 0 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+unsafe fn host_queues(data: &ProcessData) -> Result<Queues<'_>, tresult> {
+    let mut result = Queues::default();
     let changes = data.inputParameterChanges;
     if changes.is_null() {
-        return Ok(None);
+        return Ok(result);
     }
     if !aligned(changes) {
         return Err(kInvalidArgument);
@@ -192,19 +223,19 @@ unsafe fn host_queue(data: &ProcessData) -> Result<Option<HostQueue<'_>>, tresul
     // SAFETY: The host lends a live vtable and object for this call only.
     let changes = unsafe { ComRef::from_raw_unchecked(changes) };
     // SAFETY: Read calls are legal synchronously on this thread.
-    match unsafe { changes.getParameterCount() } {
-        0 => Ok(None),
-        1 => {
-            // SAFETY: Queue 0 exists according to the list; verify its returned pointer shape.
-            let queue = unsafe { changes.getParameterData(0) };
-            if !aligned(queue) {
-                return Err(kInvalidArgument);
-            }
-            // SAFETY: The queue owner keeps it live until this process call ends.
-            Ok(Some(unsafe {
-                HostQueue::borrow(ComRef::from_raw_unchecked(queue))
-            }))
-        }
-        _ => Err(kInvalidArgument),
+    let count = unsafe { changes.getParameterCount() };
+    if !(0..=2).contains(&count) {
+        return Err(kInvalidArgument);
     }
+    for index in 0..count {
+        // SAFETY: The index is inside the host's declared list.
+        let queue = unsafe { changes.getParameterData(index) };
+        if !aligned(queue) {
+            return Err(kInvalidArgument);
+        }
+        // SAFETY: the host keeps each queue stable until process returns.
+        let queue = unsafe { HostQueue::borrow(ComRef::from_raw_unchecked(queue)) };
+        result.insert(queue).map_err(|_| kInvalidArgument)?;
+    }
+    Ok(result)
 }

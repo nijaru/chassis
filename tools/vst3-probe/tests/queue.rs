@@ -39,7 +39,7 @@ use chassis_runtime::{
     schema::{ComponentSchema, ComponentSchemaError},
     state::{StateEntry, StateLimits},
 };
-use projection::{Error, HostQueue, Projection, TRIM_ID};
+use projection::{BYPASS_ID, Error, HostQueue, Projection, Queues, TRIM_ID};
 use trim_reference::{INITIAL_COORDINATE, INITIAL_GAIN, PARTITIONS, RAMP_END, dry_stereo, gain};
 use vst3::{
     Class, ComWrapper,
@@ -144,6 +144,12 @@ fn borrow(queue: &ComWrapper<Queue>) -> HostQueue<'_> {
     unsafe { HostQueue::borrow(queue.as_com_ref().unwrap()) }
 }
 
+fn queues(queue: &ComWrapper<Queue>) -> Result<Queues<'_>, Error> {
+    let mut queues = Queues::default();
+    queues.insert(borrow(queue))?;
+    Ok(queues)
+}
+
 fn limits() -> StateLimits {
     StateLimits::default()
 }
@@ -186,7 +192,7 @@ where
         48_000.0,
         None,
         NonZeroU32::new(MAX_FRAMES).unwrap(),
-        MAX_FRAMES,
+        projection::MAX_EVENTS,
     )
     .unwrap();
     instance
@@ -241,7 +247,7 @@ fn check_trajectory(knots: &[(usize, f64)], expected_gain: impl Fn(usize) -> f64
             let queue = ComWrapper::new(Queue::new(host_points(block.clone(), knots)));
             probe
                 .process(
-                    Some(borrow(&queue)),
+                    queues(&queue).unwrap(),
                     audio.each_mut().map(|c| &mut c[block.clone()]),
                 )
                 .unwrap();
@@ -330,15 +336,31 @@ fn maximum_point_budget_includes_the_synthesized_anchor_without_heap_traffic() {
         })
         .collect();
     let queue = ComWrapper::new(Queue::new(points));
-    let borrowed = borrow(&queue);
+    let bypass = ComWrapper::new(Queue {
+        id: BYPASS_ID,
+        ..Queue::new(
+            (0..MAX_FRAMES)
+                .map(|i| (i32::try_from(i).unwrap(), f64::from(i % 2)))
+                .collect(),
+        )
+    });
+    let mut borrowed = queues(&queue).unwrap();
+    borrowed.insert(borrow(&bypass)).unwrap();
     let mut samples = [[1.0; MAX_FRAMES as usize]; 2];
     COUNTS.set(Some((0, 0)));
-    let result = probe.process(Some(borrowed), samples.each_mut().map(|c| &mut c[..]));
+    let result = probe.process(borrowed, samples.each_mut().map(|c| &mut c[..]));
     let counts = COUNTS.replace(None);
     result.unwrap();
     assert_eq!(counts, Some((0, 0)));
     assert_eq!(queue.reads.get(), MAX_FRAMES as usize - 1);
-    let expected = std::array::from_fn(|frame| gain(frame).to_bits());
+    assert_eq!(bypass.reads.get(), MAX_FRAMES as usize);
+    let expected = std::array::from_fn(|frame| {
+        if frame % 2 == 0 {
+            gain(frame).to_bits()
+        } else {
+            1f64.to_bits()
+        }
+    });
     assert_eq!(
         samples.map(|channel| channel.map(f64::to_bits)),
         [expected; 2]
@@ -373,7 +395,7 @@ fn malformed_and_unseeded_queues_are_rejected_before_dsp() {
         ),
         (
             Queue {
-                id: TRIM_ID + 1,
+                id: BYPASS_ID + 1,
                 ..Queue::new(vec![])
             },
             Error::WrongParameter,
@@ -399,7 +421,8 @@ fn malformed_and_unseeded_queues_are_rejected_before_dsp() {
     for (queue, error, reads) in cases {
         let queue = ComWrapper::new(queue);
         assert_eq!(
-            probe.process(Some(borrow(&queue)), audio.each_mut().map(|c| &mut c[..])),
+            queues(&queue)
+                .and_then(|input| probe.process(input, audio.each_mut().map(|c| &mut c[..]))),
             Err(error)
         );
         assert_eq!(queue.reads.get(), reads);
@@ -409,7 +432,10 @@ fn malformed_and_unseeded_queues_are_rejected_before_dsp() {
     // An explicit offset-zero source value can reseed after a CHSS load.
     let queue = ComWrapper::new(Queue::new(vec![(0, 0.5)]));
     probe
-        .process(Some(borrow(&queue)), audio.each_mut().map(|c| &mut c[..]))
+        .process(
+            queues(&queue).unwrap(),
+            audio.each_mut().map(|c| &mut c[..]),
+        )
         .unwrap();
     assert_eq!(
         audio.map(|c| c.map(f64::to_bits)),
@@ -486,12 +512,18 @@ fn dsp_failure_reaches_the_caller_without_committing_the_failed_queue() {
     let mut audio = [[1.0; 4]; 2];
     let first = ComWrapper::new(Queue::new(vec![(3, 0.5)]));
     probe
-        .process(Some(borrow(&first)), audio.each_mut().map(|c| &mut c[..]))
+        .process(
+            queues(&first).unwrap(),
+            audio.each_mut().map(|c| &mut c[..]),
+        )
         .unwrap();
     let committed = probe.runtime.encode_state(limits()).unwrap();
     let second = ComWrapper::new(Queue::new(vec![(3, 0.75)]));
     assert_eq!(
-        probe.process(Some(borrow(&second)), audio.each_mut().map(|c| &mut c[..])),
+        probe.process(
+            queues(&second).unwrap(),
+            audio.each_mut().map(|c| &mut c[..])
+        ),
         Err(Error::Runtime(InstanceProcessError::Processor(
             ProcessError::Message("injected DSP failure")
         )))
@@ -513,7 +545,7 @@ fn dsp_failure_reaches_the_caller_without_committing_the_failed_queue() {
         Some(0.5_f64.to_bits())
     );
     assert_eq!(
-        probe.process(None, audio.each_mut().map(|c| &mut c[..])),
+        probe.process(Queues::default(), audio.each_mut().map(|c| &mut c[..])),
         Err(Error::Runtime(InstanceProcessError::ActivationFailed))
     );
     probe.runtime.deactivate().unwrap();

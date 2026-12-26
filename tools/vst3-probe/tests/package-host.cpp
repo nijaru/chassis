@@ -197,13 +197,19 @@ int main(int argc, char** argv) {
     REQUIRE(factory->createInstance(controllerID, INLINE_UID_OF(IEditController), &ptr) == kResultOk && ptr);
     auto* controller = static_cast<IEditController*>(ptr);
     REQUIRE(controller->initialize(factory) == kResultOk);
-    ParameterInfo trim{};
-    REQUIRE(controller->getParameterCount() == 1 && controller->getParameterInfo(0, trim) == kResultOk);
+    ParameterInfo trim{}, bypass{};
+    REQUIRE(controller->getParameterCount() == 2 && controller->getParameterInfo(0, trim) == kResultOk);
+    REQUIRE(controller->getParameterInfo(1, bypass) == kResultOk && bypass.id != trim.id);
+    REQUIRE(bypass.stepCount == 1 && (bypass.flags & ParameterInfo::kIsBypass));
+    REQUIRE((bypass.flags & ParameterInfo::kCanAutomate) && bypass.defaultNormalizedValue == 0.0);
+    REQUIRE(controller->setParamNormalized(bypass.id, 0.5) == kResultOk);
+    REQUIRE(controller->getParamNormalized(bypass.id) == 1.0);
     Stream saved;
     REQUIRE(saved.load(initial.data(), initial.size()));
     REQUIRE(a.component->setState(&saved) == kResultOk);
     saved.rewind();
     REQUIRE(controller->setComponentState(&saved) == kResultOk);
+    REQUIRE(controller->getParamNormalized(bypass.id) == 0.0);
     const double position = controller->getParamNormalized(trim.id);
     REQUIRE(position == std::sqrt(0.3) && position * position != 0.3);
     REQUIRE(controller->plainParamToNormalized(trim.id, 0.3) == position);
@@ -217,7 +223,9 @@ int main(int argc, char** argv) {
     REQUIRE(render<1>(*a.audio, nullptr, {1,1,1,1}, 0, kInvalidArgument));
     saved.rewind();
     REQUIRE(b.component->setState(&saved) == kResultFalse);
-    REQUIRE(render<2>(*a.audio, nullptr, {0.3,0.3,0.3,0.3}, 0));
+    // A bypass-only block must not discard the restored trim ramp anchor.
+    Changes bypassOnly(bypass.id, 0.0, 0);
+    REQUIRE(render<2>(*a.audio, &bypassOnly, {0.3,0.3,0.3,0.3}, 0));
     Stream preserved;
     REQUIRE(a.component->getState(&preserved) == kResultOk && preserved.matches(initial.data(), initial.size()));
     Changes bad(trim.id, 1.1);
@@ -247,9 +255,9 @@ int main(int argc, char** argv) {
     REQUIRE(render<2>(*reopened.audio, nullptr, {0.25,0.25,0.25,0.25}, 0));
     reopened.stop();
     reopened.release();
+    precisionCases<float>(*factory, effect, trim.id, root, initial, *controller, bypass.id);
+    precisionCases<double>(*factory, effect, trim.id, root, initial, *controller, bypass.id);
     REQUIRE(controller->terminate() == kResultOk && controller->release() == 0);
-    precisionCases<float>(*factory, effect, trim.id, root, initial);
-    precisionCases<double>(*factory, effect, trim.id, root, initial);
     REQUIRE(factory->release() == 0);
     module.close();
     std::puts("VST3 module: factory, offline stereo, automation, fresh recall and unload passed");

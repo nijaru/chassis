@@ -1,22 +1,37 @@
 use super::*;
-use crate::projection::{TRIM_ID, trim_position};
-use chassis_runtime::parameters::{ParameterDescriptor, ParameterValue};
+use crate::projection::{BYPASS_ID, TRIM_ID, bypass_on, trim_position};
+use chassis_runtime::parameters::{ParameterDescriptor, ParameterStore, ParameterValue};
+use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::{kCanAutomate, kIsBypass};
+
+#[derive(Clone, Copy)]
+struct Positions {
+    trim: f64,
+    bypass: bool,
+}
+impl Positions {
+    fn from_store(store: &ParameterStore) -> Option<Self> {
+        Some(Self {
+            trim: trim_position(store)?,
+            bypass: store.boolean_parameter("bypass").ok()?.value(store).ok()?,
+        })
+    }
+}
 
 struct Presentation {
-    position: f64,
+    positions: Positions,
     initialized: bool,
 }
 pub(super) struct Controller {
     bound: BoundComponent<ConformanceEffect>,
     trim: ParameterDescriptor,
-    default_position: f64,
+    defaults: Positions,
     presentation: Exclusive<Presentation>,
 }
 impl Controller {
     pub(super) fn new() -> Self {
         let bound = BoundComponent::new(ConformanceEffect::new(2)).expect("fixed schema");
         let parameters = bound.defaults().parameters();
-        let position = trim_position(parameters).expect("fixed trim");
+        let defaults = Positions::from_store(parameters).expect("fixed trim and bypass");
         let trim = parameters
             .index("trim")
             .and_then(|index| parameters.descriptor(index))
@@ -25,9 +40,9 @@ impl Controller {
         Self {
             bound,
             trim,
-            default_position: position,
+            defaults,
             presentation: Exclusive(Mutex::new(Presentation {
-                position,
+                positions: defaults,
                 initialized: false,
             })),
         }
@@ -70,56 +85,72 @@ impl IEditControllerTrait for Controller {
                 Ok(bytes) => bytes,
                 Err(status) => return status,
             };
-            let Some(position) = self
+            let Some(positions) = self
                 .bound
                 .decode_state(&bytes, limits)
                 .ok()
-                .and_then(|state| trim_position(state.parameters()))
+                .and_then(|state| Positions::from_store(state.parameters()))
             else {
                 return kInvalidArgument;
             };
-            s.position = position;
+            s.positions = positions;
             kResultOk
         })
     }
     unsafe fn getParameterCount(&self) -> i32 {
-        1
+        2
     }
     unsafe fn getParameterInfo(&self, index: i32, info: *mut ParameterInfo) -> tresult {
-        if index != 0 {
-            return kInvalidArgument;
-        }
+        let (id, name, steps, default, flags) = match index {
+            0 => (TRIM_ID, "Trim", 0, self.defaults.trim, kCanAutomate),
+            1 => (
+                BYPASS_ID,
+                "Bypass",
+                1,
+                f64::from(self.defaults.bypass),
+                kCanAutomate | kIsBypass,
+            ),
+            _ => return kInvalidArgument,
+        };
         let value = ParameterInfo {
-            id: TRIM_ID,
-            title: wide("Trim"),
-            shortTitle: wide("Trim"),
+            id,
+            title: wide(name),
+            shortTitle: wide(name),
             units: wide(""),
-            stepCount: 0,
-            defaultNormalizedValue: self.default_position,
+            stepCount: steps,
+            defaultNormalizedValue: default,
             unitId: 0,
-            flags: 1,
+            flags: i32::from_ne_bytes(flags.to_ne_bytes()),
         };
         unsafe { output(info, value) }
     }
     unsafe fn getParamNormalized(&self, id: ParamID) -> f64 {
-        if id != TRIM_ID {
-            return 0.;
-        }
-        self.presentation.0.try_lock().map_or(0., |s| s.position)
+        self.presentation.0.try_lock().map_or(0., |s| match id {
+            TRIM_ID => s.positions.trim,
+            BYPASS_ID => f64::from(s.positions.bypass),
+            _ => 0.,
+        })
     }
     unsafe fn setParamNormalized(&self, id: ParamID, value: f64) -> tresult {
-        if id != TRIM_ID || !(0.0..=1.0).contains(&value) {
+        if !(0.0..=1.0).contains(&value) {
             return kInvalidArgument;
         }
         self.presentation.call(|s| {
             if !s.initialized {
                 return kNotInitialized;
             }
-            s.position = value;
+            match id {
+                TRIM_ID => s.positions.trim = value,
+                BYPASS_ID => s.positions.bypass = bypass_on(value),
+                _ => return kInvalidArgument,
+            }
             kResultOk
         })
     }
     unsafe fn normalizedParamToPlain(&self, id: ParamID, value: f64) -> f64 {
+        if id == BYPASS_ID {
+            return f64::from(bypass_on(value));
+        }
         if id != TRIM_ID {
             return 0.;
         }
@@ -129,6 +160,9 @@ impl IEditControllerTrait for Controller {
         })
     }
     unsafe fn plainParamToNormalized(&self, id: ParamID, value: f64) -> f64 {
+        if id == BYPASS_ID {
+            return f64::from(bypass_on(value));
+        }
         if id != TRIM_ID {
             return 0.;
         }
