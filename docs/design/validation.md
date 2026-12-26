@@ -181,6 +181,12 @@ At 48 kHz the direct and exported f64 paths both received four frames of (+1, âˆ
 
 The workflow's patched validator at `b2f1d9b79b1d264a5747f46707d72b1aa40a02ef` reported 35 passed, 9 skipped, no failures or warnings. No DAW scan, live playback, f32 comparison or other platform was tested.
 
+### Main-only stereo effect
+
+The [in-process CLAP entry test](../../crates/chassis-clap/tests/host_main_only.rs) advertised one stereo main port per direction, ID 0 in each direction, with reciprocal in-place pairing. A host supplied only the main buffers. At 48 kHz, direct in-place and CLAP separate-buffer f32 processing both changed gain from 1 to 0.5 at frame 2 of 4. Each path saved after deactivation and reopened its own state in a fresh instance. Both returned gain 0.5 from the first frame without new events.
+
+The test passed in release and in both workspace suites (505 default, 529 all features). Formatting, all-target all-feature Clippy, cargo-deny and cargo-machete passed. This is an in-process entry check, not validation of a packaged binary or a DAW.
+
 ## CLAP conformance
 
 The [workflow](../../.github/workflows/clap-conformance.yml) builds and packages the effect, delayed effect, instrument and MIDI processor. It validates all four packages and runs a five-second, two-worker fuzz pass on each. It also runs the direct DSP examples outside the workspace and validates a separately packaged Git consumer. A validator pass does not establish DAW behavior.

@@ -2,9 +2,9 @@
 
 Chassis currently provides standalone audio DSP, component execution, sequential rendering and CLAP export. [Media time](design/media-execution.md) and [standalone controls](design/component-schema.md#semantic-controls-versus-audio-topology) also work without audio processing. See the [workspace](../README.md#workspace) for available packages and the [validation record](design/validation.md) for what has been qualified.
 
-## Active milestone — stereo effects without a sidechain
+## Active milestone — dual-precision effect authoring
 
-The [external authoring trial](design/validation.md#external-effect-authoring-trial) reproduced direct audio and state through a packaged CLAP effect. The simplest stereo example also exposed a sidechain it never used. [Next](next-runtime-slice.md), exercise a main-only stereo layout with the existing public API before deciding whether a convenience constructor is justified.
+The [main-only stereo check](design/validation.md#main-only-stereo-effect) demonstrated the layout with the existing API. The [next task](next-runtime-slice.md) addresses the second source of friction in the [external authoring trial](design/validation.md#external-effect-authoring-trial): sharing one processing algorithm between f32 and f64 exports.
 
 ## Later decisions
 

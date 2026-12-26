@@ -128,6 +128,20 @@ Neutral core semantics do not assume a plugin or stereo effect. Conventional hel
 
 `ComponentSchema::stereo_effect(...)` and `stereo_effect_with_state(...)` create an ordinary schema with stereo main input/output and an optional stereo sidechain, backed by an explicit `AudioIoPolicy`.
 
+For **one stereo input and one stereo output only**, use the [main-only gain fixture](../../crates/chassis-clap/tests/host_main_only.rs). Activating the default two-port configuration in a direct host does not remove a declared sidechain from a CLAP export. Make both declarations agree:
+
+1. In `ComponentSchema::new`, select the descriptors with `AudioPortRole::Main` from `DEFAULT_EFFECT_PORTS`. Pass `AudioIoPolicy::enumerated` with one `AudioIoConfigurationSpec` built from `DEFAULT_EFFECT_CONFIGURATION.ports().to_vec()`. The direct host activates that same configuration.
+2. Override `ClapExport::CLAP_AUDIO_PORTS` with just these mappings. IDs are local to each direction; the last argument names the opposite port for in-place processing.
+
+```rust
+const CLAP_AUDIO_PORTS: &'static [ClapAudioPort] = &[
+    ClapAudioPort::new(MAIN_INPUT, 0, ChannelLayout::Stereo, Some(MAIN_OUTPUT)),
+    ClapAudioPort::new(MAIN_OUTPUT, 0, ChannelLayout::Stereo, Some(MAIN_INPUT)),
+];
+```
+
+The schema and adapter validate the declarations. No custom validator or processing branch for an unused sidechain is needed. Keep the conventional helpers and default mapping for effects that actually accept a sidechain.
+
 The layering is:
 
 ```text
