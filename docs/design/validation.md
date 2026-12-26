@@ -361,6 +361,14 @@ All 14 Rust probe tests passed. A processor that fails on its second invocation 
 
 Workspace tests passed (515 default, 539 all features), as did formatting and Clippy on 1.98.0 and stable, cargo-deny and cargo-machete. The M4 consumer reopened unchanged state, matched canonical bytes and passed CLAP validation (35 passed, 9 skipped, no warnings or failures).
 
+### Concurrent VST3 save
+
+At `ea913ec` on macOS arm64 (Rust 1.98.0), the [standalone host](../../tools/vst3-probe/tests/precision-cases.hpp) paused the processing thread while it was fetching the second queue. An active save completed with the previous flush's state. A second save paused after a short write and resumed only after the audio block changed both trim and bypass. Its bytes still matched the previous state and reopened dry in a fresh instance. The next save matched the new direct reference. Both queue orders and both precisions retained the unexposed nondefault mode. Nested save and active load attempts failed without disrupting the block.
+
+The linked restore case, 14 release probe tests, 515 default and 539 all-feature workspace tests passed. Formatting and warning-denied Clippy passed on 1.98.0 and stable; dependency checks passed. The unchanged M4 consumer restored baseline state and matched canonical bytes. CLAP validation passed 35 checks with 9 skipped and no warnings or failures.
+
+These forced overlaps test progress and snapshot consistency, not callback deadlines, active replacement, general thread safety or DAW support.
+
 ## Host matrix
 
 The [candidate support boundary](sdk-baseline.md#compiler-targets-and-hosts) names the only DAW integration under review. Keep project and media from the writer build before claiming cross-build recall. A missing host run limits that claim; a reproducible runtime or adapter defect belongs in the corresponding headless tests.
