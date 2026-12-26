@@ -79,6 +79,11 @@ def copy_dsp(revision, destination):
     copy_committed(revision, FIXTURE / "dsp/qualification", destination / "qualification")
 
 
+def run_embed_example(dsp, *args):
+    subprocess.run(["cargo", "run", "--release", "--locked", "--example", "embed",
+                    "--target-dir", dsp / "target", "--", *args], cwd=dsp, check=True)
+
+
 def run_embedding(dsp, git_url, revision, *example_args):
     manifest = dsp / "Cargo.toml"
     manifest.write_text(
@@ -93,8 +98,7 @@ def run_embedding(dsp, git_url, revision, *example_args):
     if (len(dependencies) != 1 or dependencies[0][0] != "chassis-runtime"
             or not pinned(dependencies[0][1], git_url, revision)):
         raise SystemExit(f"expected runtime-only embedding at {revision}, got {dependencies}")
-    subprocess.run(["cargo", "run", "--release", "--locked", "--example", "embed",
-                    "--target-dir", dsp / "target", "--", *example_args], cwd=dsp, check=True)
+    run_embed_example(dsp, *example_args)
     if (dsp / "examples/offline_edit.rs").is_file():  # Older pinned consumers lack this example.
         subprocess.run(["cargo", "run", "--release", "--locked", "--example", "offline_edit",
                         "--target-dir", dsp / "target"], cwd=dsp, check=True)
@@ -122,6 +126,11 @@ def main():
              "example to support --save and --restore.",
     )
     parser.add_argument(
+        "--compare-state", action="store_true",
+        help="Require both SDK writers to emit identical bytes for the same timed edit. "
+             "Use with --baseline or --replay-lock when the canonical format is unchanged.",
+    )
+    parser.add_argument(
         "--github", action="store_true",
         help="Fetch SDK dependencies from the public GitHub URL instead of the local clone",
     )
@@ -137,6 +146,8 @@ def main():
         baseline = git(
             "rev-parse", "--verify", "--end-of-options", f"{args.baseline}^{{commit}}"
         ).decode().strip()
+    if args.compare_state and baseline is None:
+        parser.error("--compare-state requires --baseline or --replay-lock")
     if baseline == revision:
         parser.error("baseline must differ from HEAD; omit it for a same-revision check")
     fixture_revision = baseline or revision
@@ -170,6 +181,13 @@ def main():
                 raise SystemExit("baseline embed did not write state; --save support is required")
             run_embedding(dsp, git_url, revision, "--restore", saved)
             print(f"Unchanged Rust consumer restored state from {baseline} on {revision}.", flush=True)
+            if args.compare_state:
+                # Run the same edit on a fresh instance, not a resave of the old bytes.
+                current = consumer / "current.chss"
+                run_embed_example(dsp, "--save", current)
+                if current.read_bytes() != saved.read_bytes():
+                    raise SystemExit("canonical CHSS bytes changed for the unchanged consumer")
+                print("Both SDK writers produced identical CHSS bytes.", flush=True)
 
         # Use the consumer's own root manifest and lockfile, with no Chassis overrides.
         lockfile = plugin_root / "Cargo.lock"

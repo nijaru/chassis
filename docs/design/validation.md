@@ -7,7 +7,7 @@ Choose the smallest check that exercises the change. No automated job requires a
 | When | Checks |
 | --- | --- |
 | During development | Run the affected package or integration test, e.g. `cargo test --locked -p chassis-runtime --test realtime_alloc`. Use `--all-features` for shared preparation. |
-| Push to main | [Rust CI](../../.github/workflows/ci.yml) on Linux: formatting, Clippy, rustdoc, dependency policy, all-feature workspace tests, standalone Rust probes, external runtime consumer and native unload. |
+| Push to main | [Rust CI](../../.github/workflows/ci.yml) on Linux: formatting, Clippy, rustdoc, dependency policy, default core and all-feature workspace tests, standalone Rust probes, external runtime consumer, [M4 upgrade](#sdk-upgrade-rehearsal) and native unload. |
 | Pull request or manual qualification | Full Rust CI adds macOS and Windows default-feature tests and shared-preparation checks, macOS unload and device linking, the Linux native VST3 host and exhaustive Loom model. [CLAP Conformance](../../.github/workflows/clap-conformance.yml) runs independently on all three platforms. |
 | Candidate review | Dispatch both workflows on the same revision. Check the tested SHA, not just the branch. Repeat affected [cost](#realtime-allocation-and-performance), [compatibility](#sdk-upgrade-rehearsal) and unsafe-boundary checks. Only test a named DAW when reviewing that integration. |
 
@@ -248,6 +248,17 @@ MIDI 2-only ports exposed a third generator defect: the legacy generator can sel
 [The installer](../../.github/scripts/install-clap-validator.sh) fetches the exact workflow pin, requires all three patches to apply, runs all binary unit regressions on Rust 1.98.0, and installs into `target/clap-validator/bin` without replacing the user's CLI. All three platform jobs call that same executable for validation and fuzzing. Re-audit and remove each patch when a pinned upstream replacement corrects its generator.
 
 ### SDK upgrade rehearsal
+
+Linux Rust CI rebuilds the unchanged `90dd4b6` consumer against HEAD, checks direct restore, compares both writers' canonical CHSS bytes for the same edit and packages the old export. It requires local Git history. Run it from a full checkout:
+
+```sh
+RUSTUP_TOOLCHAIN=1.98.0 python3 .github/scripts/check-external-clap.py \
+  --baseline 90dd4b6cc9751990d5ec5568f431a52348c5237c --compare-state
+```
+
+Treat a failure as a compatibility review, not an instruction to move the pin. The byte comparison is stricter than backward reading. An intentional writer change needs its own format decision and retained reader fixture. This sample does not cover every public API or commit to pre-alpha compatibility.
+
+Locally on macOS arm64 against `b1fe46a`, both writers agreed and the old consumer restored the expected audio. Adding `--validator target/clap-validator/bin/clap-validator` passed 35 checks with 9 skipped and no warnings or failures. The separate default core suite passed 333 tests and the all-feature workspace passed 539. The isolated VST3 probe passed 13 tests plus its C++ restore check; no VST3 module was loaded.
 
 For a candidate, rerun the external consumer check with an earlier Git commit that includes the conformance `embed --save/--restore` example (first available at `7c48cd7`). With `--github`, both SDK revisions must already be available from the public Git URL in the README; omit it to test unpublished commits from the local clone.
 

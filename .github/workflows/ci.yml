@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   fmt:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -30,16 +31,28 @@ jobs:
           cargo +1.98.0 fmt --manifest-path tools/device-probe/Cargo.toml -- --check
 
   test:
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The upgrade check builds both SDK revisions from this checkout.
+          fetch-depth: 0
       - name: Install Rust 1.98.0
         run: rustup toolchain install 1.98.0 --profile minimal
       - name: Render and reopen the pinned external runtime-only example
         env:
           RUSTUP_TOOLCHAIN: 1.98.0
         run: python3 .github/scripts/check-external-runtime.py
+      - name: Upgrade the unchanged M4 consumer and compare canonical state
+        env:
+          RUSTUP_TOOLCHAIN: 1.98.0
+        run: >-
+          python3 .github/scripts/check-external-clap.py
+          --baseline 90dd4b6cc9751990d5ec5568f431a52348c5237c --compare-state
+      - name: Test default core without optional DSP or runtime features
+        run: cargo +1.98.0 test --locked -p chassis-time -p chassis-dsp -p chassis-runtime
       - name: Test workspace with all features
         run: cargo +1.98.0 test --workspace --all-features --locked
       - name: Test isolated VST3 probes
@@ -55,6 +68,7 @@ jobs:
         run: RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-prepared-unload.sh
 
   portable-test:
+    timeout-minutes: 35
     if: github.event_name != 'push'
     name: portable-test (${{ matrix.os }})
     strategy:
@@ -84,6 +98,7 @@ jobs:
         run: RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-prepared-unload.sh
 
   dependency-policy:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -102,6 +117,7 @@ jobs:
         run: cargo machete
 
   loom:
+    timeout-minutes: 30
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
@@ -113,6 +129,7 @@ jobs:
         run: cargo +1.98.0 test -p chassis-clap --test publication_loom --locked -- --ignored
 
   clippy:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
