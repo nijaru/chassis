@@ -4,7 +4,7 @@ Chassis currently provides standalone audio DSP, component execution, sequential
 
 ## Active milestone — deployment readiness
 
-The [first plug-in walkthrough](../examples/stereo-gain/README.md) completes the [authoring pass](design/effect-authoring.md): linked stereo traversal, main-only declarations and typed float controls now work in an external project. Both packaged effects matched their direct references at 48 kHz, but the compressor [failed one validator check](design/validation.md#first-stereo-plug-in-walkthrough). The [next task](next-runtime-slice.md) is to determine the supported sample-rate envelope and qualify activation at its boundaries before making wider deployment claims.
+The [first plug-in walkthrough](../examples/stereo-gain/README.md) completes the [authoring pass](design/effect-authoring.md): linked stereo traversal, main-only declarations and typed float controls now work in an external project. Both packaged effects matched their direct references at 48 kHz. The [compressor rate issue](design/validation.md#compressor-rate-qualification) is resolved, and the [macOS headless checks](design/validation.md#headless-clap-candidate-at-4aed1a7) passed. The [next task](next-runtime-slice.md) is named-host qualification.
 
 ## Product readiness after authoring
 

@@ -212,6 +212,26 @@ The workflow's patched validator at `b2f1d9b79b1d264a5747f46707d72b1aa40a02ef` r
 
 The [workspace host fixture](../../crates/chassis-clap/tests/host_main_only.rs) compiles the three gain sources directly. All three release tests passed, as did both workspace suites (513 default, 537 all features), formatting, all-target all-feature Clippy, cargo-deny and cargo-machete. The external packaging steps, package-level sample comparison and compressor substitution were manual checks.
 
+### Compressor rate qualification
+
+On macOS arm64, two fresh Cargo roots built the same temporary dual-precision compressor export against local Git revisions `3a1b9f0` and `4aed1a7`. The first reproduced the 768 kHz failure. The second passed 35 checks with 9 skipped, no warnings or failures. The [pinned test](https://github.com/free-audio/clap-validator/blob/b2f1d9b79b1d264a5747f46707d72b1aa40a02ef/src/tests/plugin_instance/processing.rs#L341-L345) also requests 1,234.5678 Hz after 768 kHz, below the old minimum. Neither rate is rounded or clamped.
+
+The validator uses default parameters (dry here). Separate release tests checked wet [detector timing](dynamics.md), finite output and direct runtime retry after rejection (7 dynamics and 10 embedded compressor tests). Workspace tests passed (515 default, 539 all features), as did formatting, all-feature all-target Clippy, cargo-deny and cargo-machete.
+
+### Headless CLAP candidate at 4aed1a7
+
+A clean macOS arm64 checkout used Rust 1.98.0 and the [workflow](../../.github/workflows/clap-conformance.yml) packaging commands with the patched validator above. Each run had 44 checks and no failures or warnings:
+
+| Package | Passed | Skipped |
+| --- | ---: | ---: |
+| Conformance | 35 | 9 |
+| Delayed | 33 | 11 |
+| Note | 37 | 7 |
+| MIDI | 34 | 10 |
+| External conformance consumer | 35 | 9 |
+
+All four workspace packages completed bounded fuzzing (`-j2 -d5s` each). These checks do not qualify a DAW, another OS or callback deadlines.
+
 ## CLAP conformance
 
 The [workflow](../../.github/workflows/clap-conformance.yml) builds and packages the effect, delayed effect, instrument and MIDI processor. It validates all four packages and runs a five-second, two-worker fuzz pass on each. It also runs the direct DSP examples outside the workspace and validates a separately packaged Git consumer. A validator pass does not establish DAW behavior.
