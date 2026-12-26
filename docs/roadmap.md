@@ -2,9 +2,9 @@
 
 Chassis currently provides standalone audio DSP, component execution, sequential rendering and CLAP export. [Media time](design/media-execution.md) and [standalone controls](design/component-schema.md#semantic-controls-versus-audio-topology) also work without audio processing. See the [workspace](../README.md#workspace) for available packages and the [validation record](design/validation.md) for what has been qualified.
 
-## Active milestone — developer workflow check
+## Active milestone — stereo effects without a sidechain
 
-The [range example](design/validation.md#stateful-playback-after-a-seek) now checks both interrupted replay and resumption inside a wet ramp. The [next task](next-runtime-slice.md) is to test the SDK from a fresh consumer checkout. Use only the public authoring docs to embed a small effect, automate a parameter, restore state and package the same component as CLAP. Compare direct and exported output on the same input. Record undocumented steps, platform assumptions and validation failures before choosing the next API change. A successful build alone does not qualify a format or a host.
+The [external authoring trial](design/validation.md#external-effect-authoring-trial) reproduced direct audio and state through a packaged CLAP effect. The simplest stereo example also exposed a sidechain it never used. [Next](next-runtime-slice.md), exercise a main-only stereo layout with the existing public API before deciding whether a convenience constructor is justified.
 
 ## Later decisions
 

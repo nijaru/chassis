@@ -1,7 +1,7 @@
-# Current task — fresh SDK consumer
+# Current task — main-only stereo effect
 
-[Milestone](roadmap.md) · [Validation record](design/validation.md)
+[Milestone](roadmap.md) · [External trial](design/validation.md#external-effect-authoring-trial) · [Authoring guide](design/authoring-api.md)
 
-Start outside the workspace with a fresh consumer and only the public authoring instructions. Build a small effect, embed it, automate a parameter and restore saved state. Package the same component as CLAP and compare direct and exported output for identical input, automation and initial state.
+Use the existing public schema and CLAP mapping APIs to expose just one stereo input and one stereo output. Check that enumeration, activation, direct processing and exported processing agree. Reuse existing host fixtures where possible. Verify automation and save/reopen without sidechain buffers. Keep the existing sidechain-capable layout and its stable IDs intact.
 
-Record the first undocumented step, any source inspection needed, platform assumptions and validation failures. Keep build results, output comparisons, pinned validator evidence and real-host support separate. Use the observed friction to choose the next change.
+Record how much configuration the author needs, including any repeated layout validation or mapping. Prefer a documented example if the existing path is straightforward. Propose a narrower convenience API only for demonstrated friction. Record checks and advance this task.

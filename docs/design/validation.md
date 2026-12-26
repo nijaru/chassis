@@ -171,6 +171,16 @@ The primary matrix is stereo main plus stereo sidechain, separate buffers, 32/12
 
 Report the compiler, profile, hardware, power state, matched revisions and repeat variation. Each row reports percentiles of 24 batch averages, not individual callbacks. Compare only after all 228 preflights pass. Measure ramps separately; this workload measures steps and modulation.
 
+## External effect authoring trial
+
+At `f985e96` on macOS arm64 with Rust 1.101.0, two temporary Cargo roots used the public Git pin without patches. The DSP adapted [embedded gain](../../crates/chassis-runtime/examples/embedded_gain.rs) to multiply by squared gain. The [export](../../examples/clap-conformance/src/lib.rs) pattern required a second processing implementation for f32 alongside the direct f64 path. The DSP stayed independent of CLAP.
+
+A disposable C host using CLAP 1.2.6 headers loaded the packaged binary. Its first call supplied only one stereo input and returned `CLAP_PROCESS_ERROR`. The audio ports extension reported two inputs and one output. Supplying a silent stereo sidechain resolved the error. The validator alone did not exercise this consumer mistake.
+
+At 48 kHz the direct and exported f64 paths both received four frames of (+1, −1), with gain set to 0.5 at frame 2. Both returned left [1, 1, 0.25, 0.25] and its negative on the right. Each saved its own state after processing and restored it into a fresh instance. All four reopened frames were (+0.25, −0.25) without new events. This checks output, not interchangeability of serialized bytes.
+
+The workflow's patched validator at `b2f1d9b79b1d264a5747f46707d72b1aa40a02ef` reported 35 passed, 9 skipped, no failures or warnings. No DAW scan, live playback, f32 comparison or other platform was tested.
+
 ## CLAP conformance
 
 The [workflow](../../.github/workflows/clap-conformance.yml) builds and packages the effect, delayed effect, instrument and MIDI processor. It validates all four packages and runs a five-second, two-worker fuzz pass on each. It also runs the direct DSP examples outside the workspace and validates a separately packaged Git consumer. A validator pass does not establish DAW behavior.

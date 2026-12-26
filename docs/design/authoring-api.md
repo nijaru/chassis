@@ -344,6 +344,10 @@ The current heterogeneous schema/runtime fixtures did not expose a need for more
 
 ## Build and package a CLAP plug-in
 
+When adapting [embedded gain](../../crates/chassis-runtime/examples/embedded_gain.rs), move the component and processor into a library and make both types public. Keep the direct driver in a DSP example. The gain example implements only `Process<f64>`; the [conformance export](../../examples/clap-conformance/src/lib.rs) selects `F32AndF64`, so implement `Process<f32>` as well. Map each parameter key to a stable CLAP ID.
+
+For a direct/export comparison, query the plug-in's audio ports before allocating buffers. The default stereo effect advertises two stereo inputs (main and sidechain) and one stereo output. Unlike `process_stereo_in_place`, a CLAP host must supply the advertised sidechain buffers even if this effect ignores them. Supply silence for an unused sidechain. Match the sample rate, precision, starting state and event offsets, then compare the samples before and after saving and reopening each instance. A validator pass does not compare the two renders.
+
 To build the example outside the Chassis workspace, copy the [export's `src/`](../../examples/clap-conformance/src) and the [DSP crate's `dsp/src/` and `dsp/examples/`](../../examples/clap-conformance/dsp) from one commit into a separate directory. Use independent manifests instead of copying the workspace-inherited ones. Replace `<commit SHA>` with that full commit hash in both files.
 
 `dsp/Cargo.toml`:
@@ -390,7 +394,7 @@ python3 /path/to/chassis/tools/package-clap.py \
   --bundle-id org.nijaru.chassis.conformance --name "Chassis Conformance" --version 0.0.0
 ```
 
-On Linux use `target/release/libmy_effect.so`. On Windows use `target/release/my_effect.dll` and invoke Python as `python` if needed. The packager wraps the native macOS executable in a bundle; on Linux and Windows it stages a single file named `.clap`. It does not install, sign, or notarize anything. Use a staging path, not a bundle your DAW currently has loaded. When adapting the example into a product, give its component schema and CLAP descriptor their own stable identities; use the descriptor's CLAP ID for `--bundle-id`.
+On Linux use `target/release/libmy_effect.so`. On Windows use `target/release/my_effect.dll` and invoke Python as `python` if needed. The packager wraps the native macOS executable in a bundle; on Linux and Windows it stages a single file named `.clap`. It does not install, sign, or notarize anything. Use a staging path, not a bundle your DAW currently has loaded. When adapting the example into a product, give its component schema and CLAP descriptor their own stable identities; choose a stable macOS bundle identifier for `--bundle-id`. The example uses `org.nijaru.chassis.conformance` for the bundle and `com.nijaru.chassis.conformance` for the CLAP descriptor. The packager does not change the descriptor.
 
 Run `clap-validator validate target/release/MyEffect.clap`, then scan a copy in the intended DAW. A successful build or validator run cannot substitute for that scan and a render/save/reopen check.
 
