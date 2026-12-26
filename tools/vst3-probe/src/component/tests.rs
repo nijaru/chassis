@@ -1,5 +1,18 @@
 //! The package's real COM implementation, with a drop witness around its DSP.
 use super::*;
+use chassis_conformance_dsp::ConformanceEffect;
+struct TestExport;
+impl Export for TestExport {
+    type Definition = Definition;
+    fn create() -> Definition {
+        Definition::new(2)
+    }
+    const EFFECT: TUID = vst3::uid(1, 2, 3, 4);
+    const CONTROLLER: TUID = vst3::uid(1, 2, 3, 5);
+    const NAME: &'static str = "Test";
+    const CONTROLLER_NAME: &'static str = "Test Controller";
+    const BINDINGS: Bindings = crate::queue::BINDINGS;
+}
 use crate::{
     heap::COUNTS,
     render::{OFFLINE, PREFETCH, REALTIME},
@@ -125,7 +138,7 @@ fn block(audio: &vst3::ComRef<'_, IAudioProcessor>, fault: Fault, mode: i32) {
             (0..frames).map(|i| (i, 0.5)).collect(),
         )),
         ComWrapper::new(crate::queue::Queue {
-            id: projection::BYPASS_ID,
+            id: crate::queue::BYPASS_ID,
             ..crate::queue::Queue::new((0..frames).map(|i| (i, f64::from(i % 2))).collect())
         }),
     ]));
@@ -212,8 +225,8 @@ fn block(audio: &vst3::ComRef<'_, IAudioProcessor>, fault: Fault, mode: i32) {
     }
 }
 
-fn configured(mode: i32) -> ComWrapper<Effect> {
-    let owner = ComWrapper::new(Effect::new());
+fn configured(mode: i32) -> ComWrapper<Effect<TestExport>> {
+    let owner = ComWrapper::new(Effect::<TestExport>::new());
     let component = owner.as_com_ref::<IComponent>().unwrap();
     let audio = owner.as_com_ref::<IAudioProcessor>().unwrap();
     let mut setup = ProcessSetup {

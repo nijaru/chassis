@@ -12,13 +12,22 @@ license = "AGPL-3.0-or-later"
 native-host = []
 
 [lib]
-crate-type = ["cdylib"]
 doctest = false
+
+[[example]]
+name = "trim"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "gain"
+crate-type = ["cdylib"]
 
 [dependencies]
 chassis-runtime = { path = "../../crates/chassis-runtime", version = "=0.0.0" }
-chassis-conformance-dsp = { path = "../../examples/clap-conformance/dsp", version = "=0.0.0" }
 vst3 = "=0.3.0"
+
+[dev-dependencies]
+chassis-conformance-dsp = { path = "../../examples/clap-conformance/dsp", version = "=0.0.0" }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

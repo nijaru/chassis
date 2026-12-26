@@ -74,7 +74,7 @@ where
         Self {
             bound,
             state: RefCell::new(State {
-                projection: Projection::new(runtime),
+                projection: Projection::new(runtime, super::BINDINGS),
                 phase: Phase::New,
                 panic: None,
             }),
@@ -108,9 +108,8 @@ where
     where
         C::ActivationError: std::fmt::Debug,
     {
-        let anchor =
-            super::projection::trim_position(self.state.borrow().projection.runtime.parameters())
-                .expect("admitted trim has a source presentation");
+        let anchor = super::trim_position(self.state.borrow().projection.runtime.parameters())
+            .expect("admitted trim has a source presentation");
         self.activate();
         self.state.borrow_mut().projection.restore_anchor = Some(anchor);
     }

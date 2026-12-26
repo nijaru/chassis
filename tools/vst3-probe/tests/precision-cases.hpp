@@ -40,7 +40,7 @@ void processBlock(const Instance& instance, const Stereo<S>& dry, const Stereo<S
     block.processMode = instance.mode;
     block.symbolicSampleSize = formatOf<S>;
     block.numSamples = count;
-    block.numInputs = 2;
+    block.numInputs = instance.inputCount;
     block.numOutputs = 1;
     block.inputs = inputs;
     block.outputs = &output;
@@ -138,7 +138,7 @@ tresult flush(Instance& instance, IParameterChanges& changes, bool descriptors, 
     AudioBusBuffers inputs[2]{}, output{};
     output.silenceFlags = 3;
     if (descriptors) {
-        block.numInputs = 2;
+        block.numInputs = instance.inputCount;
         block.numOutputs = 1;
         block.inputs = inputs;
         block.outputs = &output;
@@ -146,6 +146,50 @@ tresult flush(Instance& instance, IParameterChanges& changes, bool descriptors, 
     const auto result = instance.audio->process(block);
     REQUIRE(output.silenceFlags == 3);
     return result;
+}
+
+template<typename S>
+void gainCases(IPluginFactory& factory, const PClassInfo& effect, IEditController& controller,
+               ParamID level, int32 mode, const std::string& root) {
+    std::ifstream file(root + (formatOf<S> == kSample32 ? "gain32.txt" : "gain64.txt"));
+    Stereo<S> dry{}, wet{};
+    for (auto* block : {&dry, &wet})
+        for (auto& lane : *block)
+            for (auto& sample : lane) REQUIRE(file >> sample);
+    const auto expected = readFile(root + "gain.chss");
+    const auto foreign = readFile(root + "initial.chss");
+    Instance gain(factory, effect, formatOf<S>, mode, 1);
+    gain.start();
+    Changes start(level, 0.25, 0), ramp(level, 0.75, 7), step(level, 0.3, 0);
+    Changes unknown(7003, 1, 0);
+    REQUIRE(flush<S>(gain, start, true) == kResultOk);
+    processBlock(gain, dry, wet, false, 0, 8, &unknown, kInvalidArgument);
+    processBlock(gain, dry, wet, false, 0, 8, &ramp);
+    processBlock(gain, dry, wet, true, 8, 8, &step);
+    Stream invalid;
+    REQUIRE(invalid.load(foreign.data(), foreign.size()));
+    REQUIRE(gain.component->setState(&invalid) == kInvalidArgument);
+    expectState(gain, expected);
+    Stream preset;
+    REQUIRE(preset.load(expected.data(), expected.size()));
+    REQUIRE(flush<S>(gain, start, false) == kResultOk);
+    REQUIRE(gain.component->setState(&preset) == kResultOk);
+    expectState(gain, expected);
+    processBlock(gain, dry, wet, true, 8, 8, nullptr);
+    gain.stop();
+    Stream saved;
+    REQUIRE(gain.component->getState(&saved) == kResultOk && saved.matches(expected.data(), expected.size()));
+    gain.release();
+    Instance fresh(factory, effect, formatOf<S>, mode, 1);
+    saved.rewind();
+    REQUIRE(fresh.component->setState(&saved) == kResultOk);
+    saved.rewind();
+    REQUIRE(controller.setComponentState(&saved) == kResultOk);
+    REQUIRE(controller.getParamNormalized(level) == 0.3);
+    fresh.start();
+    processBlock(fresh, dry, wet, false, 8, 8, nullptr);
+    fresh.stop();
+    fresh.release();
 }
 
 template<typename S>

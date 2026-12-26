@@ -2,11 +2,9 @@ use super::*;
 use crate::controls::{Controls, Publication};
 use crate::lane::Lane;
 use crate::{
-    projection::{Projection, trim_position},
+    projection::Projection,
     render::{F32, F64, ModeFamily, render},
 };
-#[cfg(not(test))]
-use chassis_conformance_dsp::{ConformanceEffect as Definition, ConformanceProcessor};
 #[cfg(test)]
 mod tests;
 use chassis_runtime::runtime::InstanceRuntime;
@@ -18,8 +16,7 @@ use chassis_runtime::{
     process::ProcessConfig,
 };
 use std::num::NonZeroU32;
-#[cfg(test)]
-use tests::{Definition, TestProcessor as ConformanceProcessor};
+type Dsp<E> = <<E as Export>::Definition as Component>::Processor;
 
 enum Scratch {
     Single(Vec<f32>),
@@ -46,43 +43,42 @@ impl Drop for DeferredPanic {
     }
 }
 
-struct Instance {
+struct Instance<E: Export> {
     panic: DeferredPanic,
-    dsp: Projection<ConformanceProcessor>,
+    dsp: Projection<Dsp<E>>,
     setup: Option<Setup>,
     main: [bool; 2],
 }
-// The unexposed mode stays on the control side. The fixed processor never
-// reads it and the default component policy rejects all custom payloads.
-type Export = InstanceRuntime<ConformanceProcessor>;
-pub(super) struct Effect {
-    bound: BoundComponent<Definition>,
+pub(super) struct Effect<E: Export> {
+    bound: BoundComponent<E::Definition>,
+    inputs: i32,
     controls: Controls,
-    instance: Lane<Option<Instance>>,
-    active_export: Exclusive<Option<Export>>,
+    instance: Lane<Option<Instance<E>>>,
+    active_export: Exclusive<Option<InstanceRuntime<Dsp<E>>>>,
     publication: Publication,
 }
 
-impl Effect {
+impl<E: Export> Effect<E> {
     pub(super) fn new() -> Self {
-        let bound = BoundComponent::new(Definition::new(2)).expect("fixed schema");
+        let bound = BoundComponent::new(E::create()).expect("component schema");
         Self {
             active_export: Exclusive(Mutex::new(None)),
-            controls: Controls::bind(bound.defaults().parameters()),
+            inputs: 1 + i32::from(bound.schema().audio_port_index(&SIDECHAIN_INPUT).is_some()),
+            controls: Controls::bind(bound.defaults().parameters(), E::BINDINGS),
             bound,
             publication: Publication::default(),
             instance: Lane::new(None),
         }
     }
 
-    fn with_instance(&self, f: impl FnOnce(&mut Instance) -> tresult) -> tresult {
+    fn with_instance(&self, f: impl FnOnce(&mut Instance<E>) -> tresult) -> tresult {
         self.instance
             .call(|slot| slot.as_mut().map_or(kNotInitialized, f))
     }
 
     // Non-processing setup and teardown use the same control gate as streams.
     // Reject them while active without contending with the processor.
-    fn inactive_call(&self, f: impl FnOnce(&mut Instance) -> tresult) -> tresult {
+    fn inactive_call(&self, f: impl FnOnce(&mut Instance<E>) -> tresult) -> tresult {
         self.active_export.call(|slot| {
             if slot.is_some() {
                 return kResultFalse;
@@ -91,7 +87,7 @@ impl Effect {
         })
     }
 
-    fn save(&self, export: Option<&mut Export>) -> Result<Vec<u8>, tresult> {
+    fn save(&self, export: Option<&mut InstanceRuntime<Dsp<E>>>) -> Result<Vec<u8>, tresult> {
         let limits = StateLimits::default();
         let Some(export) = export else {
             return self
@@ -110,10 +106,10 @@ impl Effect {
         export.encode_state(limits).map_err(|_| kResultFalse)
     }
 }
-impl Class for Effect {
+impl<E: Export> Class for Effect<E> {
     type Interfaces = (IComponent, IAudioProcessor);
 }
-impl IPluginBaseTrait for Effect {
+impl<E: Export> IPluginBaseTrait for Effect<E> {
     unsafe fn initialize(&self, _: *mut FUnknown) -> tresult {
         self.active_export.call(|active| {
             if active.is_some() {
@@ -125,7 +121,7 @@ impl IPluginBaseTrait for Effect {
                 }
                 *slot = Some(Instance {
                     panic: DeferredPanic(None),
-                    dsp: Projection::new(self.bound.instantiate()),
+                    dsp: Projection::new(self.bound.instantiate(), E::BINDINGS),
                     setup: None,
                     main: [true; 2],
                 });
@@ -153,22 +149,22 @@ const PORTS: [ConfiguredAudioPort; 3] = [
     ConfiguredAudioPort::new(SIDECHAIN_INPUT, ChannelLayout::Stereo),
 ];
 // SDK audio=0, input=0, output=1.
-fn buses(media: MediaType, dir: BusDirection) -> i32 {
+fn buses(inputs: i32, media: MediaType, dir: BusDirection) -> i32 {
     match (media, dir) {
-        (0, 0) => INPUT_BUSES,
+        (0, 0) => inputs,
         (0, 1) => 1,
         _ => 0,
     }
 }
-impl IComponentTrait for Effect {
+impl<E: Export> IComponentTrait for Effect<E> {
     unsafe fn getControllerClassId(&self, id: *mut TUID) -> tresult {
-        unsafe { output(id, CONTROLLER) }
+        unsafe { output(id, E::CONTROLLER) }
     }
     unsafe fn setIoMode(&self, _: IoMode) -> tresult {
         kNotImplemented
     }
     unsafe fn getBusCount(&self, media: MediaType, dir: BusDirection) -> i32 {
-        buses(media, dir)
+        buses(self.inputs, media, dir)
     }
     unsafe fn getBusInfo(
         &self,
@@ -177,7 +173,7 @@ impl IComponentTrait for Effect {
         index: i32,
         info: *mut BusInfo,
     ) -> tresult {
-        if !(0..buses(media, dir)).contains(&index) {
+        if !(0..buses(self.inputs, media, dir)).contains(&index) {
             return kInvalidArgument;
         }
         let bus = BusInfo {
@@ -200,7 +196,7 @@ impl IComponentTrait for Effect {
         index: i32,
         on: TBool,
     ) -> tresult {
-        if !(0..buses(media, dir)).contains(&index) || on > 1 {
+        if !(0..buses(self.inputs, media, dir)).contains(&index) || on > 1 {
             return kInvalidArgument;
         }
         self.inactive_call(|s| {
@@ -227,7 +223,12 @@ impl IComponentTrait for Effect {
                 config.run = match (config.run, on) {
                     (Run::Inactive, 0) => Run::Inactive,
                     (Run::Inactive, 1) if s.main == [true; 2] => {
-                        let Some(anchor) = trim_position(s.dsp.runtime.parameters()) else {
+                        let Ok(anchor) = s
+                            .dsp
+                            .runtime
+                            .parameters()
+                            .normalized_value(self.controls.level)
+                        else {
                             return kResultFalse;
                         };
                         let mut export = self.bound.instantiate();
@@ -267,12 +268,16 @@ impl IComponentTrait for Effect {
                             self.controls.apply(&mut s.dsp.runtime, latest);
                         }
                         let export = slot.take().expect("active export");
-                        let mode = export.parameters().get("mode").expect("fixed mode").clone();
-                        s.dsp
-                            .runtime
-                            .parameters_mut()
-                            .set("mode", mode)
-                            .expect("admitted mode");
+                        // Inert preset values live on the control side. Do not
+                        // overwrite the processor's exact automation coordinates.
+                        for &key in E::BINDINGS.inert {
+                            let value = export.parameters().get(key).expect("bound preset field");
+                            s.dsp
+                                .runtime
+                                .parameters_mut()
+                                .set(key, value.clone())
+                                .expect("admitted value");
+                        }
                         Run::Inactive
                     }
                     _ => return kResultFalse,
@@ -284,7 +289,7 @@ impl IComponentTrait for Effect {
     unsafe fn setState(&self, raw: *mut IBStream) -> tresult {
         self.active_export.call(|slot| {
             let limits = StateLimits::default();
-            let load = |runtime: &mut Export| {
+            let load = |runtime: &mut InstanceRuntime<Dsp<E>>| {
                 // SAFETY: the host lends this stream for the synchronous call.
                 let bytes =
                     unsafe { StateStream::borrow(&raw) }?.read_state(limits.max_total_bytes)?;
@@ -326,7 +331,7 @@ impl IComponentTrait for Effect {
     }
 }
 const STEREO: SpeakerArrangement = 3;
-impl IAudioProcessorTrait for Effect {
+impl<E: Export> IAudioProcessorTrait for Effect<E> {
     unsafe fn setBusArrangements(
         &self,
         inputs: *mut SpeakerArrangement,
@@ -334,12 +339,13 @@ impl IAudioProcessorTrait for Effect {
         outputs: *mut SpeakerArrangement,
         m: i32,
     ) -> tresult {
-        if (n, m) != (INPUT_BUSES, 1) || !aligned(inputs) || !aligned(outputs) {
+        if (n, m) != (self.inputs, 1) || !aligned(inputs) || !aligned(outputs) {
             return kInvalidArgument;
         }
         // SAFETY: SDK supplies initialized arrays of the declared lengths.
         if unsafe {
-            inputs.cast::<[SpeakerArrangement; 2]>().read() == [STEREO; 2]
+            inputs.read() == STEREO
+                && (n == 1 || inputs.add(1).read() == STEREO)
                 && outputs.read() == STEREO
         } {
             kResultOk
@@ -353,7 +359,7 @@ impl IAudioProcessorTrait for Effect {
         index: i32,
         out: *mut SpeakerArrangement,
     ) -> tresult {
-        if !(0..buses(0, dir)).contains(&index) {
+        if !(0..buses(self.inputs, 0, dir)).contains(&index) {
             return kInvalidArgument;
         }
         unsafe { output(out, STEREO) }
@@ -445,7 +451,7 @@ impl IAudioProcessorTrait for Effect {
                     s.dsp
                         .runtime
                         .parameters()
-                        .normalized_value(self.controls.trim)
+                        .normalized_value(self.controls.level)
                         .expect("fixed mapping"),
                 );
             }

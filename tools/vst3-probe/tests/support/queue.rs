@@ -1,4 +1,10 @@
-use crate::projection::TRIM_ID;
+pub(crate) const TRIM_ID: u32 = 7002;
+pub(crate) const BYPASS_ID: u32 = 7003;
+pub(crate) const BINDINGS: crate::controls::Bindings = crate::controls::Bindings {
+    level: ("trim", TRIM_ID),
+    bypass: Some(("bypass", BYPASS_ID)),
+    inert: &["mode"],
+};
 use std::cell::Cell;
 use vst3::{
     Class,

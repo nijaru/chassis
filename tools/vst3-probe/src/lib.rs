@@ -17,10 +17,12 @@ mod queue;
 mod render;
 mod state_stream;
 
-use chassis_conformance_dsp::ConformanceEffect;
+use chassis_runtime::runtime::{Component, Process};
 use chassis_runtime::{runtime::BoundComponent, state::StateLimits};
+pub use controls::Bindings;
 use render::aligned;
 use state_stream::StateStream;
+use std::marker::PhantomData;
 use std::{
     ffi::{c_char, c_void},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -30,16 +32,25 @@ use std::{
 use vst3::{
     Class, ComWrapper,
     Steinberg::{Vst::*, *},
-    uid,
 };
 
 const MAX_FRAMES: u32 = 8192;
-// Stereo main and optional stereo auxiliary input.
-const INPUT_BUSES: i32 = 2;
-const EFFECT: TUID = uid(0x6691_14ea, 0x41af_415a, 0xac63_8cce, 0xd020_d822);
-const CONTROLLER: TUID = uid(0x5333_7299, 0x8df1_4868, 0x97ef_fcc5, 0x7267_381a);
+/// Qualification-only contract for the two reviewed stereo effects. One
+/// unit-interval float, optional bypass, no custom payloads or tail/latency.
+/// Any unexposed values must be inert during processing.
+pub trait Export: 'static {
+    type Definition: Component<Processor: Process<f32> + Process<f64> + Send + 'static>
+        + Send
+        + Sync
+        + 'static;
+    fn create() -> Self::Definition;
+    const EFFECT: TUID;
+    const CONTROLLER: TUID;
+    const NAME: &'static str;
+    const CONTROLLER_NAME: &'static str;
+    const BINDINGS: Bindings;
+}
 
-// No unknown product destructors: this module constructs only ConformanceEffect.
 // A panic while holding an instance poisons it. Never retry damaged processing.
 fn boundary<T>(failure: T, f: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| {
@@ -86,11 +97,11 @@ unsafe fn output<T>(slot: *mut T, value: T) -> tresult {
     kResultOk
 }
 
-struct Factory;
-impl Class for Factory {
+struct Factory<E>(PhantomData<fn() -> E>);
+impl<E: Export> Class for Factory<E> {
     type Interfaces = (IPluginFactory,);
 }
-impl IPluginFactoryTrait for Factory {
+impl<E: Export> IPluginFactoryTrait for Factory<E> {
     unsafe fn getFactoryInfo(&self, info: *mut PFactoryInfo) -> tresult {
         let value = PFactoryInfo {
             vendor: text("Chassis"),
@@ -105,11 +116,11 @@ impl IPluginFactoryTrait for Factory {
     }
     unsafe fn getClassInfo(&self, index: i32, info: *mut PClassInfo) -> tresult {
         let (cid, category, name) = match index {
-            0 => (EFFECT, "Audio Module Class", "Chassis Trim"),
+            0 => (E::EFFECT, "Audio Module Class", E::NAME),
             1 => (
-                CONTROLLER,
+                E::CONTROLLER,
                 "Component Controller Class",
-                "Chassis Trim Controller",
+                E::CONTROLLER_NAME,
             ),
             _ => return kInvalidArgument,
         };
@@ -142,9 +153,11 @@ impl IPluginFactoryTrait for Factory {
         let id = unsafe { cid.cast::<TUID>().read() };
         boundary(kInternalError, || {
             let owner = match id {
-                EFFECT => ComWrapper::new(component::Effect::new()).to_com_ptr::<FUnknown>(),
-                CONTROLLER => {
-                    ComWrapper::new(controller::Controller::new()).to_com_ptr::<FUnknown>()
+                id if id == E::EFFECT => {
+                    ComWrapper::new(component::Effect::<E>::new()).to_com_ptr::<FUnknown>()
+                }
+                id if id == E::CONTROLLER => {
+                    ComWrapper::new(controller::Controller::<E>::new()).to_com_ptr::<FUnknown>()
                 }
                 _ => return kNoInterface,
             };
@@ -159,33 +172,46 @@ impl IPluginFactoryTrait for Factory {
     }
 }
 
-// The module owns no global SDK state. The host must release every object and
-// finish all calls before exiting and unloading this private module.
-#[unsafe(no_mangle)]
-extern "system" fn GetPluginFactory() -> *mut IPluginFactory {
+#[doc(hidden)]
+#[must_use]
+pub fn factory<E: Export>() -> *mut IPluginFactory {
     boundary(null_mut(), || {
-        ComWrapper::new(Factory)
+        if E::EFFECT == E::CONTROLLER {
+            return null_mut();
+        }
+        ComWrapper::new(Factory::<E>(PhantomData))
             .to_com_ptr::<IPluginFactory>()
             .map_or(null_mut(), vst3::ComPtr::into_raw)
     })
 }
-#[cfg(target_os = "macos")]
-#[unsafe(no_mangle)]
-extern "C" fn bundleEntry(_: *mut c_void) -> bool {
-    true
-}
-#[cfg(target_os = "macos")]
-#[unsafe(no_mangle)]
-extern "C" fn bundleExit() -> bool {
-    true
-}
-#[cfg(target_os = "linux")]
-#[unsafe(no_mangle)]
-extern "C" fn ModuleEntry(_: *mut c_void) -> bool {
-    true
-}
-#[cfg(target_os = "linux")]
-#[unsafe(no_mangle)]
-extern "C" fn ModuleExit() -> bool {
-    true
+
+// The module owns no global SDK state. Release every object before unload.
+#[macro_export]
+macro_rules! export_module {
+    ($export:ty) => {
+        #[unsafe(no_mangle)]
+        extern "system" fn GetPluginFactory() -> *mut vst3::Steinberg::IPluginFactory {
+            $crate::factory::<$export>()
+        }
+        #[cfg(target_os = "macos")]
+        #[unsafe(no_mangle)]
+        extern "C" fn bundleEntry(_: *mut std::ffi::c_void) -> bool {
+            true
+        }
+        #[cfg(target_os = "macos")]
+        #[unsafe(no_mangle)]
+        extern "C" fn bundleExit() -> bool {
+            true
+        }
+        #[cfg(target_os = "linux")]
+        #[unsafe(no_mangle)]
+        extern "C" fn ModuleEntry(_: *mut std::ffi::c_void) -> bool {
+            true
+        }
+        #[cfg(target_os = "linux")]
+        #[unsafe(no_mangle)]
+        extern "C" fn ModuleExit() -> bool {
+            true
+        }
+    };
 }

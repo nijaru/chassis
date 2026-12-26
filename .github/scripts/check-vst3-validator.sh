@@ -22,7 +22,10 @@ validator="$work/build/bin/Release/validator"
 bash "$root/.github/scripts/check-vst3-native-host.sh" --validator "$validator" 2>&1 | tee "$work/run.log"
 # The tool does not count failed setup/teardown as failed tests. Keep the
 # complete transcript visible and require the pinned suite to actually run.
-grep -Fxq 'Result: 47 tests passed, 0 tests failed' "$work/run.log"
+if [[ $(grep -Fxc 'Result: 47 tests passed, 0 tests failed' "$work/run.log") != 2 ]]; then
+    echo 'Expected a complete validator result for each of the two bundles' >&2
+    exit 1
+fi
 if grep -Eq 'Failed to (setup|teardown) test|wrong silent flag|^ERROR:' "$work/run.log"; then
     echo 'Validator reported a diagnostic outside its failure count' >&2
     exit 1

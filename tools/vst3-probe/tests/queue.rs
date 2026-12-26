@@ -8,7 +8,6 @@ mod processor;
 #[path = "support/processor_cases.rs"]
 mod processor_cases;
 const MAX_FRAMES: u32 = 8;
-const INPUT_BUSES: i32 = 1;
 #[path = "../src/controls.rs"]
 mod controls;
 #[path = "../src/projection.rs"]
@@ -40,7 +39,8 @@ use chassis_runtime::{
     schema::{ComponentSchema, ComponentSchemaError},
     state::{StateEntry, StateLimits},
 };
-use projection::{BYPASS_ID, Error, HostQueue, Projection, Queues};
+use projection::{Error, HostQueue, Projection, Queues};
+use queue::{BINDINGS, BYPASS_ID};
 use trim_reference::{INITIAL_COORDINATE, INITIAL_GAIN, PARTITIONS, RAMP_END, dry_stereo, gain};
 use vst3::{
     Class, ComWrapper,
@@ -66,8 +66,14 @@ fn borrow(queue: &ComWrapper<Queue>) -> HostQueue<'_> {
 
 fn queues(queue: &ComWrapper<Queue>) -> Result<Queues<'_>, Error> {
     let mut queues = Queues::default();
-    queues.insert(borrow(queue))?;
+    queues.insert(borrow(queue), BINDINGS)?;
     Ok(queues)
+}
+
+fn trim_position(store: &ParameterStore) -> Option<f64> {
+    store
+        .normalized_value(store.float_parameter("trim").ok()?.index())
+        .ok()
 }
 
 fn limits() -> StateLimits {
@@ -118,7 +124,7 @@ where
     instance
         .activate(bound, config, DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
-    let mut projection = Projection::new(instance);
+    let mut projection = Projection::new(instance, BINDINGS);
     projection.prepare(MAX_FRAMES);
     projection
 }
@@ -268,14 +274,14 @@ fn active_replacement_preserves_plain_bits_without_callback_heap_traffic() {
     let anchor = probe
         .runtime
         .parameters()
-        .normalized_value(controls.trim)
+        .normalized_value(controls.level)
         .unwrap();
     publication.finish(start, controls.read(probe.runtime.parameters()));
     let counts = COUNTS.replace(None);
     assert!(pending);
     assert_eq!(counts, Some((0, 0)));
     assert_eq!(anchor.to_bits(), 0.3_f64.sqrt().to_bits());
-    assert_eq!(publication.latest().trim().to_bits(), 0.3_f64.to_bits());
+    assert_eq!(publication.latest().level().to_bits(), 0.3_f64.to_bits());
     probe.runtime.deactivate().unwrap();
 }
 
@@ -301,7 +307,7 @@ fn maximum_point_budget_includes_the_synthesized_anchor_without_heap_traffic() {
         )
     });
     let mut borrowed = queues(&queue).unwrap();
-    borrowed.insert(borrow(&bypass)).unwrap();
+    borrowed.insert(borrow(&bypass), BINDINGS).unwrap();
     let mut samples = [[1.0; MAX_FRAMES as usize]; 2];
     COUNTS.set(Some((0, 0)));
     let result = probe.process(

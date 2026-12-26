@@ -1,4 +1,6 @@
 //! Direct render and state references for the separately loaded module.
+#[path = "../../../examples/stereo-gain/gain.rs"]
+mod gain;
 #[path = "../../../examples/clap-conformance/dsp/qualification/trim.rs"]
 mod trim;
 use chassis_conformance_dsp::{ConformanceEffect, ConformanceProcessor};
@@ -147,8 +149,58 @@ where
     Ok(states)
 }
 
+// Use plain per-sample steps as an oracle for the host's implicit ramp.
+fn gain_reference<S: Copy + Into<f64>>(
+    path: &Path,
+    sample: impl Fn(f64) -> S,
+) -> Result<Vec<u8>, Box<dyn Error>>
+where
+    gain::GainProcessor: Process<S>,
+{
+    let bound = BoundComponent::new(gain::Gain)?;
+    let mut instance = bound.instantiate();
+    let index = gain::GAIN.resolve(instance.parameters())?.index();
+    let config = ProcessConfig::new(48000., None, NonZeroU32::new(16).unwrap(), 9)?;
+    instance.activate(&bound, config, DEFAULT_EFFECT_CONFIGURATION)?;
+    let dry = trim::dry_stereo().map(|lane| lane.map(&sample));
+    let mut wet = dry;
+    let events: [_; 9] = std::array::from_fn(|i| {
+        let offset = u32::try_from(i).unwrap();
+        let level = if i == 8 {
+            0.3
+        } else {
+            0.25 + f64::from(offset + 1) / 16.0
+        };
+        ParameterEvent::set(offset, index, ParameterEventValue::Float(level))
+    });
+    instance.process_stereo_in_place(
+        ProcessContext::new(
+            ProcessMode::Realtime,
+            &TransportSnapshot::UNKNOWN,
+            ParameterEvents::new(&events, 16, 9)?,
+        ),
+        &mut wet,
+    )?;
+    let mut output = fs::File::create(path)?;
+    for value in [dry, wet].into_iter().flatten().flatten() {
+        writeln!(output, "{}", value.into())?;
+    }
+    instance.deactivate()?;
+    Ok(instance.encode_state(StateLimits::default())?)
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let destination = PathBuf::from(env::args_os().nth(1).ok_or("missing reference directory")?);
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "convert dry input before processing"
+    )]
+    let gain = gain_reference(&destination.join("gain32.txt"), |x| x as f32)?;
+    assert_eq!(
+        gain,
+        gain_reference(&destination.join("gain64.txt"), std::convert::identity)?
+    );
+    fs::write(destination.join("gain.chss"), gain)?;
     let bound = BoundComponent::new(ConformanceEffect::new(2))?;
     #[allow(
         clippy::cast_possible_truncation,

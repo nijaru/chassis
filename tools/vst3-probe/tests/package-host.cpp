@@ -133,22 +133,28 @@ void checkFullBlock(IAudioProcessor& audio, bool sidechain = false) {
 struct Instance {
     IComponent* component;
     IAudioProcessor* audio;
-    int32 mode, format;
+    int32 mode, format, inputCount;
     explicit Instance(IPluginFactory& factory, const PClassInfo& effect, int32 format = kSample64,
-                      int32 mode = kOffline) : mode(mode), format(format) {
+                      int32 mode = kOffline, int32 inputCount = 2)
+        : mode(mode), format(format), inputCount(inputCount) {
         void* ptr = nullptr;
         REQUIRE(factory.createInstance(effect.cid, INLINE_UID_OF(IComponent), &ptr) == kResultOk && ptr);
         component = static_cast<IComponent*>(ptr);
         REQUIRE(component->initialize(&factory) == kResultOk);
         REQUIRE(component->queryInterface(INLINE_UID_OF(IAudioProcessor), &ptr) == kResultOk && ptr);
         audio = static_cast<IAudioProcessor*>(ptr);
-        REQUIRE(component->getBusCount(kAudio, kInput) == 2);
+        REQUIRE(component->getBusCount(kAudio, kInput) == inputCount);
         REQUIRE(component->getBusCount(kAudio, kOutput) == 1);
         BusInfo info{};
-        REQUIRE(component->getBusInfo(kAudio, kInput, 1, info) == kResultOk);
-        REQUIRE(info.busType == kAux && info.channelCount == 2 && !(info.flags & BusInfo::kDefaultActive));
-        REQUIRE(component->activateBus(kAudio, kInput, 1, true) == kResultOk);
-        REQUIRE(component->activateBus(kAudio, kInput, 1, false) == kResultOk);
+        if (inputCount == 2) {
+            REQUIRE(component->getBusInfo(kAudio, kInput, 1, info) == kResultOk);
+            REQUIRE(info.busType == kAux && info.channelCount == 2 && !(info.flags & BusInfo::kDefaultActive));
+            REQUIRE(component->activateBus(kAudio, kInput, 1, true) == kResultOk);
+            REQUIRE(component->activateBus(kAudio, kInput, 1, false) == kResultOk);
+        } else {
+            REQUIRE(component->getBusInfo(kAudio, kInput, 1, info) == kInvalidArgument);
+            REQUIRE(component->activateBus(kAudio, kInput, 1, true) == kInvalidArgument);
+        }
         for (auto direction : {kInput, kOutput}) {
             REQUIRE(component->getBusInfo(kAudio, direction, 0, info) == kResultOk);
             REQUIRE(info.busType == kMain && info.channelCount == 2);
@@ -156,7 +162,7 @@ struct Instance {
         }
         SpeakerArrangement inputs[]{SpeakerArr::kStereo, SpeakerArr::kStereo};
         SpeakerArrangement output = SpeakerArr::kStereo;
-        REQUIRE(audio->setBusArrangements(inputs, 2, &output, 1) == kResultOk);
+        REQUIRE(audio->setBusArrangements(inputs, inputCount, &output, 1) == kResultOk);
         REQUIRE(component->setActive(true) != kResultOk);
         REQUIRE(audio->canProcessSampleSize(format) == kResultOk);
         REQUIRE(audio->canProcessSampleSize(-1) != kResultOk);
@@ -191,7 +197,9 @@ struct Instance {
 #include "precision-cases.hpp"
 
 int main(int argc, char** argv) {
-    REQUIRE(argc == 3);
+    REQUIRE(argc == 4);
+    const bool gain = std::strcmp(argv[3], "gain") == 0;
+    REQUIRE(gain || std::strcmp(argv[3], "trim") == 0);
     const std::string root = std::string(argv[2]) + "/";
     const auto initial = readFile(root + "initial.chss");
     const auto expected = readFile(root + "expected.chss");
@@ -210,16 +218,41 @@ int main(int argc, char** argv) {
     REQUIRE(factory->createInstance(unknown, INLINE_UID_OF(IComponent), &ptr) != kResultOk && !ptr);
     ptr = factory;
     REQUIRE(factory->createInstance(effect.cid, INLINE_UID_OF(IEditController), &ptr) != kResultOk && !ptr);
-    Instance a(*factory, effect), b(*factory, effect);
+    REQUIRE(std::strcmp(effect.name, gain ? "Stereo Gain" : "Chassis Trim") == 0);
+    Instance a(*factory, effect, kSample64, kOffline, gain ? 1 : 2);
     TUID controllerID{};
     REQUIRE(a.component->getControllerClassId(controllerID) == kResultOk);
     REQUIRE(std::memcmp(controllerID, editor.cid, sizeof(TUID)) == 0);
     REQUIRE(factory->createInstance(controllerID, INLINE_UID_OF(IEditController), &ptr) == kResultOk && ptr);
     auto* controller = static_cast<IEditController*>(ptr);
     REQUIRE(controller->initialize(factory) == kResultOk);
+    if (gain) {
+        a.release();
+        ParameterInfo level{};
+        REQUIRE(controller->getParameterCount() == 1);
+        REQUIRE(controller->getParameterInfo(0, level) == kResultOk);
+        REQUIRE(level.id == 77 && level.stepCount == 0 && level.defaultNormalizedValue == 1);
+        REQUIRE((level.flags & ParameterInfo::kCanAutomate) && !(level.flags & ParameterInfo::kIsBypass));
+        ParameterInfo missing{};
+        REQUIRE(controller->getParameterInfo(1, missing) == kInvalidArgument);
+        REQUIRE(controller->normalizedParamToPlain(level.id, 0.3) == 0.3);
+        REQUIRE(controller->plainParamToNormalized(level.id, 0.3) == 0.3);
+        REQUIRE(controller->setParamNormalized(7003, 1) == kInvalidArgument);
+        for (int32 mode : {kOffline, kRealtime, kPrefetch}) {
+            gainCases<float>(*factory, effect, *controller, level.id, mode, root);
+            gainCases<double>(*factory, effect, *controller, level.id, mode, root);
+        }
+        REQUIRE(controller->terminate() == kResultOk && controller->release() == 0);
+        REQUIRE(factory->release() == 0);
+        module.close();
+        std::puts("Stereo Gain: main-only, linear automation, direct state and recall passed");
+        return 0;
+    }
+    Instance b(*factory, effect);
     ParameterInfo trim{}, bypass{};
     REQUIRE(controller->getParameterCount() == 2 && controller->getParameterInfo(0, trim) == kResultOk);
     REQUIRE(controller->getParameterInfo(1, bypass) == kResultOk && bypass.id != trim.id);
+    REQUIRE(trim.id == 7002 && bypass.id == 7003);
     REQUIRE(bypass.stepCount == 1 && (bypass.flags & ParameterInfo::kIsBypass));
     REQUIRE((bypass.flags & ParameterInfo::kCanAutomate) && bypass.defaultNormalizedValue == 0.0);
     REQUIRE(controller->setParamNormalized(bypass.id, 0.5) == kResultOk);

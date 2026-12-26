@@ -34,25 +34,38 @@ CARGO_ENCODED_RUSTFLAGS="-Lnative=$work" CARGO_TARGET_DIR="$work/target" \
 # The second host links no Rust code. It must find the factory in a real module.
 probe="$repo/tools/vst3-probe"
 export CARGO_TARGET_DIR="$work/target"
-cargo build --release --locked --manifest-path "$probe/Cargo.toml" --lib --example reference
-"$work/target/release/examples/reference" "$work"
-bundle="$work/ChassisTrim.vst3"
+cargo build --release --locked --manifest-path "$probe/Cargo.toml" --examples
+examples="$work/target/release/examples"
+"$examples/reference" "$work"
 if [[ $(uname -s) == Darwin ]]; then
-    mkdir -p "$bundle/Contents/MacOS"
-    cp "$work/target/release/libchassis_vst3_probe.dylib" "$bundle/Contents/MacOS/ChassisTrim"
-    cp "$probe/Info.plist" "$bundle/Contents/Info.plist"
-    module="$bundle"
     libraries=(-framework CoreFoundation)
 else
-    module="$bundle/Contents/$(uname -m)-linux/ChassisTrim.so"
-    mkdir -p "$(dirname "$module")"
-    cp "$work/target/release/libchassis_vst3_probe.so" "$module"
     libraries=(-ldl)
 fi
 "${CXX:-c++}" -std=c++17 -O2 -fno-exceptions -fno-rtti -ffp-contract=off \
     -pthread -Wall -Wextra -Werror -isystem "$work" "$probe/tests/package-host.cpp" \
     -o "$work/package-host" "${libraries[@]}"
-"$work/package-host" "$module" "$work"
-if [[ $# == 2 ]]; then
-    "$2" "$bundle"
-fi
+for effect in trim gain; do
+    case "$effect" in
+        trim) name=ChassisTrim ;;
+        gain) name=StereoGain ;;
+    esac
+    bundle="$work/$name.vst3"
+    if [[ $(uname -s) == Darwin ]]; then
+        mkdir -p "$bundle/Contents/MacOS"
+        cp "$examples/lib$effect.dylib" "$bundle/Contents/MacOS/$name"
+        plist="$bundle/Contents/Info.plist"
+        cp "$probe/Info.plist" "$plist"
+        plutil -replace CFBundleExecutable -string "$name" "$plist"
+        plutil -replace CFBundleIdentifier -string "org.nijaru.chassis.probe.$effect" "$plist"
+        module="$bundle"
+    else
+        module="$bundle/Contents/$(uname -m)-linux/$name.so"
+        mkdir -p "$(dirname "$module")"
+        cp "$examples/lib$effect.so" "$module"
+    fi
+    "$work/package-host" "$module" "$work" "$effect"
+    if [[ $# == 2 ]]; then
+        "$2" "$bundle"
+    fi
+done

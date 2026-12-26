@@ -1,4 +1,4 @@
-//! Continuous trim and stepped bypass for the stereo fixture.
+//! Continuous level and optional stepped bypass for the stereo fixture.
 
 use chassis_runtime::{
     audio::{AudioPortIndex, MAIN_INPUT, MAIN_OUTPUT},
@@ -11,14 +11,15 @@ use chassis_runtime::{
 use vst3::{
     ComRef,
     Steinberg::{
-        Vst::{IParamValueQueue, IParamValueQueueTrait, ParamID},
+        Vst::{IParamValueQueue, IParamValueQueueTrait},
         kResultOk,
     },
 };
 
-use super::{MAX_FRAMES, controls::Controls};
-pub const TRIM_ID: ParamID = 7002;
-pub const BYPASS_ID: ParamID = 7003;
+use super::{
+    MAX_FRAMES,
+    controls::{Bindings, Controls},
+};
 pub const MAX_EVENTS: u32 = 2 * MAX_FRAMES;
 
 // Match the runtime's Boolean normalization for controller, flush and audio.
@@ -28,16 +29,16 @@ pub fn bypass_on(normalized: f64) -> bool {
 
 #[derive(Default)]
 pub struct Queues<'a> {
-    trim: Option<HostQueue<'a>>,
+    level: Option<HostQueue<'a>>,
     bypass: Option<HostQueue<'a>>,
 }
 
 impl<'a> Queues<'a> {
-    pub fn insert(&mut self, queue: HostQueue<'a>) -> Result<(), Error> {
+    pub fn insert(&mut self, queue: HostQueue<'a>, ids: Bindings) -> Result<(), Error> {
         // SAFETY: the caller lends the queue for this block.
         let slot = match unsafe { queue.0.getParameterId() } {
-            TRIM_ID => &mut self.trim,
-            BYPASS_ID => &mut self.bypass,
+            id if id == ids.level.1 => &mut self.level,
+            id if ids.is_bypass(id) => &mut self.bypass,
             _ => return Err(Error::WrongParameter),
         };
         if slot.is_some() {
@@ -46,12 +47,6 @@ impl<'a> Queues<'a> {
         *slot = Some(queue);
         Ok(())
     }
-}
-
-#[cfg_attr(all(test, not(feature = "native-host")), allow(dead_code))]
-pub(super) fn trim_position(store: &chassis_runtime::parameters::ParameterStore) -> Option<f64> {
-    let trim = store.float_parameter("trim").ok()?.index();
-    store.normalized_value(trim).ok()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -136,17 +131,24 @@ pub struct Projection<P: Processor> {
     pub(super) controls: Controls,
     events: Vec<ParameterEvent>,
     pub(super) sidechain: Option<AudioPortIndex>,
+    pub(super) input_buses: i32,
     input: AudioPortIndex,
     output: AudioPortIndex,
 }
 
 impl<P: Processor> Projection<P> {
-    pub fn new(runtime: InstanceRuntime<P>) -> Self {
-        // Setup for the known trim/bypass fixture and its exact stereo layout.
-        let controls = Controls::bind(runtime.parameters());
+    pub fn new(runtime: InstanceRuntime<P>, ids: Bindings) -> Self {
+        let controls = Controls::bind(runtime.parameters(), ids);
         let input = runtime.schema().audio_port_index(&MAIN_INPUT).unwrap();
         let output = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
+        let input_buses = 1 + i32::from(
+            runtime
+                .schema()
+                .audio_port_index(&chassis_runtime::audio::SIDECHAIN_INPUT)
+                .is_some(),
+        );
         Self {
+            input_buses,
             runtime,
             restore_anchor: None,
             sidechain: None,
@@ -171,23 +173,20 @@ impl<P: Processor> Projection<P> {
                 .transpose()
                 .map(Option::flatten)
         };
-        let trim = endpoint(queues.trim)?;
+        let level = endpoint(queues.level)?;
         let bypass = endpoint(queues.bypass)?;
-        // Complete every foreign read before changing either control. Trim is
+        // Complete every foreign read before changing either control. Level is
         // the sole fallible mapping. The Boolean slot was resolved at binding.
         let mut parameters = self.runtime.parameters_mut();
-        if let Some(value) = trim {
+        if let Some(value) = level {
             parameters
-                .set_normalized_index(self.controls.trim, value)
+                .set_normalized_index(self.controls.level, value)
                 .map_err(|_| Error::InvalidPoint)?;
             self.restore_anchor = None;
         }
-        if let Some(value) = bypass {
+        if let (Some(value), Some(index)) = (bypass, self.controls.bypass) {
             parameters
-                .set_event_value(
-                    self.controls.bypass,
-                    ParameterEventValue::Boolean(bypass_on(value)),
-                )
+                .set_event_value(index, ParameterEventValue::Boolean(bypass_on(value)))
                 .expect("bound Boolean slot");
         }
         Ok(())
@@ -213,11 +212,11 @@ impl<P: Processor> Projection<P> {
         }
         let events = &mut self.events;
         events.clear();
-        if let Some(queue) = queues.trim {
+        if let Some(queue) = queues.level {
             let anchor = self
                 .runtime
                 .parameters()
-                .normalized_coordinate(self.controls.trim)
+                .normalized_coordinate(self.controls.level)
                 .map_err(|_| Error::WrongParameter)?
                 .or(self.restore_anchor);
             queue.visit(frames, |offset, value| {
@@ -226,31 +225,30 @@ impl<P: Processor> Projection<P> {
                     // zero was absent, so synthesis stays inside the frame cap.
                     let anchor = anchor.ok_or(Error::MissingAnchor)?;
                     let zero = anchor + (value - anchor) / f64::from(offset + 1);
-                    events.push(ParameterEvent::normalized_set(0, self.controls.trim, zero));
+                    events.push(ParameterEvent::normalized_set(0, self.controls.level, zero));
                 }
                 events.push(if events.is_empty() {
-                    ParameterEvent::normalized_set(offset, self.controls.trim, value)
+                    ParameterEvent::normalized_set(offset, self.controls.level, value)
                 } else {
-                    ParameterEvent::normalized_linear(offset, self.controls.trim, value)
+                    ParameterEvent::normalized_linear(offset, self.controls.level, value)
                 });
                 Ok(())
             })?;
         }
-        let has_trim = !events.is_empty();
-        if let Some(queue) = queues.bypass {
+        let has_level = !events.is_empty();
+        if let (Some(queue), Some(index)) = (queues.bypass, self.controls.bypass) {
             queue.visit(frames, |offset, value| {
                 events.push(ParameterEvent::set(
                     offset,
-                    self.controls.bypass,
+                    index,
                     ParameterEventValue::Boolean(bypass_on(value)),
                 ));
                 Ok(())
             })?;
             // Each queue has unique offsets. The secondary key makes matching
             // offsets deterministic regardless of the host's queue order.
-            if has_trim {
-                events
-                    .sort_unstable_by_key(|e| (e.offset(), e.parameter() == self.controls.bypass));
+            if has_level {
+                events.sort_unstable_by_key(|e| (e.offset(), e.parameter() == index));
             }
         }
         let event_view =
@@ -283,7 +281,7 @@ impl<P: Processor> Projection<P> {
             _ => return Err(Error::AudioShape),
         }
         .map_err(Error::Runtime)?;
-        if has_trim {
+        if has_level {
             // Successful automation publishes its own exact source coordinate.
             self.restore_anchor = None;
         }

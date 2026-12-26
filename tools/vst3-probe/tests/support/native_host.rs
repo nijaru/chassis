@@ -18,8 +18,7 @@ use vst3::Steinberg::{
 
 use super::{
     BoundComponent, Class, ComWrapper, ConformanceEffect, limits, preset,
-    processor::AudioProcessor, projection::TRIM_ID, projection::trim_position,
-    state_stream::StateStream,
+    processor::AudioProcessor, queue::TRIM_ID, state_stream::StateStream, trim_position,
 };
 
 struct Controller {

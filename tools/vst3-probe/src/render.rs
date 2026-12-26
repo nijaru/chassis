@@ -105,7 +105,8 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     let omitted = (data.numInputs, data.numOutputs) == (0, 0);
     let min_inputs = if projection.sidechain.is_some() { 2 } else { 1 };
     if !omitted
-        && (!(min_inputs..=super::INPUT_BUSES).contains(&data.numInputs) || data.numOutputs != 1)
+        && (!(min_inputs..=projection.input_buses).contains(&data.numInputs)
+            || data.numOutputs != 1)
     {
         return Err(kInvalidArgument);
     }
@@ -114,7 +115,7 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
         || unsafe { zero_channels(data.inputs, data.numInputs)? && zero_channels(data.outputs, 1)? }
     {
         // SAFETY: only synchronous parameter objects are borrowed, no audio.
-        let queues = unsafe { host_queues(&data)? };
+        let queues = unsafe { host_queues(&data, projection.controls.ids)? };
         return projection
             .flush(queues, frames)
             .map_err(|_| kInvalidArgument);
@@ -135,7 +136,7 @@ pub(crate) unsafe fn render<S: Sample, P: Process<S>>(
     };
     validate_aliases(inputs, auxiliary, outputs, frames)?;
     // SAFETY: Live callable VST3 objects with stable queue data for this block.
-    let queues = unsafe { host_queues(&data)? };
+    let queues = unsafe { host_queues(&data, projection.controls.ids)? };
     // Two bounded copies avoid constructing Rust references into foreign audio.
     // Publish neither output samples nor output metadata until DSP succeeds.
     let (main, aux) = scratch.split_at_mut(2 * frames);
@@ -263,7 +264,10 @@ unsafe fn zero_channels(buses: *mut AudioBusBuffers, count: i32) -> Result<bool,
     Ok(true)
 }
 
-unsafe fn host_queues(data: &ProcessData) -> Result<Queues<'_>, tresult> {
+unsafe fn host_queues(
+    data: &ProcessData,
+    ids: super::controls::Bindings,
+) -> Result<Queues<'_>, tresult> {
     let mut result = Queues::default();
     let changes = data.inputParameterChanges;
     if changes.is_null() {
@@ -287,7 +291,7 @@ unsafe fn host_queues(data: &ProcessData) -> Result<Queues<'_>, tresult> {
         }
         // SAFETY: the host keeps each queue stable until process returns.
         let queue = unsafe { HostQueue::borrow(ComRef::from_raw_unchecked(queue)) };
-        result.insert(queue).map_err(|_| kInvalidArgument)?;
+        result.insert(queue, ids).map_err(|_| kInvalidArgument)?;
     }
     Ok(result)
 }

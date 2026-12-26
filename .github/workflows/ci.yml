@@ -92,7 +92,7 @@ jobs:
         run: cargo +1.98.0 check --workspace --all-features --all-targets --locked
       - name: Test isolated VST3 probes
         run: cargo +1.98.0 test --release --locked --manifest-path tools/vst3-probe/Cargo.toml
-      - name: Check the same VST3 bundle with CoreFoundation and Steinberg's validator
+      - name: Check both VST3 bundles with CoreFoundation and Steinberg's validator
         if: runner.os == 'macOS'
         timeout-minutes: 10
         run: RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-vst3-validator.sh
