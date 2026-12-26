@@ -1,7 +1,9 @@
-# Current task — VST3 edits with and without audio
+# Current task — VST3 processing and control ownership
 
-[Milestone](roadmap.md) · [Precision results](design/validation.md#dual-precision-vst3-package) · [Host contracts](research/vst3-deployment.md#remaining-host-contracts)
+[Milestone](roadmap.md) · [Offline results](design/validation.md#vst3-flush-and-bypass) · [Host contracts](research/vst3-deployment.md#remaining-host-contracts)
 
-Extend the loaded offline effect to handle parameter-only flush and stepped bypass alongside continuous trim. Check the pinned SDK's legal call shapes and lifecycle first. Keep the controller's presentation separate from processor state. Apply a valid flush without advancing audio, touching absent buffers or fabricating a frame. Preserve normalized trim anchors and Boolean step timing across blocks, including while bypassed.
+The isolated module now renders both precisions, handles timed trim and bypass, flushes without audio and reopens state. Its single `try_lock` still makes a control call capable of interrupting processing. Keep realtime mode disabled until the ownership and failure boundaries are qualified.
 
-Use the standalone C++ host to verify both queue orders, same-offset edits, rejection without partial publication, subsequent audio in both precisions and fresh-instance CHSS recall. Compare with the direct processor. Reproduce any shared runtime gap without a host before modifying core behavior. Keep active restore and realtime ownership as distinct gates; do not enable realtime mode on the offline mutex-backed module.
+Separate exclusive active processing from UI-thread state access. Start with the fixed effect and a host save that overlaps processing: pause the stream writer, process another block without waiting, then verify the saved bytes describe one completed generation and reopen correctly. Review the existing CLAP publication design before introducing another bridge. Keep VST3 types and foreign ownership out of `chassis-runtime`.
+
+Define active load ordering, stop/deactivation, panic containment and final-owner reclamation explicitly. Verify callback bounds, overlap, retry and teardown separately from ordinary render correctness. An overlapping save alone is not enough to enable realtime mode. Keep the external M4 consumer and offline checks passing.

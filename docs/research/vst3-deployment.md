@@ -18,7 +18,7 @@ The [first loaded module](../design/validation.md#vst3-offline-module) covers di
 
 ### Remaining host contracts
 
-The [pinned processing header](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c/vst/ivstaudioprocessor.h#L187-L196) permits zero-channel buffers for parameter flush. Handle that path before touching audio. A flush must change controls without rendering a fictitious sample. Bypass is a stepped Boolean, so merge it with continuous trim in sample order without interpolating it or losing the trim anchor.
+The [pinned processing header](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c/vst/ivstaudioprocessor.h#L187-L196) permits zero-channel buffers for parameter flush. The [host FAQ](https://steinbergmedia.github.io/vst3_dev_portal/pages/FAQ/Processing.html#q-can-the-host-call-the-process-function-without-audio-buffers) also permits zero input and output bus counts. The [offline module checks](../design/validation.md#vst3-flush-and-bypass) exercise both during processing, separately from complete state replacement.
 
 The [component header](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c/vst/ivstcomponent.h#L198-L204) permits UI-thread state access during processing. The fixture rejects active loads and overlapping mutation. Before claiming realtime support, separate audio ownership from control admission and define coherent active save, replacement, and off-audio reclamation. Removing the mutex alone would leave that contract unresolved.
 

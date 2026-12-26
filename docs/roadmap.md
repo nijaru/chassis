@@ -8,7 +8,9 @@ Every deployment depends on the [core stability gates](design/sdk-baseline.md#co
 
 ## Active milestone — second plug-in format
 
-The [first plug-in walkthrough](../examples/stereo-gain/README.md) completes the [authoring pass](design/effect-authoring.md): linked stereo traversal, main-only declarations and typed float controls now work in an external project. Both packaged effects matched their direct references at 48 kHz. The [compressor rate issue](design/validation.md#compressor-rate-qualification) is resolved, and the [macOS headless checks](design/validation.md#headless-clap-candidate-at-4aed1a7) passed. The [REAPER 7.86 check](design/validation.md#reaper-786-candidate-refresh) passed for the same-build CLAP fixtures. An independent host [loaded the first offline VST3 package](design/validation.md#vst3-offline-module). [Both precisions](design/validation.md#dual-precision-vst3-package) now match the direct reference across block partitions. The [next task](next-runtime-slice.md) is handling host edits with and without audio before addressing realtime ownership.
+The [stereo walkthrough](../examples/stereo-gain/README.md) covers direct processing and CLAP export. The [CLAP candidate](design/validation.md#headless-clap-candidate-at-4aed1a7) passed the [same-build REAPER smoke](design/validation.md#reaper-786-candidate-refresh).
+
+The offline VST3 module now handles [both precisions](design/validation.md#dual-precision-vst3-package), [parameter-only edits and stepped bypass](design/validation.md#vst3-flush-and-bypass). The [next task](next-runtime-slice.md) is to separate audio ownership from control access before enabling realtime processing.
 
 ## Product readiness after authoring
 

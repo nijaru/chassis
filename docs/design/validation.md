@@ -351,6 +351,16 @@ The separate plain `0.3` case includes input `3/16`: rounding the gain before mu
 
 All 13 isolated tests and the linked C++ restore case passed, along with 515 default and 539 all-feature workspace tests. Formatting and warning-denied Clippy passed with Rust 1.98.0 and stable. The M4 consumer restored state, matched canonical bytes and passed CLAP validation (35 passed, 9 skipped, no warnings or failures).
 
+### VST3 flush and bypass
+
+At `d5d380d` on macOS arm64 with Rust 1.98.0, the [standalone host](../../tools/vst3-probe/tests/precision-cases.hpp) exercised parameter-only updates with no buses and with zero-channel descriptors. Both f32 and f64 passed with trim first and bypass first. Duplicate queues, out-of-range points and an invalid offset left the previous saved state intact. The controller changed its own presentation without editing DSP; loading component state explicitly synchronized it.
+
+A same-sample ramp endpoint and unbypass, followed by bypass mid-ramp, matched the [direct render](../../tools/vst3-probe/examples/reference.rs) sample for sample. Reopening the saved bytes restored bypass and the completed trim. Flushing only bypass off exposed the held gain. The separate linked C++ restore check passed.
+
+All 14 Rust probe tests passed. A processor that fails on its second invocation still completed the first audio block after a flush. The flush and maximum mixed-queue projection recorded no calling-thread heap traffic in those tests. This does not qualify the module's mutex or concurrent state handling for realtime use.
+
+Workspace tests passed (515 default, 539 all features), as did formatting and Clippy on 1.98.0 and stable, cargo-deny and cargo-machete. The M4 consumer reopened unchanged state, matched canonical bytes and passed CLAP validation (35 passed, 9 skipped, no warnings or failures).
+
 ## Host matrix
 
 The [candidate support boundary](sdk-baseline.md#compiler-targets-and-hosts) names the only DAW integration under review. Keep project and media from the writer build before claiming cross-build recall. A missing host run limits that claim; a reproducible runtime or adapter defect belongs in the corresponding headless tests.
