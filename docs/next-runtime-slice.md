@@ -1,9 +1,7 @@
-# Current task — interrupted range renders
+# Current task — fresh SDK consumer
 
-[Milestone](roadmap.md) · [Range example](../crates/chassis-runtime/examples/support/range_render.rs) · [Block delivery](design/composition.md#block-delivery)
+[Milestone](roadmap.md) · [Validation record](design/validation.md)
 
-Extend the range example's tests to cancel at a block boundary inside the wet ramp. Check the render status, consumed and written counts, and the exact prefix delivered to the sink.
+Start outside the workspace with a fresh consumer and only the public authoring instructions. Build a small effect, embed it, automate a parameter and restore saved state. Package the same component as CLAP and compare direct and exported output for identical input, automation and initial state.
 
-Resume at the first unwritten source frame on the same active insert. Compare the joined result against uninterrupted playback under a different schedule. Also cancel during discarded replay: no selected samples should reach the sink. Keep the zero-latency, zero-tail constraint explicit. Do not assume a stopped processor, a failed sink or a drained effect can resume the same way.
-
-Run the release example tests and workspace checks, record evidence and advance this task.
+Record the first undocumented step, any source inspection needed, platform assumptions and validation failures. Keep build results, output comparisons, pinned validator evidence and real-host support separate. Use the observed friction to choose the next change.

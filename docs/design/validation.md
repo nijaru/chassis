@@ -106,7 +106,9 @@ Across realtime and sequential offline processing, three schedules (one frame, i
 
 Run `cargo run --locked -p chassis-runtime --example embedded_compressor`. The [range render](../../crates/chassis-runtime/examples/support/range_render.rs) discards 1,061 frames of replay using 64 frames of stereo scratch. The selection starts 26 intervals into a 64-interval wet ramp, after a right-channel peak at frame 1,034. Both channels of all 90 frames in `1061..1151` matched a differently partitioned 1,200-frame continuous pass exactly, including the first and last frames. Starting cold changed the first left sample. This insert has no latency or tail; exact equality here is specific to this ramp and signal.
 
-The example passed all seven release tests. Workspace tests passed with default and all features (502 and 526), along with formatting, all-target all-feature Clippy, cargo-deny and cargo-machete.
+Cancellation after 16 replay blocks reported 1,024 frames consumed and written to discard, with no selection sink calls. After complete replay, cancellation after blocks of 1 and 17 frames reported 18 consumed and written. The retained stereo prefix and its frame positions matched continuous playback. Resuming at source frame 1,079 on the same active insert reproduced all 90 frames when joined to that prefix. Neither pass drained. This does not establish recovery after a stop, sink failure or drain.
+
+All nine release example tests passed. Workspace tests passed with default and all features (504 and 528), along with formatting, all-target all-feature Clippy, cargo-deny and cargo-machete.
 
 Run `cargo test --release --locked -p chassis-runtime --example embedded_compressor`. The [seek fixture](../../crates/chassis-runtime/examples/support/compressor_ramp.rs) compares a continuous stereo pass with an independently partitioned offline render. A transient at frame 10 drives a linked detector before a wet ramp over frames 11–75. Starting cold at frame 37 with the correct ramp anchor changes the first selected sample.
 
