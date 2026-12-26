@@ -377,6 +377,16 @@ All 16 release probe tests passed, including repeated identical preset values, s
 
 This is [fixed-effect state ordering](../../tools/vst3-probe/README.md#active-state-ordering), not realtime callback, resource replacement or DAW qualification.
 
+### VST3 callback ownership
+
+At `9c49a6e` on macOS arm64 with Rust 1.98.0, the [independent host](../../tools/vst3-probe/tests/precision-cases.hpp) attempted process, stop and deactivation both inside a queue callback and from another thread while that callback was paused. All three operations failed without changing the competing block's samples or silence flags. The original block still matched the direct render. Both precisions and layouts passed, including ordered stop, deactivation, reactivation, release and module unload.
+
+The [instrumented component tests](../../tools/vst3-probe/src/component/tests.rs) used the same COM implementation with a test-only processor wrapper. The calling-thread allocator recorded no allocations or frees for start, a 512-frame f64 in-place block with 1,024 points, a full-budget flush, returned DSP failure, failed retry, stop and refused restart. An injected panic returned an ABI error without committing output. Panic machinery was not measured for heap traffic.
+
+Normal and failed processors and the captured panic payload were destroyed on the thread calling deactivation, not on the worker that processed and stopped. A fresh activation succeeded after failure. When the test skipped teardown after a panic, the final COM release reclaimed the abandoned activation on the releasing thread. Keeping that release off audio is a host obligation. These checks do not prove callback deadlines or general plug-in safety.
+
+Four library tests and 16 queue-target tests passed in release mode (one shared publication case), plus the linked C++ restore check. Workspace tests passed (515 default, 539 all features), formatting and warning-denied Clippy passed on 1.98.0 and stable, and dependency checks passed. The unchanged M4 consumer restored baseline state, matched canonical bytes and passed 35 CLAP validator checks with 9 skipped and no warnings or failures.
+
 ## Host matrix
 
 The [candidate support boundary](sdk-baseline.md#compiler-targets-and-hosts) names the only DAW integration under review. Keep project and media from the writer build before claiming cross-build recall. A missing host run limits that claim; a reproducible runtime or adapter defect belongs in the corresponding headless tests.

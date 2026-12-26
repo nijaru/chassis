@@ -1,9 +1,9 @@
-# Current task — VST3 callback ownership and teardown
+# Current task — VST3 realtime mode
 
-[Milestone](roadmap.md) · [Active load results](design/validation.md#vst3-active-replacement) · [Host contracts](research/vst3-deployment.md#remaining-host-contracts)
+[Milestone](roadmap.md) · [Ownership checks](design/validation.md#vst3-callback-ownership) · [Host contracts](research/vst3-deployment.md#remaining-host-contracts)
 
-The offline module now handles concurrent save and active replacement without the state thread borrowing DSP. Processing and start/stop still use a mutex. Establish bounded exclusive callback access and off-audio reclamation for the fixed effect before advertising realtime mode.
+The isolated package still negotiates offline only. Enable realtime processing for the fixed effect through the same component, queues and state bridge. Review the pinned processing header's setup and per-block mode rules, including prefetch, before deciding which transitions to admit. Pass the actual execution mode to the runtime. Do not add a public export API or change the SDK dependency boundary.
 
-Exercise the actual component boundary. Pause a host queue read and attempt reentrant or overlapping process, stop and deactivation. Verify rejection without aliasing, waiting, mutating output or disturbing the first block. Then stop, deactivate, reactivate, release and unload in order. Track where the processor is destroyed on normal and failed paths. Distinguish host obligations (live COM ownership through calls, final release off audio) from adapter guarantees.
+Use the independent host to compare both precisions against direct renders, including split blocks, flush, bypass, active replacement and stop/reconfiguration between modes. Rejected calls must leave outputs and automation intact. Exercise maximum callback budgets and failure recovery through the component tests in realtime mode. Keep the offline and external M4 checks passing.
 
-Check callback allocation and destruction, panic containment, failed-activation recovery and work bounds separately from render equality. Keep active state and M4 compatibility checks passing. Keep VST3 ownership out of the runtime; no DAW or device is required.
+Separate mode support and bounded work from timing, format validation and DAW qualification. Do not launch a DAW or live device.

@@ -44,6 +44,14 @@ A successful load becomes visible to saves immediately. Audio adopts the newest 
 
 The [fixed publication](src/controls.rs) packs exact plain trim, bypass and a pending-load flag in one atomic word. Trim is restricted to [0, 1]; negative zero has its own code. Only the processing lane or stopped handback clears the flag. A successful block publishes once by comparing against its starting word with the flag clear. Even an identical preset sets the flag and defeats a stale write. This encoding is private to the fixture, not part of CHSS.
 
-The control thread owns stream I/O, state admission and the unexposed mode, which this DSP never reads. An active save combines that mode with one atomic snapshot. Deactivation returns mode to the inactive runtime. Nested state calls fail. Processing and start/stop still use an exclusive processor guard. The host must stop processing before deactivation and release final ownership off audio after all calls return.
+The control thread owns stream I/O, state admission and the unexposed mode, which this DSP never reads. An active save combines that mode with one atomic snapshot. Deactivation returns mode to the inactive runtime. Nested state calls fail.
 
-A panic during mutation poisons the affected guard; the ABI guard forgets an unexpected panic payload rather than risk a second unwind during destruction. Only the fixed fixture is constructed. This is not a realtime ownership model. The host must keep objects and pointer extents valid, make synchronous non-throwing callbacks, and release all references before module exit. See [results and limits](../../docs/design/validation.md#vst3-offline-module).
+### Processor ownership
+
+Processing, start/stop and lifecycle transitions take the [processor lane](src/lane.rs) with one atomic compare-and-exchange. A competing or nested call fails before accessing the instance. No caller waits for a handoff. Control operations still serialize separately. The host must stop before deactivation, retain an owner throughout every call and release the final reference off audio. The adapter cannot redirect the host's final COM release.
+
+A block admits at most 512 frames and two queues of at most one point per frame each. The preallocated 1,024-event vector includes any synthesized trim anchor. Mixed queues use an in-place unstable sort (worst case O(n log n)); stereo scratch holds 1,024 samples. These bounds do not limit time spent inside foreign queue methods.
+
+DSP failure or panic ends the activation. Stop retains the processor and any caught DSP panic payload for deactivation. An unexpected unwind outside that recovery path closes the lane until destruction. The ABI guard forgets unexpected payloads rather than risk another unwind. Panic handling is not deadline-safe. See [overlap and teardown checks](../../docs/design/validation.md#vst3-callback-ownership).
+
+The host must keep objects and pointer extents valid, make synchronous non-throwing callbacks, and release all references before module exit. See [results and limits](../../docs/design/validation.md#vst3-offline-module).
