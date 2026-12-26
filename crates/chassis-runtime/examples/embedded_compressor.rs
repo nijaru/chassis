@@ -231,6 +231,30 @@ fn main() {
 }
 
 #[test]
+fn rejected_rate_allows_retry_on_the_same_instance() {
+    use chassis_runtime::runtime::ActivateError;
+
+    let component = BoundComponent::new(Insert).unwrap();
+    let mut runtime = component.instantiate();
+    let config = |rate| {
+        ProcessConfig::new(rate, None, NonZeroU32::new(MAX_FRAMES).unwrap(), MAX_EVENTS).unwrap()
+    };
+    for (bad, good) in [(999., 1000.), (768_001., 768_000.)] {
+        assert!(matches!(
+            runtime.activate(&component, config(bad), DEFAULT_EFFECT_CONFIGURATION),
+            Err(ActivateError::Product(CompressorError::SampleRate))
+        ));
+        runtime
+            .activate(&component, config(good), DEFAULT_EFFECT_CONFIGURATION)
+            .unwrap();
+        runtime
+            .process_stereo_in_place(context(1, &[]), &mut [[1.], [-1.]])
+            .unwrap();
+        runtime.deactivate().unwrap();
+    }
+}
+
+#[test]
 fn split_and_paired_views_can_arrive_out_of_order() {
     use chassis_runtime::{
         audio::{MAIN_INPUT, MAIN_OUTPUT},

@@ -5,7 +5,7 @@ use core::fmt;
 /// Unsupported compressor setting. Values are rejected, never clamped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompressorError {
-    /// Sample rate outside 8–384 kHz.
+    /// Sample rate outside 1–768 kHz.
     SampleRate,
     /// Threshold outside −120 to +24 dBFS.
     Threshold,
@@ -20,7 +20,7 @@ pub enum CompressorError {
 impl fmt::Display for CompressorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::SampleRate => "sample rate must be 8000..=384000 Hz",
+            Self::SampleRate => "sample rate must be 1000..=768000 Hz",
             Self::Threshold => "threshold must be -120..=24 dBFS",
             Self::Ratio => "ratio must be 1..=100",
             Self::Attack => "attack must be 0..=60000 ms",
@@ -57,7 +57,8 @@ impl Compressor {
     /// Prepare fixed settings. Threshold is relative to unit amplitude. A ratio
     /// of 1 bypasses processing. Attack and release are time constants for gain
     /// reduction in dB: one time constant closes 1 − 1/e of the remaining gap.
-    /// Zero means immediate.
+    /// Zero means immediate. Fractional sample rates are accepted from 1,000
+    /// through 768,000 Hz inclusive.
     ///
     /// # Errors
     /// Returns [`CompressorError`] for non-finite or out-of-range settings.
@@ -68,7 +69,7 @@ impl Compressor {
         attack_ms: f64,
         release_ms: f64,
     ) -> Result<Self, CompressorError> {
-        if !(8000.0..=384_000.0).contains(&sample_rate) {
+        if !(1000.0..=768_000.0).contains(&sample_rate) {
             return Err(CompressorError::SampleRate);
         }
         if !(-120.0..=24.0).contains(&threshold_db) {

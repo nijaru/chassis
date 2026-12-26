@@ -4,7 +4,9 @@
 
 ## Signal path
 
-`new(sample_rate, threshold_db, ratio, attack_ms, release_ms)` accepts 8,000–384,000 Hz, −120 to +24 dBFS, ratios from 1:1 to 100:1 and times from 0 to 60,000 ms inclusive. Reject non-finite and out-of-range settings. Unit magnitude is 0 dBFS. There is no lookahead, added latency, clipping or makeup gain. A nonzero attack can pass transients; this is not a limiter.
+`new(sample_rate, threshold_db, ratio, attack_ms, release_ms)` accepts 1,000–768,000 Hz (including fractional rates), −120 to +24 dBFS, ratios from 1:1 to 100:1 and times from 0 to 60,000 ms inclusive. Reject non-finite and out-of-range settings. Unit magnitude is 0 dBFS. There is no lookahead, added latency, clipping or makeup gain. A nonzero attack can pass transients; this is not a limiter.
+
+These bounds cover low-rate streams and oversampled audio. They are a tested operating range, not a runtime or device restriction. The detector uses the rate only to convert a time constant into a per-frame step. At 768 kHz even the longest time spans just 46,080,000 frames: `-expm1(-1 / 46_080_000)` is about 2.17 × 10⁻⁸. Short times approach an immediate step. No resampling, rounding of the rate or rate-dependent storage is needed.
 
 For each frame, take the absolute mono input or the larger of the two stereo magnitudes. Compute target reduction in dB from the input, not the output:
 
@@ -18,6 +20,6 @@ Silence targets zero. The knee is hard. A 4:1 ratio leaves 3 dB above threshold 
 
 ## Evidence
 
-`cargo test --release --locked -p chassis-dsp --test dynamics` checks the static curve, time constants at 44.1, 48 and 96 kHz, silence, bypass, invalid settings, partitions, reset and asymmetric stereo input. The [preview regression](../../crates/chassis-dsp/tests/dynamics.rs) puts a transient one frame before selection: replay matches the full crop exactly; a cold start does not. Applications own history replay and selection.
+`cargo test --release --locked -p chassis-dsp --test dynamics` checks the static curve, attack and release at both rate bounds, 1,234.5678 Hz and 44.1/48/96 kHz, the longest time constants at both extremes, silence, bypass, invalid settings, partitions, reset and asymmetric stereo input. The [preview regression](../../crates/chassis-dsp/tests/dynamics.rs) puts a transient one frame before selection: replay matches the full crop exactly; a cold start does not. Applications own history replay and selection.
 
-Each frame advances one scalar state with bounded arithmetic, at most one logarithm and one power evaluation, no heap storage or locks. A heap probe covers linked processing and reset, not throughput or a callback deadline. Workspace checks passed with 454 default and 470 all-feature tests, formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete.
+Each frame advances one scalar state with bounded arithmetic, at most one logarithm and one power evaluation, no heap storage or locks. A heap probe covers linked processing and reset, not throughput or a callback deadline.

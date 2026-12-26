@@ -14,7 +14,7 @@ fn close(actual: f64, expected: f64) {
 fn invalid_settings_are_not_clamped() {
     use CompressorError::*;
     for (i, error, low, high) in [
-        (0, SampleRate, 8000., 384_000.),
+        (0, SampleRate, 1000., 768_000.),
         (1, Threshold, -120., 24.),
         (2, Ratio, 1., 100.),
         (3, Attack, 0., 60000.),
@@ -33,8 +33,8 @@ fn invalid_settings_are_not_clamped() {
             assert_eq!(Compressor::new(sr, t, r, a, b).unwrap_err(), error);
         }
     }
-    Compressor::new(8000., -120., 1., 0., 0.).unwrap();
-    Compressor::new(384_000., 24., 100., 60_000., 60_000.).unwrap();
+    Compressor::new(1000., -120., 1., 0., 0.).unwrap();
+    Compressor::new(768_000., 24., 100., 60_000., 60_000.).unwrap();
 }
 
 #[test]
@@ -55,18 +55,38 @@ fn immediate_hard_knee_and_unity_ratio() {
 
 #[test]
 fn step_response_matches_continuous_time_at_sample_boundaries() {
-    for rate in [44100, 48000, 96000] {
-        let mut c = Compressor::new(f64::from(rate), -24., 4., 10., 20.).unwrap();
-        let n = rate / 100;
-        for k in 1..=n {
+    for (rate, frames) in [
+        (1000., 10),
+        (1234.5678, 13),
+        (44100., 441),
+        (48000., 480),
+        (96000., 960),
+        (768_000., 7680),
+    ] {
+        let mut c = Compressor::new(rate, -24., 4., 10., 20.).unwrap();
+        for k in 1..=frames {
             let db = 20. * c.process_sample(1.).log10();
-            close(db, -18. * (1. - (-f64::from(k) / f64::from(n)).exp()));
+            close(db, -18. * (1. - (-f64::from(k) / (rate * 0.010)).exp()));
         }
-        let initial = 18. * (1. - (-1_f64).exp());
-        for k in 1..=2 * n {
+        // At fractional rates the last attack sample may be past one time constant.
+        let initial = 18. * (1. - (-f64::from(frames) / (rate * 0.010)).exp());
+        for j in 1..=2 * frames {
             let db = 20. * (c.process_sample(0.01) / 0.01).log10();
-            close(db, -initial * (-f64::from(k) / f64::from(2 * n)).exp());
+            close(db, -initial * (-f64::from(j) / (rate * 0.020)).exp());
         }
+    }
+}
+
+#[test]
+fn longest_times_still_advance_at_extreme_rates() {
+    for rate in [1000., 768_000.] {
+        let mut c = Compressor::new(rate, -120., 100., 60_000., 60_000.).unwrap();
+        let [peak, gain] = c.process_stereo([f64::MAX, 1.]);
+        assert!(peak.is_finite() && peak > 0.);
+        assert!(gain > 0. && gain < 1.);
+        let quiet = 1e-7;
+        let released = c.process_sample(quiet) / quiet;
+        assert!(released > gain && released < 1.);
     }
 }
 
