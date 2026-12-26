@@ -1,6 +1,6 @@
 # Native VST3 package and ABI tests
 
-This isolated workspace builds a temporary native trim effect for a C++ host. It is not a supported SDK export or an installable product.
+This isolated workspace builds two temporary native effects for a C++ host. It is not a supported SDK export or an installable product.
 
 ## In-process fixtures
 
@@ -28,11 +28,17 @@ The host sends the same CHSS to the component and a separate edit controller and
 
 The Rust and linked C++ fixtures serialize calls on one thread and use a control-side activation helper. They do not qualify a factory, full VST3 lifecycle, active restore, zero-frame flush, packaged plug-in, or DAW. No VST3 dependency enters the SDK workspace or ships with Chassis artifacts.
 
-## Loaded module
+## Loaded modules
 
-The same script then builds the [module](src/lib.rs), a [direct Rust reference](examples/reference.rs) and a [standalone host](tests/package-host.cpp) that links no Rust objects. It stages `ChassisTrim.vst3` in a temporary directory, loads it via CoreFoundation on macOS or `dlopen` on Linux, and removes the build and fixtures on exit. No DAW or installation is needed.
+The same script then builds the [shared adapter](src/lib.rs) and both exports, a [direct Rust reference](examples/reference.rs) and a [standalone host](tests/package-host.cpp) that links no Rust objects. It stages `ChassisTrim.vst3` and `StereoGain.vst3` in a temporary directory, loads each via CoreFoundation on macOS or `dlopen` on Linux, and removes the build and fixtures on exit. No DAW or installation is needed.
 
-The module has a separate controller and processor. It accepts f32 or f64 stereo blocks of 1–8,192 frames with continuous trim and stepped bypass. Keep both main buses active. The host may [omit the trailing auxiliary input](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c/vst/ivstcomponent.h) while it is disabled. When enabled it requires two readable lanes disjoint from outputs. The runtime receives both as input-only channels; the trim algorithm deliberately ignores them. Terminate and initialize on the same COM object restore defaults and require fresh setup.
+[Gain](examples/gain.rs) imports the [walkthrough DSP](../../examples/stereo-gain/gain.rs) unchanged. Its only control is linear gain (77). The host compares a ramp and step against direct Rust samples, replaces active state, checks canonical bytes and recalls a fresh instance. No auxiliary input or bypass is declared.
+
+Both exports use separate controller and processor objects. The packed state supports one unit-interval float and optional bypass. Other parameters must be explicitly listed as inert and must not affect DSP. These reviewed declarations assume stereo main I/O, at most one stereo sidechain, no custom payload, no latency and no tail. The probe does not validate arbitrary component schemas.
+
+### Trim and bypass
+
+[Trim](examples/trim.rs) retains the original class and parameter IDs. It accepts f32 or f64 stereo blocks of 1–8,192 frames with continuous trim and stepped bypass. Keep both main buses active. The host may [omit the trailing auxiliary input](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c/vst/ivstcomponent.h) while it is disabled. When enabled it requires two readable lanes disjoint from outputs. The runtime receives both as input-only channels; the trim algorithm deliberately ignores them. Terminate and initialize on the same COM object restore defaults and require fresh setup.
 
 The [VST3 processing modes](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/31d6eeba6daaa3e2a8bfbe3e7a90ca0b7fbfbc1c/vst/ivstaudioprocessor.h) map to Chassis `Realtime`, `BufferedRealtime` (prefetch) and `Offline`. The host can alternate realtime and prefetch per block. To enter or leave offline mode, stop, deactivate and call `setupProcessing` again before reactivation. Unknown or incompatible modes reject audio and parameter-only calls before reading queues.
 
@@ -66,4 +72,4 @@ On macOS with CMake 3.25+, Ninja, Git and a C++ toolchain:
 RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-vst3-validator.sh
 ```
 
-The script builds the pinned validator in a temporary directory, runs its self-tests, then passes the same bundle through the standalone host and the complete default validation suite. It checks diagnostics as well as the summary. See the [qualification record](../../docs/design/validation.md#steinberg-vst3-validator).
+The script builds the pinned validator in a temporary directory, runs its self-tests, then passes each bundle through the standalone host and the complete default validation suite. It checks diagnostics as well as the summary. See the [qualification record](../../docs/design/validation.md#two-vst3-exports).

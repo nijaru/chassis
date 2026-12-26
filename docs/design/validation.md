@@ -411,6 +411,14 @@ The instrumented component verified both auxiliary lanes at 8,192 frames and 16,
 
 This result covers one experimental effect, not a public VST3 SDK, DAW support or timing qualification.
 
+### Two VST3 exports
+
+At `a28695b` on macOS arm64 with Rust 1.98.0, the [validator driver](../../.github/scripts/check-vst3-validator.sh) passed 51 self-tests and **47/47 for each bundle**. Neither run reported setup, teardown or silence-flag errors. The validator warned that Stereo Gain has no bypass. This matches its schema; the bypass persistence cases report the missing parameter rather than testing bypass. The SDK build still emits compiler warnings.
+
+The [independent host](../../tools/vst3-probe/tests/package-host.cpp) rechecked trim and loaded gain separately. Gain advertised one stereo input, one stereo output and one linear parameter (77). It rejected the trim bypass queue and trim state. In f32 and f64, realtime, prefetch and offline, a flush to 0.25, implicit ramp to 0.75 and step to 0.3 matched [direct per-sample steps](../../tools/vst3-probe/examples/reference.rs) across disjoint and in-place blocks. Canonical CHSS matched during processing and after stop. Active replacement and fresh recall reproduced the held output. This covers two unit-interval effects, not arbitrary state, host support or deadline performance.
+
+Release probe tests passed (4 library, 16 queue), plus the linked C++ restore case. Workspace default/all-feature tests passed (515/539), as did 333 independent core tests. The unchanged [M4 consumer](#sdk-upgrade-rehearsal) restored baseline state and matched canonical bytes; CLAP validation passed 35, skipped 9, with no failures or warnings.
+
 ## Host matrix
 
 The [candidate support boundary](sdk-baseline.md#compiler-targets-and-hosts) names the only DAW integration under review. Keep project and media from the writer build before claiming cross-build recall. A missing host run limits that claim; a reproducible runtime or adapter defect belongs in the corresponding headless tests.
