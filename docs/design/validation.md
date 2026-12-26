@@ -395,6 +395,22 @@ The [instrumented component](../../tools/vst3-probe/src/component/tests.rs) obse
 
 Four library and 16 queue-target tests passed, plus the linked C++ restore case. Workspace tests passed (515 default, 539 all features), as did formatting and warning-denied Clippy on 1.98.0 and stable, dependency checks and Arbitre without ShellCheck. The unchanged M4 consumer restored baseline state and matched canonical bytes. CLAP validation passed 35 checks with 9 skipped and no warnings or failures.
 
+### Steinberg VST3 validator
+
+At `452f544` on macOS 26.7.5 arm64, Rust 1.98.0, Apple Clang 21.0.0, CMake 4.5.2 and Ninja 1.13.2:
+
+```sh
+RUSTUP_TOOLCHAIN=1.98.0 bash .github/scripts/check-vst3-validator.sh
+```
+
+The [driver](../../.github/scripts/check-vst3-validator.sh) builds unmodified [SDK 3.8.1 build 84](https://github.com/steinbergmedia/vst3sdk/tree/3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96) with its pinned base `fcf9da0`, CMake `054c914`, interfaces `4f547e8` and public SDK `586dc5e`. The validator passed 51 self-tests. The same temporary bundle passed the independent C++ host and the validator's default suite: **47 passed, 0 failed**, without suite filters, setup/teardown failures or incorrect silence flags. The tool build emitted upstream conversion and deprecation warnings. The validator reports unsupported mono arrangements and optional interfaces. Its [bus scan](https://github.com/steinbergmedia/vst3_public_sdk/blob/586dc5e6c8012c3e4b01c79389375cbe96bdb1da/source/vst/testsuite/bus/scanbusses.cpp#L78) prints the default-active constant rather than testing the flags; the independent host checks the actual auxiliary flag.
+
+The baseline at `54dbe59` reported 7 passed, 1 failed and 39 further setup failures after same-object reinitialization failed. Fixing lifecycle reuse exposed 15 passed, 2 failed and 30 setup failures. Allowing the requested 8,192 frames yielded 46 passed and 1 bus activation failure, with two teardown failures and two silence diagnostics outside the totals. The final adapter accepts repeated inactive deactivation, routes active auxiliary inputs, allows an omitted inactive trailing bus and computes per-lane silence from completed output.
+
+The instrumented component verified both auxiliary lanes at 8,192 frames and 16,384 points in all three modes, retaining the [heap and failure checks](#vst3-callback-ownership). Four library and 16 queue-target tests, linked restore, workspace tests (515 default, 539 all features), isolated core tests (333), formatting and Clippy on both toolchains, dependency checks and Arbitre without ShellCheck passed. The unchanged M4 consumer restored baseline state and matched both writers' bytes. CLAP validation passed 35 checks with 9 skipped and no warnings or failures.
+
+This result covers one experimental effect, not a public VST3 SDK, DAW support or timing qualification.
+
 ## Host matrix
 
 The [candidate support boundary](sdk-baseline.md#compiler-targets-and-hosts) names the only DAW integration under review. Keep project and media from the writer build before claiming cross-build recall. A missing host run limits that claim; a reproducible runtime or adapter defect belongs in the corresponding headless tests.
