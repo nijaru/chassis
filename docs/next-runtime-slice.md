@@ -1,9 +1,9 @@
-# Current task — address subnormal output in the stereo gain walkthrough
+# Current task — automate the stereo gain walkthrough check
 
-[Milestone](roadmap.md#active-milestone--mixed-audio-execution) · [Failing seeds](design/validation.md#walkthrough-clap-fuzz-failure) · [Shared gain](../examples/stereo-gain/gain.rs)
+[Milestone](roadmap.md#active-milestone--walkthrough-regression-coverage) · [Walkthrough](../examples/stereo-gain/README.md) · [Qualification](design/validation.md#walkthrough-output-boundary)
 
-The CLAP walkthrough passed standard validation but failed bounded fuzzing with the same subnormal outputs before and after the held-gain change. Treat this as an example DSP policy decision, not a reason to change every kernel or the host floating-point environment.
+The committed walkthrough builds separately from the workspace plug-ins and the external conformance fixture. Standard validation missed a numerical failure that bounded fuzzing found. Turn the manual external check into a repeatable headless regression gate.
 
-1. Reproduce in direct f32 and f64 processing with normal operands whose product is subnormal. Decide and document output handling for both signs, signed zero, the smallest normal result, held gain and edited blocks. Keep coefficient rounding and the standalone library's numerical contracts intact.
-2. Apply the policy in the shared example, not the adapters. Keep the per-frame comparison aligned and use independent expected samples for the boundary tests. Check heap behavior and remeasure ordinary inputs for regressions.
-3. Rebuild the external direct and CLAP consumers. Replay all four seeds with the pinned patched validator, then rerun standard validation and bounded fuzz. Recheck the shared VST3 consumer and Rust regressions. Record which package and revision each result covers; do not launch a DAW or live device.
+1. Build the committed walkthrough files in a disposable consumer outside the workspace, pinning both SDK dependencies to the same local Git revision. Run direct render and recall without an adapter dependency, then package the unchanged CLAP export. Reuse existing packaging and external consumer checks where practical.
+2. In the pinned validator workflow, replay the four recorded seeds, run standard validation and bounded fuzzing against that package. Preserve existing workspace and external consumer checks. Keep platform-specific packaging explicit and avoid installing the plug-in.
+3. Verify successful cleanup and error propagation, validate any workflow changes, and record exactly which local targets ran. Do not claim unobserved CI, DAW or device results.

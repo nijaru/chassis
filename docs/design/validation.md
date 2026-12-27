@@ -454,6 +454,24 @@ All six run medians favored the change on empty and sparse workloads. Full-budge
 
 `clap-validator fuzz -j2 -d5s` reported subnormal output for the standalone walkthrough package. With the SDK fixed at `117f25c`, rebuilt the plug-in separately with `gain.rs` from `0a6a61b` and `117f25c`. Running `clap-validator fuzz --reproduce SEED PATH` produced byte-identical failure reports between versions for each seed: `3605058162657264529`, `11855058083889491094`, `14778363609108883645`, `9990369913521807750`. The walkthrough multiplies without subnormal cleanup. These failures predate the held-value change. They concern this package, not the distinct workspace gain or conformance fixture.
 
+### Walkthrough output boundary
+
+At `fcdcdf3`, the [shared gain](../../examples/stereo-gain/gain.rs) replaces subnormal products with signed zero in the destination precision. It does not pre-flush operands, change the host floating-point mode or alter the standalone numerical library. The [boundary tests](../../crates/chassis-runtime/examples/support/per_frame.rs) reproduced the failure before the fix in both precisions using normal operands. At gain 0.5, checked both signs of zero, half the smallest normal, the largest subnormal, the smallest normal and ordinary output against independent expected bits. Timed steps and subsequent held blocks passed without observed heap operations. A subnormal coefficient multiplied by two still produced the smallest normal value.
+
+On macOS 26.7.5 arm64, Rust 1.98.0 release, rebuilt the [walkthrough](../../examples/stereo-gain/README.md) outside the workspace using local Git pins at this revision. Direct render and recall passed. With the same pinned patched CLAP validator as the [original failure](#walkthrough-clap-fuzz-failure), all four `fuzz --reproduce` seeds passed, `validate` passed 35 with nine skipped and no warnings or failures, and `fuzz -j2 -d5s` completed successfully. This covers the packaged walkthrough, not an exhaustive input space. The [VST3 script](../../.github/scripts/check-vst3-validator.sh) passed the independent host checks, 51 validator self-tests and 47 checks on each isolated bundle. Gain retained its intentional missing-bypass warning. No DAW or live device was exercised.
+
+Compared the actual routed f64 path before (`d511e8d`) and after the fix on the M3 Max, AC power, release defaults. Ran six pairs of [`--measure-held` processes](#shared-held-gain), alternating binary order. These are medians of the paired percentage changes in the `Routed` batch medians, not comparisons with the per-frame control. Positive means slower.
+
+| Frames | No edits | Sparse | Full |
+| ---: | ---: | ---: | ---: |
+| 8 | +0.1% | −0.4% | +1.4% |
+| 32 | +2.9% | +1.6% | +1.4% |
+| 64 | +1.9% | +2.9% | +1.2% |
+
+Individual pair changes ranged from −2.9% to +5.1%. Eight of nine ranges crossed zero; the eight-frame full case ranged from +0.3% to +2.4%. Empty clock p99 was 42 ns, maximum 10,459 ns. Keep the output check for the reproducible numerical failure. This measures ordinary inputs, not the cost of subnormal arithmetic itself.
+
+Rust checks passed: 532 default and 556 all-feature workspace tests, 371 all-feature release DSP/runtime tests, 12 mixed example tests, 93 focused parameter and composition regressions, three main-only CLAP tests and 20 isolated VST3 tests. Workspace formatting and warning-denied Clippy passed on Rust 1.98.0 and stable.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.

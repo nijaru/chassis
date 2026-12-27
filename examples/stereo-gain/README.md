@@ -34,6 +34,8 @@ Expect `Stereo gain rendered and restored successfully.` The program checks a ch
 
 `GAIN` declares metadata once. `GAIN.resolve` returns a handle for this schema, not a global index. For a nonempty block without parameter events, the processor reads the effective gain once for both channels. With events, it follows the cursor frame by frame. Matching endpoint values alone cannot rule out an intervening ramp. Its f32 implementation rounds the coefficient before multiplication; f64 retains the original value.
 
+This example replaces a subnormal product with zero of the same sign. It preserves signed zero and normal results, including the smallest normal value. It does not flush the input or the coefficient: a very small gain can still produce a normal output. This is a choice for this effect, not a change to the host floating-point environment or a requirement for standalone DSP.
+
 ## 2. Export the same component
 
 ```sh
@@ -79,7 +81,7 @@ With [clap-validator](https://github.com/free-audio/clap-validator) on `PATH`:
 clap-validator validate target/release/StereoGain.clap
 ```
 
-For the SDK's exact validator revision and patches, see [the conformance workflow](../../.github/workflows/clap-conformance.yml). The [in-process tests](../../crates/chassis-clap/tests/host_main_only.rs) check port enumeration, automation and recall in both precisions. The [bounded fuzz check](../../docs/design/validation.md#walkthrough-clap-fuzz-failure) found subnormal output from this gain even though the standard validator suite passed. Validation of your package is separate from testing session recall in your target DAW.
+For the SDK's exact validator revision and patches, see [the conformance workflow](../../.github/workflows/clap-conformance.yml). The [in-process tests](../../crates/chassis-clap/tests/host_main_only.rs) check port enumeration, automation and recall in both precisions. The [walkthrough checks](../../docs/design/validation.md#walkthrough-output-boundary) include deterministic replay and bounded fuzzing because standard validation alone missed subnormal output. Validation of your package is separate from testing session recall in your target DAW.
 
 ## Replace the gain
 

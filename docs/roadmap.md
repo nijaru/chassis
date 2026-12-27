@@ -2,9 +2,13 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — mixed audio execution
+## Active milestone — walkthrough regression coverage
 
-The [first trial](design/validation.md#mixed-stereo-path) combined standalone compression and managed gain with one stereo scratch buffer and no new stage interface. The [delayed mix](design/validation.md#delayed-mixed-path) reused stereo compensation and the same commit rule. [Ordered steps](design/validation.md#ordered-mixed-steps) preserved source timing without splitting caller blocks. The [mixed baseline](design/validation.md#mixed-execution-baseline) found a repeatable small-block cost even without edits. [Matched variants](design/validation.md#mixed-execution-cost-isolation) placed most of the difference in the managed stage comparison, not the router. The [held-gain trial](design/validation.md#held-gain-trial) improved mostly constant blocks but slowed dense automation. The [shared walkthrough](design/validation.md#shared-held-gain) retained the improvement in f64 measurements and passed both precision checks. [Next](next-runtime-slice.md), resolve the pre-existing subnormal outputs found by CLAP fuzzing. Require equivalent audio, timing, routing, failure and reclamation behavior before replacing specialized paths. A general graph or scheduler is not a prerequisite.
+The copyable example is a separate package from the workspace plug-ins. Its [subnormal output failure](design/validation.md#walkthrough-output-boundary) escaped standard validation. [Next](next-runtime-slice.md), make the external direct and packaged checks repeatable from a clean checkout.
+
+## Mixed audio execution
+
+The [first trial](design/validation.md#mixed-stereo-path) combined standalone compression and managed gain with one stereo scratch buffer and no new stage interface. The [delayed mix](design/validation.md#delayed-mixed-path) reused stereo compensation and the same commit rule. [Ordered steps](design/validation.md#ordered-mixed-steps) preserved source timing without splitting caller blocks. The [mixed baseline](design/validation.md#mixed-execution-baseline) found a repeatable small-block cost even without edits. [Matched variants](design/validation.md#mixed-execution-cost-isolation) placed most of the difference in the managed stage comparison, not the router. The [held-gain trial](design/validation.md#held-gain-trial) improved mostly constant blocks but slowed dense automation. The [shared walkthrough](design/validation.md#shared-held-gain) retained the improvement in f64 measurements and passed both precision checks. Keep the mixed path caller-owned. Require equivalent audio, timing, routing, failure and reclamation behavior before replacing specialized paths. A general graph or scheduler is not a prerequisite.
 
 ## Standalone DSP foundations
 
