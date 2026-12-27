@@ -1,4 +1,4 @@
-//! Benchmark-only f64 counterpart to the walkthrough gain.
+//! Per-frame control for the walkthrough's held-gain comparison.
 use super::super::{GAIN, Gain};
 use chassis_runtime::{
     parameters::{FloatParameter, ParameterStore, ParameterStoreError},
@@ -8,11 +8,11 @@ use chassis_runtime::{
     state::StateEntry,
 };
 
-pub(super) struct HeldGain;
-pub(super) struct HeldProcessor(FloatParameter);
+pub(super) struct PerFrame;
+pub(super) struct PerFrameProcessor(FloatParameter);
 
-impl Component for HeldGain {
-    type Processor = HeldProcessor;
+impl Component for PerFrame {
+    type Processor = PerFrameProcessor;
     type ActivationError = ParameterStoreError;
 
     fn schema(&self) -> Result<ComponentSchema, ComponentSchemaError> {
@@ -24,22 +24,30 @@ impl Component for HeldGain {
         _: &ActivationConfig<'_>,
         parameters: &ParameterStore,
         _: &[StateEntry],
-    ) -> Result<HeldProcessor, ParameterStoreError> {
-        Ok(HeldProcessor(GAIN.resolve(parameters)?))
+    ) -> Result<PerFrameProcessor, ParameterStoreError> {
+        Ok(PerFrameProcessor(GAIN.resolve(parameters)?))
     }
 }
 
-impl Processor for HeldProcessor {}
+impl Processor for PerFrameProcessor {}
 
-impl Process<f64> for HeldProcessor {
+impl Process<f64> for PerFrameProcessor {
     fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
         let mut gain = self.0.cursor(block)?;
-        if block.frame_count() != 0 && block.parameter_events().is_empty() {
-            let amount = gain.value_at(0)?;
-            return block.try_map_stereo(|_, frame| Ok(frame.map(|sample| sample * amount)));
-        }
         block.try_map_stereo(|offset, frame| {
             let amount = gain.value_at(offset)?;
+            Ok(frame.map(|sample| sample * amount))
+        })
+    }
+}
+
+#[cfg(test)]
+impl Process<f32> for PerFrameProcessor {
+    fn process(&mut self, block: &mut ProcessBlock<'_, f32>) -> Result<(), ProcessError> {
+        let mut gain = self.0.cursor(block)?;
+        block.try_map_stereo(|offset, frame| {
+            #[allow(clippy::cast_possible_truncation)]
+            let amount = gain.value_at(offset)? as f32;
             Ok(frame.map(|sample| sample * amount))
         })
     }
@@ -61,8 +69,23 @@ mod tests {
     // frames itself and would otherwise hide the processor's behavior.
     #[test]
     fn boundaries_ramps_and_held_values_match_walkthrough() {
-        let mut baseline = managed(Gain);
-        let mut candidate = managed(HeldGain);
+        let gain = 0.333_333_33_f64;
+        #[allow(clippy::cast_possible_truncation)]
+        let rounded = 0.3_f32 * gain as f32;
+        #[allow(clippy::cast_possible_truncation)]
+        let late = (f64::from(0.3_f32) * gain) as f32;
+        assert_ne!(rounded.to_bits(), late.to_bits());
+        check(0.3_f32, -0.5_f32, gain, rounded);
+        check(0.3_f64, -0.5_f64, gain, 0.3 * gain);
+    }
+
+    fn check<S: Copy + Into<f64>>(left: S, right: S, gain: f64, expected: S)
+    where
+        PerFrameProcessor: Process<S>,
+        super::super::super::GainProcessor: Process<S>,
+    {
+        let mut baseline = managed(PerFrame);
+        let mut candidate = managed(Gain);
         let index = baseline.gain_index;
         let set = |at, value| ParameterEvent::set(at, index, ParameterEventValue::Float(value));
         let ramp = [
@@ -70,25 +93,25 @@ mod tests {
             ParameterEvent::linear(2, index, 0.125),
             ParameterEvent::linear(4, index, HELD),
         ];
-        let step = [set(4, 0.25)];
+        let step = [set(4, gain)];
         let invalid = [set(1, 1.5)];
         let empty: &[ParameterEvent] = &[];
         for (frames, events, completed, reject) in [
             (0, empty, HELD, false),
             (1, empty, HELD, false),
             (5, &ramp[..], HELD, false),
-            (5, &step[..], 0.25, false),
-            (MAX, empty, 0.25, false),
-            (5, &invalid[..], 0.25, true),
-            (MAX + 1, empty, 0.25, true),
-            (1, empty, 0.25, false),
+            (5, &step[..], gain, false),
+            (MAX, empty, gain, false),
+            (5, &invalid[..], gain, true),
+            (MAX + 1, empty, gain, true),
+            (1, empty, gain, false),
         ] {
             let ctx = ProcessContext::new(
                 Realtime,
                 &TransportSnapshot::UNKNOWN,
                 ParameterEvents::new(events, frames.try_into().unwrap(), 3).unwrap(),
             );
-            let mut a = [[1.; MAX + 1], [-0.5; MAX + 1]];
+            let mut a = [[left; MAX + 1], [right; MAX + 1]];
             let mut b = a;
             let [al, ar] = &mut a;
             let [bl, br] = &mut b;
@@ -101,17 +124,22 @@ mod tests {
                 .process_stereo_in_place(ctx, &mut [&mut bl[..frames], &mut br[..frames]]);
             probe.assert_empty();
             assert_eq!(original, held);
+            let bits = |x: S| x.into().to_bits();
             if reject {
                 assert!(matches!(held, Err(InstanceProcessError::InvalidBlock(_))));
+                assert_eq!(b[0].map(bits), [bits(left); MAX + 1]);
+                assert_eq!(b[1].map(bits), [bits(right); MAX + 1]);
             } else {
                 held.unwrap();
             }
-            assert_eq!(
-                a.map(|lane| lane.map(f64::to_bits)),
-                b.map(|lane| lane.map(f64::to_bits))
-            );
+            assert_eq!(a.map(|lane| lane.map(bits)), b.map(|lane| lane.map(bits)));
             if events.len() == 3 {
-                assert_eq!(b[0][2].to_bits(), 0.125_f64.to_bits());
+                assert_eq!(bits(b[1][2]), (-0.0625_f64).to_bits());
+            }
+            if frames == MAX {
+                // 0.3 * 0.33333333 distinguishes f32 coefficient rounding
+                // from multiplying in f64 and only then narrowing the result.
+                assert_eq!(bits(b[0][0]), bits(expected));
             }
             let expected = Some(ParameterEventValue::Float(completed));
             assert_eq!(

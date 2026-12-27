@@ -44,6 +44,11 @@ impl GainProcessor {
         coefficient: impl Fn(f64) -> S,
     ) -> Result<(), ProcessError> {
         let mut gain = self.0.cursor(block)?;
+        // No events means the effective value holds throughout this block.
+        if block.frame_count() != 0 && block.parameter_events().is_empty() {
+            let amount = coefficient(gain.value_at(0)?);
+            return block.try_map_stereo(|_, frame| Ok(frame.map(|sample| sample * amount)));
+        }
         block.try_map_stereo(|offset, frame| {
             let amount = coefficient(gain.value_at(offset)?);
             Ok(frame.map(|sample| sample * amount))

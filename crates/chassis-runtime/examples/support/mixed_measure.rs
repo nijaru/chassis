@@ -1,6 +1,6 @@
 //! Run with `--measure` for execution costs or `--measure-held` for the paired gain trial.
-#[path = "held_gain.rs"]
-mod held_gain;
+#[path = "per_frame.rs"]
+mod per_frame;
 use super::{
     Gain, MAX, Path, compressor, context, prepare,
     steps::{CAPACITY, Step, take_before},
@@ -11,7 +11,7 @@ use chassis_runtime::{
     process::ProcessMode::Realtime,
     runtime::{Component, Process},
 };
-use held_gain::HeldGain;
+use per_frame::PerFrame;
 use std::{hint::black_box, time::Instant};
 
 const FRAMES: usize = 65_536;
@@ -24,7 +24,7 @@ enum Variant {
     Split,
     Manual,
     Routed,
-    Held,
+    PerFrame,
 }
 
 fn managed<C: Component>(definition: C) -> Path<C::Processor>
@@ -231,7 +231,7 @@ impl Case {
                         Some(ParameterEventValue::Float(split.gain)),
                     )
                 }
-                Variant::Manual | Variant::Routed | Variant::Held => {
+                Variant::Manual | Variant::Routed | Variant::PerFrame => {
                     if matches!(variant, Variant::Manual) {
                         manual(&mut path, start, edits, l, r);
                     } else {
@@ -331,7 +331,7 @@ impl Case {
                 }
                 black_box(&direct);
             }
-            Variant::Held => self.routed_pass::<CLOCK, _>(managed(HeldGain), stats),
+            Variant::PerFrame => self.routed_pass::<CLOCK, _>(managed(PerFrame), stats),
             Variant::Routed => self.routed_pass::<CLOCK, _>(managed(Gain), stats),
             Variant::Manual => {
                 let mut path = managed(Gain);
@@ -369,7 +369,7 @@ fn verified() -> Vec<Case> {
             for &variant in &case.variants()[1..] {
                 case.preflight(variant, managed(Gain));
             }
-            case.preflight(Variant::Held, managed(HeldGain));
+            case.preflight(Variant::PerFrame, managed(PerFrame));
             cases.push(case);
         }
     }
@@ -396,7 +396,7 @@ pub(super) fn run(held: bool) {
     );
     for case in cases {
         let variants = if held {
-            &[Variant::Routed, Variant::Held][..]
+            &[Variant::PerFrame, Variant::Routed][..]
         } else {
             case.variants()
         };

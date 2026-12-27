@@ -32,7 +32,7 @@ cargo tree --locked --manifest-path dsp/Cargo.toml
 
 Expect `Stereo gain rendered and restored successfully.` The program checks a change from 1 to 0.5 on frame 2 of four stereo frames, saves state and verifies all four frames after reopening without new events. The dependency tree should show only the application and `chassis-runtime`.
 
-`GAIN` declares metadata once. `GAIN.resolve` returns a handle for this schema, not a global index. The processor reads the gain once per frame and scales both channels. Its f32 implementation rounds the coefficient before multiplication; f64 retains the original value.
+`GAIN` declares metadata once. `GAIN.resolve` returns a handle for this schema, not a global index. For a nonempty block without parameter events, the processor reads the effective gain once for both channels. With events, it follows the cursor frame by frame. Matching endpoint values alone cannot rule out an intervening ramp. Its f32 implementation rounds the coefficient before multiplication; f64 retains the original value.
 
 ## 2. Export the same component
 
