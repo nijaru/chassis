@@ -1,9 +1,9 @@
-# Current task — route one edit stream through a mixed path
+# Current task — measure mixed execution overhead
 
-[Milestone](roadmap.md#active-milestone--mixed-audio-execution) · [Mixed path](design/composition.md#caller-owned-mixed-path) · [Threshold edits](design/dynamics.md#threshold-changes)
+[Milestone](roadmap.md#active-milestone--mixed-audio-execution) · [Ordered steps](design/composition.md#ordered-mixed-steps) · [Measurement policy](design/validation.md#standalone-dsp-qualification)
 
-The [delayed trial](design/validation.md#delayed-mixed-path) schedules one threshold and one gain edit separately. Check whether a caller can route a single bounded, ordered stream of source-frame steps to both processors without serializing the compressor as a component.
+The fixed mixed path passed audio, timing, failure and heap checks. Measure the cost of routing and managed gain before deciding whether to extract any reusable execution code.
 
-1. Use the existing mixed example. Exercise repeated and coincident threshold and gain steps, including at the first and last frames of a block. Preserve source order within each destination. Compare both lanes and completed settings with a direct reference under uneven offline and realtime-mode partitions.
-2. Keep gain events relative to their actual processing block. Test capacity and ordering rejection before advancing either processor. Do not publish a partial caller block if a later edit fails. Preserve the distinction between correctable preflight errors and failure after history advances. Check heap traffic and bound work by frames and edits.
-3. Compare with existing managed routing. Record which parts of admission, scheduling and recovery the caller had to implement. Keep this experiment local to examples and tests; do not introduce a timeline, graph or public control trait. Run focused release, routing and composition regressions.
+1. Compare the actual caller-owned compressor and managed gain path with direct linked compression and multiplication. Reuse the example logic rather than timing a second implementation. Match planar f64 input, bounded steps, completed controls and output publication. Explain differences in failure guarantees and storage.
+2. Test small and full blocks with no edits, sparse changes and full event budgets. Verify both channels, continued history and completed values before timing. Keep setup and input generation outside measurements, consume output, vary run order and record observer overhead and dispersion.
+3. Run focused release and composition regressions. Record reproducible checks separately from host-specific timings. Decide whether to retain the caller-owned approach or investigate a measured bottleneck. No public API expansion, timing threshold in CI, live device or DAW required.

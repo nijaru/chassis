@@ -339,6 +339,14 @@ The [delayed reference](../../crates/chassis-runtime/examples/support/delayed_mi
 
 Reset discarded both pending branches. After retrying a shape error, an invalid wet gain event left caller audio and all five queued dry frames intact. The path refused reset and retry. Heap probes observed no allocation or deallocation in the exercised calls, including reset, tail queries and rejection. No live deadline or general routing claim follows.
 
+### Ordered mixed steps
+
+At `c719031`, macOS arm64, Rust 1.98.0, repeated the [delayed path checks](#delayed-mixed-path). All eight example tests, 81 focused regressions, 367 release all-feature DSP/runtime tests and 552 all-feature workspace tests passed. Formatting and warning-denied all-target runtime Clippy passed on Rust 1.98.0 and stable.
+
+The [ordered fixture](../../crates/chassis-runtime/examples/support/mixed_steps.rs) used 16 source points, including a full 12-point first block at capacity 64. Repeated edits at frames 16 and 63 exercised last-value ordering at both boundaries under different partitions. Both lanes matched independently specified effective settings bit for bit in offline and realtime modes at block limits 1, 16, 17, 31 and 64. The completed gain matched after each block. A quiet probe after reset checked both final settings. The delayed mix also passed without splitting at the threshold edit.
+
+Overflow, decreasing source frames across destinations, points outside the block, invalid gain and a late invalid threshold followed by a valid replacement all rejected before live advancement. Caller samples were unchanged and a quiet retry matched continued release. Heap probes observed no allocation or deallocation in the exercised routing calls. These checks do not measure runtime overhead.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.

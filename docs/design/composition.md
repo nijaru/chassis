@@ -20,7 +20,7 @@ See [serial_chain.rs](../../crates/chassis-runtime/tests/serial_chain.rs), the r
 
 ## Caller-owned mixed path
 
-The [mixed path example](../../crates/chassis-runtime/examples/mixed_path.rs) runs a standalone linked compressor before the [walkthrough gain](../../examples/stereo-gain/gain.rs). The caller owns both histories and one 64-frame planar stereo scratch buffer (1,024 sample bytes). Compression writes directly into scratch; gain can run in place there. The caller splits at threshold edits and schedules gain changes relative to each resulting block. Both stages have zero latency and produce no tail on silent input, even while the detector releases.
+The [mixed path example](../../crates/chassis-runtime/examples/mixed_path.rs) runs a standalone linked compressor before the [walkthrough gain](../../examples/stereo-gain/gain.rs). The caller owns both histories and one 64-frame planar stereo scratch buffer (1,024 sample bytes). Compression writes directly into scratch; gain can run in place there. The manual serial fixture splits at threshold edits. The routed variant keeps whole blocks intact. Both stages have zero latency and produce no tail on silent input, even while the detector releases.
 
 Unlike `SerialChain`, this path needs no stage list, per-stage context array or second stereo buffer. In return the caller checks the block, orders reset, tracks failure and commits audio. Shape and threshold rejection permit correction. Once compression runs, even rejected gain automation invalidates the path. Stop processing, deactivate and drop off the audio thread, then prepare fresh processors and replay from a known starting point. Reset is for a healthy path and preserves completed settings.
 
@@ -31,6 +31,14 @@ Keep this as [example code](validation.md#mixed-stereo-path). These fixed orderi
 The [delayed variant](../../crates/chassis-runtime/examples/support/delayed_mix.rs) follows the compressor with the managed delay instead of gain. The path prepares a dry compensation ring from the reported wet latency. The delay owns its own lines, including space for an optional echo. Both rings are prepared and retired off audio. The same wet scratch serves both examples. Once wet processing succeeds, advance dry once per source frame, average the aligned samples into scratch and commit. A healthy reset clears both rings and the detector.
 
 As in [parallel stereo merge](#parallel-stereo-merge), the drain bound is the larger of the completed wet tail and the compensated dry tail. The delay already counts latency. Keep edits on the input timeline and feed silence through both branches to drain. The [trial](validation.md#delayed-mixed-path) uses a fixed 50/50 mix; the SDK merge sums its branches. Reuse `StereoCompensation` for ring ownership and timing. Keep the mix law and failure policy local: here a rejected wet event can follow compressor advancement, unlike rejection before a single wet instance runs.
+
+### Ordered mixed steps
+
+The [step example](../../crates/chassis-runtime/examples/support/mixed_steps.rs) routes up to 12 points per block of at most 64 frames. The caller selects a half-open interval from a sorted source. The router checks capacity, order and membership, then subtracts the block start once. It appends threshold and gain steps to separate fixed arrays in source order. At equal frames the last valid value for each destination wins. There is no inter-stage event feedback.
+
+The gain index is resolved at setup. Its descriptor checks plain values before processing. A scalar compressor clone applies every threshold step before its frame, writing only scratch. Invalid thresholds discard the candidate even after earlier frames were computed. Once the path commits the detector, a managed failure still ends the path. This relies on a cheap, allocation-free compressor clone, not a requirement to clone arbitrary processors.
+
+Like [managed routing](#control-note-and-sidechain-routes), this preserves offsets and bounds event work before invoking the managed stage. Unlike managed routing, the caller owns a typed destination choice and applies numerical steps directly. The router scans the block's points once and the compressor traverses frames and threshold steps once. The managed instance receives one ordinary event slice. [Evidence](validation.md#ordered-mixed-steps) covers steps, not ramp projection or arbitrary fan-out.
 
 ## Fixed stereo compensation
 

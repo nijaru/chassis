@@ -4,7 +4,7 @@ Chassis should be useful for signal processing without a plug-in, component or e
 
 ## Active milestone — mixed audio execution
 
-The [first trial](design/validation.md#mixed-stereo-path) combined standalone compression and managed gain with one stereo scratch buffer and no new stage interface. The [delayed mix](design/validation.md#delayed-mixed-path) reused stereo compensation and the same commit rule. [Next](next-runtime-slice.md), check event ordering when one source schedules both stages. Require equivalent audio, timing, routing, failure and reclamation behavior before replacing specialized paths. A general graph or scheduler is not a prerequisite.
+The [first trial](design/validation.md#mixed-stereo-path) combined standalone compression and managed gain with one stereo scratch buffer and no new stage interface. The [delayed mix](design/validation.md#delayed-mixed-path) reused stereo compensation and the same commit rule. [Ordered steps](design/validation.md#ordered-mixed-steps) preserved source timing without splitting caller blocks. [Next](next-runtime-slice.md), measure what this path costs relative to direct processing. Require equivalent audio, timing, routing, failure and reclamation behavior before replacing specialized paths. A general graph or scheduler is not a prerequisite.
 
 ## Standalone DSP foundations
 
