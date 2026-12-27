@@ -201,6 +201,33 @@ Separate batches of 65,536 reads on populated meters took 0.396 [0.395–0.404] 
 
 Linux CI runs correctness preflight only. Locally, all 65 release all-feature DSP tests, 533 default and 557 all-feature workspace tests passed, along with EQ, compressor and stereo layout preflights, formatting, warning-denied workspace Clippy and Arbitre without ShellCheck.
 
+### Inter-sample peak baseline
+
+At `0750db7`, Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, default features and Cargo bench profile, no core pinning:
+
+```sh
+cargo +1.98.0 test --release --locked -p chassis-dsp --test true_peak
+cargo +1.98.0 bench --locked -p chassis-dsp --bench true_peak -- --verify-only
+cargo +1.98.0 bench --locked -p chassis-dsp --bench true_peak
+```
+
+All seven [reference tests](../../crates/chassis-dsp/tests/true_peak.rs) passed, including the independent 128× reconstruction, lookahead, non-finite and heap checks. The [benchmark](../../crates/chassis-dsp/benches/true_peak.rs) repeats [0.25, −0.125, −0.25, 0.125] over a 65,536-sample mono stream, replacing the final 66 samples with 64 zeros and two ones. It also checks the final 32 samples as a separate selection. For f32 and exactly widened f64, each block-end peak matched single-sample observation bitwise. The running peak was 1; completion yielded 1.271979500 (rounded), matching the whole-slice estimate bitwise. A fresh silent stream on the same meter completed at zero. The extra 257-sample preflight splits the final pair across blocks.
+
+Six fresh processes, nine batches per configuration. First construction including shared table initialization took 7.83–8.29 µs, outside the steady measurements. The [observation loop](../../crates/chassis-dsp/benches/support/reduction.rs) times only the block traversal and updates; it completes and checks the result after timing. Median [range] of run medians in **ns/mono sample**:
+
+| Block | f32 | f64 |
+| ---: | ---: | ---: |
+| 32 | 108.65 [108.33–111.79] | 108.46 [108.24–111.52] |
+| 128 | 108.67 [108.36–111.73] | 108.31 [107.94–111.61] |
+| 512 | 108.61 [108.08–111.83] | 108.15 [107.96–111.33] |
+| 2,048 | 108.47 [108.18–111.73] | 108.29 [107.96–110.87] |
+
+Separate batches used 256 meters primed with the short selection outside timing. Including traversal and result stores, `finish_and_reset` took 6.91 [6.85–7.04] µs per meter versus 9.03 [8.63–9.44] ns for discarding history and reading the cleared peak. Discarding misses the final crest. Completion costs about 63 more sample steps, twice the batch-derived cost of observing 32 samples. Never finalize between contiguous blocks.
+
+Empty clock p50/p99 were 0/42 ns (maximum 4,292 ns). The separate instrumented pass reached 282.5 µs for a 2,048-sample f32 call. These measurements establish neither deadlines nor standards conformance. Similar costs across precisions and block sizes justify comparing alternative inner-loop layouts, not attributing the cost to a particular instruction. Keep the [estimator](measurement.md#inter-sample-peak-estimate) unchanged pending a matched trial.
+
+Linux CI runs correctness preflight only. Locally all 65 release all-feature DSP tests, 533 default and 557 all-feature workspace tests passed. The EQ, compressor, meter and stereo layout preflights, timed sample peak/RMS harness, formatting, warning-denied workspace Clippy and Arbitre without ShellCheck also passed.
+
 ### Standalone EQ baseline
 
 At `c82cf83`, Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, default features and Cargo bench profile, no core pinning:

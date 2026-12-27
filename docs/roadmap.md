@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — inter-sample peak cost
+## Active milestone — inter-sample peak layout trial
 
-[Next](next-runtime-slice.md), measure streaming and finalization costs of the existing inter-sample peak estimator. Preserve its boundary and lookahead semantics.
+[Next](next-runtime-slice.md), compare seven fractional accumulators with a padded row in a benchmark. Require unchanged results and a repeatable benefit before considering an estimator change.
 
 ## Mixed audio execution
 
@@ -16,7 +16,7 @@ The [cost comparison](design/validation.md#mixed-execution-cost-isolation) did n
 
 The [EQ](design/validation.md#standalone-eq-baseline), [linked compressor](design/validation.md#standalone-linked-compressor-baseline) and [streaming analyzer](design/validation.md#standalone-spectral-baseline) now have reproducible standalone correctness, resource and timing checks on macOS arm64. EQ showed no consistent late-decay penalty. Compressor history matters even during silence. FFT work depends on completed windows, so keep streaming analysis independent of in-place transforms.
 
-The [peak and RMS baseline](design/validation.md#sample-peak-and-rms-baseline) separates observation from reads. Rising maxima cost more than steady levels for RMS. Retain scaled, compensated accumulation.
+The [peak and RMS baseline](design/validation.md#sample-peak-and-rms-baseline) separates observation from reads. Rising maxima cost more than steady levels for RMS. Retain scaled, compensated accumulation. The [inter-sample peak baseline](design/validation.md#inter-sample-peak-baseline) found similar observation costs across block sizes and precisions. Finishing a short selection can cost more than observing it.
 
 The [planar stereo trial](design/validation.md#planar-stereo-chain) retained ordinary slices. The [dual-precision insert](design/validation.md#dual-precision-embedded-compressor) handles f32 and f64 through one detector and rounds only the completed mix. Neither required a new buffer abstraction. The [threshold edit](design/validation.md#compressor-threshold-edits) changes the next target without resetting release. Use the [qualification policy](design/validation.md#standalone-dsp-qualification) for further interface changes.
 
