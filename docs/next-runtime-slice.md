@@ -1,11 +1,9 @@
-# Current task — dual-precision embedded compressor
+# Current task — compressor settings and detector history
 
-[Milestone](roadmap.md#active-milestone--standalone-dsp-interfaces) · [Compressor contract](design/dynamics.md) · [Planar trial](design/validation.md#planar-stereo-chain)
+[Milestone](roadmap.md#active-milestone--standalone-dsp-interfaces) · [Current compressor contract](design/dynamics.md) · [Qualification policy](design/validation.md#standalone-dsp-qualification)
 
-The [gain walkthrough](../examples/stereo-gain/gain.rs) accepts f32 and f64. The [stateful compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) accepts only f64. Use the existing frame API to support f32 caller buffers without a conversion buffer or a second detector implementation.
+The [embedded insert](design/validation.md#dual-precision-embedded-compressor) can automate wet mix without interrupting the detector. A standalone caller changing threshold during release can currently only construct a fresh compressor or implement the detector itself. Make that edit possible without losing the accumulated reduction.
 
-1. Widen f32 samples exactly. Keep linked detection, wet output and timed dry/wet mixing in f64; round once at the output. Preserve the f64 path and continue advancing history when fully dry. State the finite input and output headroom assumptions. Do not change gain's distinct coefficient-rounding policy.
-2. Compare against direct processing of widened input. Include asymmetric peaks, a dry interval followed by wet release, a timed ramp and split blocks. Include a witness that detects premature rounding. Check both sample formats, reset, in-place and separate buffers, and heap traffic in the measured processing path.
-3. Run the example and relevant release DSP and runtime tests. Record results and any repeated conversion or validation work that could justify a standalone helper. Keep the public DSP interface unchanged unless a separate consumer demonstrates the need.
-
-No plug-in, DAW or device work is required. This tests caller precision, not an f32 recurrence or an inference about speed.
+1. Reproduce the difference between cold replacement and continued release with a linked peak followed by quiet nonzero audio. Choose the smallest checked interface that preserves reduction in dB and makes the edit effective on the requested frame. Keep expensive setup outside processing. Do not generalize to arbitrary sample-rate changes, coefficient interpolation or a universal settings trait.
+2. Preserve fixed-setting behavior, reset, cloning, mono and linked processing. Define invalid-edit behavior, interaction with unity ratio and whether a change can cause a step. Test an independent analytical trajectory, block splits around the edit, no mutation on rejection and heap activity. Keep a simple fixed-setting construction path.
+3. Follow the architecture and dynamics contracts, update affected callers and docs, and run release DSP and embedded compressor tests plus existing compressor and layout preflights. Record checks and any compatibility implications. No adapter or host work required.

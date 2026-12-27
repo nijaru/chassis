@@ -285,6 +285,20 @@ Each run uses all six path orders twice. Setup, input refill and verification ar
 
 Packing lost to direct processing in every matched run median. Fusion lost at 32 frames and won at 512 and 2,048. Keep ordinary slices and frame calls for this caller. There is no reason here to mandate conversion, select a universal loop order or add a public buffer type. This does not compare native packed input, timed dry/wet mixing, other precisions, CPUs or callback deadlines.
 
+### Dual-precision embedded compressor
+
+At `9c63144` on macOS arm64, Rust 1.98.0:
+
+```sh
+cargo +1.98.0 run --release --locked -p chassis-runtime --example embedded_compressor
+cargo +1.98.0 test --release --locked -p chassis-runtime --example embedded_compressor
+cargo +1.98.0 test --release --locked -p chassis-dsp -p chassis-runtime --all-features
+```
+
+The [example](../../crates/chassis-runtime/examples/embedded_compressor.rs) ran, all 11 example tests passed and the all-feature release suite passed 355 tests. In-place f32 and f64 output matched direct processing of the caller's actual samples at block sizes 1, 17, 31 and 64. Asymmetric peaks during dry intervals affected later wet output. Reset and reactivation cleared detector history while retaining the completed mix.
+
+The [separate-buffer ramp](../../crates/chassis-runtime/examples/support/compressor_ramp.rs) drives the detector with a dry peak immediately before a 64-frame rise. Both lanes matched direct f64 detection and mixing with one final conversion across irregular partitions. Rounding the wet signal before blending changed at least one f32 result. Heap probes detected no allocation or release in measured processing or reset. A frame conversion sufficed without scratch or a new standalone API. This is not native f32 detector arithmetic, a throughput comparison or a deployment check.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.
