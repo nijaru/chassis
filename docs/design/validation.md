@@ -299,6 +299,22 @@ The [example](../../crates/chassis-runtime/examples/embedded_compressor.rs) ran,
 
 The [separate-buffer ramp](../../crates/chassis-runtime/examples/support/compressor_ramp.rs) drives the detector with a dry peak immediately before a 64-frame rise. Both lanes matched direct f64 detection and mixing with one final conversion across irregular partitions. Rounding the wet signal before blending changed at least one f32 result. Heap probes detected no allocation or release in measured processing or reset. A frame conversion sufficed without scratch or a new standalone API. This is not native f32 detector arithmetic, a throughput comparison or a deployment check.
 
+### Compressor threshold edits
+
+At `4122fc3`, macOS arm64, Rust 1.98.0:
+
+```sh
+cargo +1.98.0 test --release --locked -p chassis-dsp --test dynamics
+cargo +1.98.0 test --release --locked -p chassis-runtime --example embedded_compressor
+cargo +1.98.0 test --release --locked -p chassis-dsp -p chassis-runtime --all-features
+cargo +1.98.0 bench --locked -p chassis-dsp --bench compressor --bench stereo_layout -- --verify-only
+cargo +1.98.0 test --workspace --locked --all-features
+```
+
+All 10 dynamics and 11 insert tests passed, along with 359 release DSP/runtime tests, 24 compressor and 12 layout preflights, and 544 all-feature workspace tests. The [linked edit test](../../crates/chassis-dsp/tests/dynamics.rs) starts with 10 dB reduction from a right-channel peak. After 240 quiet frames at 48 kHz and 10 ms release, the remaining reduction is 10 × exp(−0.5) dB. Lowering the threshold from −20 to −46 dBFS makes the new target 3 dB. Both channels followed the analytical release toward that target within 1e−11 dB for the fixture. A fresh detector reached 3 dB immediately instead.
+
+The [setter](dynamics.md#threshold-changes) is additive. No constructor, fixed-setting arithmetic, component parameter, serialized state or deployment identity changed. Heap probes covered valid and rejected edits with processing. The preflights check correctness, not timing.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.
