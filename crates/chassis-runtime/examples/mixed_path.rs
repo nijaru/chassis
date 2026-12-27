@@ -249,8 +249,9 @@ fn verify(mut path: Path<GainProcessor>, mode: ProcessMode, block: usize) {
 }
 
 fn main() {
-    if std::env::args().any(|arg| arg == "--measure") {
-        measure::run();
+    let held = std::env::args().any(|arg| arg == "--measure-held");
+    if held || std::env::args().any(|arg| arg == "--measure") {
+        measure::run(held);
         return;
     }
     verify(prepare(Gain), ProcessMode::Offline, MAX);

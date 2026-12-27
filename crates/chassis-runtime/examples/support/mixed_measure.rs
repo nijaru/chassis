@@ -1,13 +1,17 @@
-//! Matched headless comparison. Run the release example with `--measure`.
+//! Run with `--measure` for execution costs or `--measure-held` for the paired gain trial.
+#[path = "held_gain.rs"]
+mod held_gain;
 use super::{
-    Gain, GainProcessor, MAX, Path, compressor, context, prepare,
+    Gain, MAX, Path, compressor, context, prepare,
     steps::{CAPACITY, Step, take_before},
 };
 use chassis_dsp::dynamics::Compressor;
 use chassis_runtime::{
     automation::{ParameterEvent, ParameterEventValue},
     process::ProcessMode::Realtime,
+    runtime::{Component, Process},
 };
+use held_gain::HeldGain;
 use std::{hint::black_box, time::Instant};
 
 const FRAMES: usize = 65_536;
@@ -20,10 +24,14 @@ enum Variant {
     Split,
     Manual,
     Routed,
+    Held,
 }
 
-fn managed() -> Path<GainProcessor> {
-    let mut path = prepare(Gain);
+fn managed<C: Component>(definition: C) -> Path<C::Processor>
+where
+    C::ActivationError: std::fmt::Debug,
+{
+    let mut path = prepare(definition);
     path.stage
         .parameters_mut()
         .set_event_value(path.gain_index, ParameterEventValue::Float(black_box(HELD)))
@@ -33,8 +41,8 @@ fn managed() -> Path<GainProcessor> {
 
 // A caller that knows there is at most one point need not provision the
 // general router. The stage still admits and validates its ordinary events.
-fn manual(
-    path: &mut Path<GainProcessor>,
+fn manual<P: Process<f64>>(
+    path: &mut Path<P>,
     start: usize,
     edits: &[Point],
     l: &mut [f64],
@@ -200,10 +208,9 @@ impl Case {
         }
     }
 
-    fn preflight(&mut self, variant: Variant) {
+    fn preflight<P: Process<f64>>(&mut self, variant: Variant, mut path: Path<P>) {
         let mut direct = Direct::new();
         let mut split = Direct::new();
-        let mut path = managed();
         let mut pending = self.edits.as_slice();
         let [mut left, mut right] = self.dry.clone();
         for start in (0..FRAMES).step_by(self.block) {
@@ -224,7 +231,7 @@ impl Case {
                         Some(ParameterEventValue::Float(split.gain)),
                     )
                 }
-                Variant::Manual | Variant::Routed => {
+                Variant::Manual | Variant::Routed | Variant::Held => {
                     if matches!(variant, Variant::Manual) {
                         manual(&mut path, start, edits, l, r);
                     } else {
@@ -297,6 +304,18 @@ impl Case {
         }
     }
 
+    fn routed_pass<const CLOCK: bool, P: Process<f64>>(
+        &self,
+        mut path: Path<P>,
+        stats: &mut Stats,
+    ) {
+        self.pass::<CLOCK>(stats, |start, edits, l, r| {
+            path.routed(Realtime, start, edits, l, r).unwrap();
+        });
+        black_box(&path);
+        path.stage.deactivate().unwrap();
+    }
+
     fn measure<const CLOCK: bool>(&self, variant: Variant, stats: &mut Stats) {
         match variant {
             Variant::Fused | Variant::Split => {
@@ -312,17 +331,13 @@ impl Case {
                 }
                 black_box(&direct);
             }
-            Variant::Manual | Variant::Routed => {
-                let mut path = managed();
-                if matches!(variant, Variant::Manual) {
-                    self.pass::<CLOCK>(stats, |start, edits, l, r| {
-                        manual(&mut path, start, edits, l, r);
-                    });
-                } else {
-                    self.pass::<CLOCK>(stats, |start, edits, l, r| {
-                        path.routed(Realtime, start, edits, l, r).unwrap();
-                    });
-                }
+            Variant::Held => self.routed_pass::<CLOCK, _>(managed(HeldGain), stats),
+            Variant::Routed => self.routed_pass::<CLOCK, _>(managed(Gain), stats),
+            Variant::Manual => {
+                let mut path = managed(Gain);
+                self.pass::<CLOCK>(stats, |start, edits, l, r| {
+                    manual(&mut path, start, edits, l, r);
+                });
                 black_box(&path);
                 path.stage.deactivate().unwrap();
             }
@@ -352,8 +367,9 @@ fn verified() -> Vec<Case> {
         for load in [Load::Empty, Load::Sparse, Load::Full] {
             let mut case = Case::new(block, load);
             for &variant in &case.variants()[1..] {
-                case.preflight(variant);
+                case.preflight(variant, managed(Gain));
             }
+            case.preflight(Variant::Held, managed(HeldGain));
             cases.push(case);
         }
     }
@@ -365,7 +381,7 @@ fn mixed_preflights() {
     assert_eq!(verified().len(), 9);
 }
 
-pub(super) fn run() {
+pub(super) fn run(held: bool) {
     let cases = verified();
     println!(
         "{} cases verified; frames={FRAMES} rounds={ROUNDS}",
@@ -379,7 +395,11 @@ pub(super) fn run() {
         "block load variant batch_min_ns batch_median_ns batch_max_ns call_median_ns call_p99_ns call_max_ns"
     );
     for case in cases {
-        let variants = case.variants();
+        let variants = if held {
+            &[Variant::Routed, Variant::Held][..]
+        } else {
+            case.variants()
+        };
         let mut stats: Vec<_> = variants
             .iter()
             .map(|_| Stats {
