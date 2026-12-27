@@ -1,9 +1,12 @@
 //! Streaming reductions, not in-place transforms. Use --verify-only to skip timing.
 
+#[path = "support/reduction.rs"]
+mod reduction;
 #[path = "support/timing.rs"]
 mod timing;
 
 use chassis_dsp::meter::{PeakMeter, RmsMeter, rms, sample_peak};
+use reduction::observe;
 use std::{any::type_name, hint::black_box, time::Instant};
 use timing::{BLOCKS, FRAMES, ROUNDS, percentiles};
 
@@ -16,43 +19,6 @@ fn verify<S: Copy + Into<f64>>(samples: &[S], block: usize) {
     }
     assert_eq!(peak.peak().to_bits(), sample_peak(samples).to_bits());
     assert_eq!(energy.rms().to_bits(), rms(samples).to_bits());
-}
-
-fn observe<S, M: Default>(
-    label: &str,
-    samples: &[S],
-    block: usize,
-    update: impl Fn(&mut M, &[S]),
-    read: impl Fn(&M) -> f64,
-    expected: f64,
-) {
-    let mut batches = [0; ROUNDS];
-    let mut calls = Vec::with_capacity(ROUNDS * FRAMES / block);
-    for batch in &mut batches {
-        let mut meter = M::default();
-        let start = Instant::now();
-        for part in samples.chunks(block) {
-            update(&mut meter, black_box(part));
-        }
-        *batch = start.elapsed().as_nanos();
-        assert_eq!(black_box(read(&meter)).to_bits(), expected.to_bits());
-
-        let mut meter = M::default();
-        for part in samples.chunks(block) {
-            let start = Instant::now();
-            update(&mut meter, black_box(part));
-            calls.push(start.elapsed().as_nanos());
-        }
-        assert_eq!(black_box(read(&meter)).to_bits(), expected.to_bits());
-    }
-    batches.sort_unstable();
-    let [median, p99, max] = percentiles(&mut calls);
-    println!(
-        "{label} {block} {} {} {} {median} {p99} {max}",
-        batches[0],
-        batches[ROUNDS / 2],
-        batches[ROUNDS - 1]
-    );
 }
 
 fn reads<M>(label: &str, meter: &M, read: impl Fn(&M) -> f64) {
@@ -115,7 +81,7 @@ fn measure<S: Copy + Into<f64>>(cases: [(&str, Vec<S>); 3]) {
                 &samples,
                 block,
                 PeakMeter::observe,
-                PeakMeter::peak,
+                |meter| meter.peak(),
                 sample_peak(&samples),
             );
             observe(
@@ -123,7 +89,7 @@ fn measure<S: Copy + Into<f64>>(cases: [(&str, Vec<S>); 3]) {
                 &samples,
                 block,
                 RmsMeter::observe,
-                RmsMeter::rms,
+                |meter| meter.rms(),
                 rms(&samples),
             );
         }

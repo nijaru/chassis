@@ -32,6 +32,10 @@ name = "meter"
 harness = false
 
 [[bench]]
+name = "true_peak"
+harness = false
+
+[[bench]]
 name = "eq"
 harness = false
 
