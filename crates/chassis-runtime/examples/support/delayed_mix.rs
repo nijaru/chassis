@@ -1,10 +1,10 @@
 //! Align dry audio with the managed delay, then average the two branches.
 use super::{
-    EDIT, LENGTH, MAX, Path, TRIM, compressor, context, input, prepare,
+    EDIT, LENGTH, MAX, Path, TRIM, compressor, input, prepare,
+    steps::{Step, take_before},
     stereo::{Delay, DelayProcessor},
 };
 use chassis_runtime::{
-    automation::{ParameterEvent, ParameterEventValue},
     composition::StereoCompensation,
     process::ProcessMode,
     runtime::{LatencySamples, TailLength},
@@ -74,25 +74,14 @@ fn reference(latency: usize, echo: usize) -> Vec<[f64; 2]> {
 pub(super) fn verify(mode: ProcessMode, block: usize, delay: Delay) {
     let expected = reference(delay.latency, delay.echo_after);
     let mut path = mixed(delay);
-    let gain = path
-        .stage
-        .parameters()
-        .float_parameter("gain")
-        .unwrap()
-        .index();
+    let edits = [(EDIT, Step::Threshold(-46.)), (TRIM, Step::Gain(0.5))];
+    let mut pending = edits.as_slice();
     let mut start = 0;
     let mut limit = LENGTH;
     while start < limit {
-        let boundary = if start < EDIT { EDIT } else { limit };
-        let end = (start + block).min(boundary);
+        let end = (start + block).min(limit);
         let n = end - start;
-        let event = (start..end).contains(&TRIM).then(|| {
-            ParameterEvent::set(
-                (TRIM - start).try_into().unwrap(),
-                gain,
-                ParameterEventValue::Float(0.5),
-            )
-        });
+        let events = take_before(&mut pending, end);
         let mut l = [0.; MAX];
         let mut r = [0.; MAX];
         for i in 0..n {
@@ -100,13 +89,8 @@ pub(super) fn verify(mode: ProcessMode, block: usize, delay: Delay) {
         }
         #[cfg(test)]
         let probe = super::heap::HeapProbe::start();
-        path.process(
-            &mut l[..n],
-            &mut r[..n],
-            (start == EDIT).then_some(-46.),
-            context(mode, n, event.as_slice()),
-        )
-        .unwrap();
+        path.routed(mode, start, events, &mut l[..n], &mut r[..n])
+            .unwrap();
         if end == LENGTH {
             limit += drain_frames(&path) + 1; // One extra silent guard frame.
             assert_eq!(limit, expected.len());
@@ -128,9 +112,11 @@ pub(super) fn verify(mode: ProcessMode, block: usize, delay: Delay) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::context;
     use super::super::{Failure, heap::HeapProbe};
     use super::*;
     use ProcessMode::{Offline, Realtime};
+    use chassis_runtime::automation::{ParameterEvent, ParameterEventValue};
     use chassis_runtime::runtime::InstanceProcessError;
 
     fn echo() -> Delay {
@@ -156,10 +142,10 @@ mod tests {
         let mut l = [0.; 9];
         let mut r = [0.; 9];
         let probe = HeapProbe::start();
-        path.process(&mut [1.], &mut [-0.25], None, context(Realtime, 1, &[]))
+        path.process(&mut [1.], &mut [-0.25], &[], context(Realtime, 1, &[]))
             .unwrap();
         path.reset().unwrap();
-        path.process(&mut l, &mut r, None, context(Realtime, 9, &[]))
+        path.process(&mut l, &mut r, &[], context(Realtime, 9, &[]))
             .unwrap();
         probe.assert_empty();
         assert_eq!(l.map(f64::to_bits), [0; 9]);
@@ -181,24 +167,24 @@ mod tests {
         let mut r = [-0.5];
         let probe = HeapProbe::start();
         assert_eq!(
-            path.process(&mut l, &mut r, None, context(Realtime, 2, &[])),
+            path.process(&mut l, &mut r, &[], context(Realtime, 2, &[])),
             Err(Failure::Shape)
         );
         // Queue five distinct dry frames so even a single extra advance is visible.
         path.process(
             &mut [1., 2., 3., 4., 5.],
             &mut [-1.; 5],
-            None,
+            &[],
             context(Realtime, 5, &[]),
         )
         .unwrap();
         assert!(matches!(
-            path.process(&mut l, &mut r, None, context(Realtime, 1, &[bad])),
+            path.process(&mut l, &mut r, &[], context(Realtime, 1, &[bad])),
             Err(Failure::Stage(InstanceProcessError::InvalidBlock(_)))
         ));
         assert_eq!(path.reset(), Err(Failure::Failed));
         assert_eq!(
-            path.process(&mut l, &mut r, None, context(Realtime, 1, &[])),
+            path.process(&mut l, &mut r, &[], context(Realtime, 1, &[])),
             Err(Failure::Failed)
         );
         // Inspect the retired ring directly, never process the failed path again.

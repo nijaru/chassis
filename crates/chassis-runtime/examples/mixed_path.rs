@@ -7,6 +7,8 @@ mod gain;
 #[cfg(test)]
 #[path = "../../test-support/heap.rs"]
 mod heap;
+#[path = "support/mixed_steps.rs"]
+mod steps;
 #[path = "support/stereo.rs"]
 mod stereo;
 
@@ -37,6 +39,7 @@ fn compressor() -> Compressor {
 struct Path<P: Processor> {
     compressor: Compressor,
     stage: InstanceRuntime<P>,
+    gain_index: chassis_runtime::parameters::ParameterIndex,
     dry: Option<StereoCompensation<f64>>,
     scratch: [[f64; MAX]; 2],
     failed: bool,
@@ -45,6 +48,9 @@ struct Path<P: Processor> {
 #[derive(Debug, PartialEq)]
 enum Failure {
     Shape,
+    Capacity,
+    Timing,
+    GainValue,
     Threshold(CompressorError),
     Stage(InstanceProcessError),
     Reset(InstanceLifecycleError),
@@ -56,7 +62,7 @@ fn config() -> ProcessConfig {
         RATE,
         None,
         NonZeroU32::new(MAX.try_into().unwrap()).unwrap(),
-        1,
+        steps::CAPACITY.try_into().unwrap(),
     )
     .unwrap()
 }
@@ -72,6 +78,7 @@ where
         .unwrap();
     Path {
         compressor: compressor(),
+        gain_index: GAIN.resolve(stage.parameters()).unwrap().index(),
         stage,
         dry: None,
         scratch: [[0.; MAX]; 2],
@@ -80,12 +87,12 @@ where
 }
 
 impl<P: Process<f64>> Path<P> {
-    // The caller splits at threshold edits. Gain events stay block-relative.
+    // Both destinations use offsets from the same block start.
     fn process(
         &mut self,
         left: &mut [f64],
         right: &mut [f64],
-        threshold: Option<f64>,
+        mut thresholds: &[(usize, f64)],
         context: ProcessContext<'_>,
     ) -> Result<(), Failure> {
         if self.failed {
@@ -99,19 +106,30 @@ impl<P: Process<f64>> Path<P> {
         {
             return Err(Failure::Shape);
         }
-        if let Some(db) = threshold {
-            self.compressor
-                .set_threshold_db(db)
-                .map_err(Failure::Threshold)?;
+        if thresholds.len() > steps::CAPACITY {
+            return Err(Failure::Capacity);
         }
-
-        // Even a stage admission error now follows detector advancement. Only
-        // publish completed audio; don't mistake scratch for a history rollback.
-        self.failed = true;
+        // Stage the small scalar detector too: even a late invalid threshold
+        // can be corrected without replaying any part of this block.
+        let mut detector = self.compressor.clone();
         let [l, r] = &mut self.scratch;
         for i in 0..n {
-            [l[i], r[i]] = self.compressor.process_stereo([left[i], right[i]]);
+            while let Some(&(at, db)) = thresholds.first() {
+                if at != i {
+                    break;
+                }
+                detector.set_threshold_db(db).map_err(Failure::Threshold)?;
+                thresholds = &thresholds[1..];
+            }
+            [l[i], r[i]] = detector.process_stereo([left[i], right[i]]);
         }
+        if !thresholds.is_empty() {
+            return Err(Failure::Timing);
+        }
+
+        // Once committed, even a stage admission error invalidates this path.
+        self.failed = true;
+        self.compressor = detector;
         self.stage
             .process_stereo_in_place(context, &mut [&mut l[..n], &mut r[..n]])
             .map_err(Failure::Stage)?;
@@ -157,7 +175,7 @@ fn input(i: usize) -> [f64; 2] {
 }
 
 fn verify(mut path: Path<GainProcessor>, mode: ProcessMode, block: usize) {
-    let index = GAIN.resolve(path.stage.parameters()).unwrap().index();
+    let index = path.gain_index;
     let mut direct = compressor();
     let mut start = 0;
     while start < LENGTH {
@@ -181,7 +199,7 @@ fn verify(mut path: Path<GainProcessor>, mode: ProcessMode, block: usize) {
         path.process(
             &mut left[..n],
             &mut right[..n],
-            (start == EDIT).then_some(-46.),
+            if start == EDIT { &[(0, -46.)] } else { &[] },
             context(mode, n, event.as_slice()),
         )
         .unwrap();
@@ -216,7 +234,7 @@ fn verify(mut path: Path<GainProcessor>, mode: ProcessMode, block: usize) {
     #[cfg(test)]
     let probe = heap::HeapProbe::start();
     path.reset().unwrap();
-    path.process(&mut l, &mut r, None, context(mode, 1, &[]))
+    path.process(&mut l, &mut r, &[], context(mode, 1, &[]))
         .unwrap();
     #[cfg(test)]
     probe.assert_empty();
@@ -240,7 +258,8 @@ fn main() {
             echo_after: 3,
         },
     );
-    println!("Serial gain and delayed dry/wet mixes match direct processing.");
+    steps::verify(ProcessMode::Realtime, MAX);
+    println!("Serial gain, delayed mixes and ordered edits match direct processing.");
 }
 
 #[cfg(test)]
@@ -275,7 +294,7 @@ mod tests {
                 path.process(
                     &mut l[..a],
                     &mut r[..b],
-                    Some(-90.),
+                    &[(0, -90.)],
                     context(Realtime, n, &[])
                 ),
                 Err(Failure::Shape)
@@ -285,7 +304,7 @@ mod tests {
             path.process(
                 &mut l[..1],
                 &mut r[..1],
-                Some(f64::NAN),
+                &[(0, f64::NAN)],
                 context(Realtime, 1, &[])
             ),
             Err(Failure::Threshold(CompressorError::Threshold))
@@ -295,7 +314,7 @@ mod tests {
         assert_eq!(r.map(f64::to_bits), [(-0.5_f64).to_bits(); MAX + 1]);
         // Quiet input exposes any unexpected release or threshold change.
         let mut left = [0.01];
-        path.process(&mut left, &mut [0.], None, context(Realtime, 1, &[]))
+        path.process(&mut left, &mut [0.], &[], context(Realtime, 1, &[]))
             .unwrap();
         assert_eq!(left[0].to_bits(), 0.01_f64.to_bits());
         verify(path, Realtime, MAX);
@@ -337,7 +356,7 @@ mod tests {
         let before = path.compressor.clone().process_sample(0.01);
         let probe = HeapProbe::start();
         let Err(Failure::Stage(error)) =
-            path.process(&mut l, &mut r, None, context(Realtime, 1, events))
+            path.process(&mut l, &mut r, &[], context(Realtime, 1, events))
         else {
             panic!("expected downstream failure")
         };
@@ -347,7 +366,7 @@ mod tests {
         );
         assert_eq!(path.reset(), Err(Failure::Failed));
         assert_eq!(
-            path.process(&mut l, &mut r, None, context(Realtime, 1, &[])),
+            path.process(&mut l, &mut r, &[], context(Realtime, 1, &[])),
             Err(Failure::Failed)
         );
         probe.assert_empty();
@@ -363,7 +382,7 @@ mod tests {
     fn downstream_failure_requires_rebuild_and_replay() {
         let mut path = prepare(Gain);
         // Commit the first peak. Recovery must replay it before frame one.
-        path.process(&mut [0.05], &mut [-1.], None, context(Realtime, 1, &[]))
+        path.process(&mut [0.05], &mut [-1.], &[], context(Realtime, 1, &[]))
             .unwrap();
         let index = GAIN.resolve(path.stage.parameters()).unwrap().index();
         let bad = ParameterEvent::set(0, index, ParameterEventValue::Float(2.));
