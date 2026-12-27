@@ -41,10 +41,10 @@ jobs:
           fetch-depth: 0
       - name: Install Rust 1.98.0
         run: rustup toolchain install 1.98.0 --profile minimal
-      - name: Render and reopen the pinned external runtime-only example
+      - name: Run isolated DSP-only and runtime-only consumers
         env:
           RUSTUP_TOOLCHAIN: 1.98.0
-        run: python3 .github/scripts/check-external-runtime.py
+        run: python3 .github/scripts/check-external-core.py
       - name: Upgrade the unchanged M4 consumer and compare canonical state
         env:
           RUSTUP_TOOLCHAIN: 1.98.0
