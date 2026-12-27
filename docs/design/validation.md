@@ -219,6 +219,43 @@ Silence cost less than nonzero input even during release. Crossing the threshold
 
 The second series was faster (128-frame burst batch median 574 vs 633 µs). Maximum individual call times across all cases were 4.707 ms and 39.375 µs respectively. Empty clock pairs measured 0/42 ns p50/p99 in both series, with maxima of 40.542 µs and 125 ns. Individual bypass calls were at clock resolution. Keep both series: the source of the spikes is unresolved. These wall times do not establish realtime deadlines.
 
+### Standalone spectral baseline
+
+At `a8fc033` on Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, Cargo bench profile, no core pinning, RustFFT 6.4.1:
+
+```sh
+for f in spectral spectral-simd; do
+  cargo +1.98.0 test --locked --release -p chassis-dsp --features "$f" --test spectral
+  cargo +1.98.0 bench --locked -p chassis-dsp --features "$f" --bench spectral -- --verify-only
+done
+for pair in 1 2 3; do
+  for f in spectral spectral-simd spectral-simd spectral; do
+    cargo +1.98.0 bench --locked -p chassis-dsp --features "$f" --bench spectral
+  done
+done
+```
+
+Both configurations passed seven [numerical and lifecycle tests](spectral.md#evidence) and eight [benchmark preflights](../../crates/chassis-dsp/benches/spectral.rs) each. Within each build, every window position and complex bin matched a continuous run, including both padded windows from `finish`. The thread-local allocator detected no allocation or release from first push through finish, including verification. CI runs both preflights without timing gates. This does not require identical floating-point results across planners.
+
+Each batch pushes 65,536 seeded broadband f64 samples into one prepared mono analyzer, producing 256 windows at N=512 or 64 at N=2,048. A final untimed 17 samples force a partial hop. Time `finish` separately, including reset. The visitor passes each borrowed spectrum to `black_box`, without copying bins or computing energies. Planning, workspace allocation and input generation are excluded. Individual pushes use a separate pass.
+
+Batch µs: median of six run medians (nine rounds each), with the range of run medians. Last two columns divide that batch median by input samples and completed windows respectively, portable / SIMD-enabled. These amortized costs include input handling.
+
+| FFT | Push | spectral (µs) | spectral-simd (µs) | ns/sample | µs/window |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 | 32 | 515.77 [495.75–523.58] | 325.77 [307.38–336.42] | 7.87 / 4.97 | 2.015 / 1.273 |
+| 512 | 128 | 512.52 [486.67–517.54] | 322.46 [320.62–328.17] | 7.82 / 4.92 | 2.002 / 1.260 |
+| 512 | 512 | 510.98 [489.17–522.08] | 316.19 [301.21–320.04] | 7.80 / 4.82 | 1.996 / 1.235 |
+| 512 | 2,048 | 512.15 [483.79–517.29] | 317.46 [299.83–320.25] | 7.81 / 4.84 | 2.001 / 1.240 |
+| 2,048 | 32 | 680.08 [644.08–689.75] | 444.02 [423.38–476.58] | 10.38 / 6.78 | 10.626 / 6.938 |
+| 2,048 | 128 | 677.58 [641.08–696.17] | 438.31 [392.25–464.75] | 10.34 / 6.69 | 10.587 / 6.849 |
+| 2,048 | 512 | 678.96 [639.62–692.42] | 431.94 [416.50–451.04] | 10.36 / 6.59 | 10.609 / 6.749 |
+| 2,048 | 2,048 | 674.12 [645.25–689.21] | 433.90 [402.21–448.08] | 10.29 / 6.62 | 10.533 / 6.780 |
+
+At N=2,048, seven of eight 128-sample pushes complete no window (median 41 ns in both builds; empty clock pair median 0 ns, p99 42 ns). The eighth completes one: median/p99 10.375/11.771 µs portable and 6.521/7.604 µs SIMD-enabled. Two-window finish medians were 21.084 and 13.375 µs. At N=512 a 2,048-sample push completes eight windows, with medians 15.980 and 9.896 µs. Call statistics summarize per-run percentiles, not live deadlines.
+
+The SIMD-enabled configuration reduced median batch time by about 35–38% here. That comparison does not identify dispatched instructions, qualify other targets or justify a default feature change. Push size changed the concentration of work more than the sustained cost.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.

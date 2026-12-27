@@ -2,15 +2,15 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — standalone DSP foundations
+## Active milestone — standalone DSP interfaces
 
-[Two VST3 exports](design/validation.md#two-vst3-exports) demonstrated reuse of one adapter. More format coverage would not tell us how accurate, predictable or fast the underlying DSP is. Pause adapter expansion and establish those baselines before changing numerical interfaces.
+The [EQ](design/validation.md#standalone-eq-baseline), [linked compressor](design/validation.md#standalone-linked-compressor-baseline) and [streaming analyzer](design/validation.md#standalone-spectral-baseline) now have reproducible standalone correctness, resource and timing checks on macOS arm64. EQ showed no consistent late-decay penalty. Compressor history matters even during silence. FFT work depends on completed windows, so keep streaming analysis independent of in-place transforms.
 
-The [EQ](design/validation.md#standalone-eq-baseline) and [linked compressor](design/validation.md#standalone-linked-compressor-baseline) baselines are complete on macOS arm64. [Streaming spectral analysis](next-runtime-slice.md) is next. Complete the milestone when a caller can reproduce correctness, resource and performance checks for a recursive EQ, a linked compressor and a streaming spectral analyzer without the runtime. Record which buffer, precision and setup costs actually limit each workload. Use the [standalone qualification policy](design/validation.md#standalone-dsp-qualification).
+These f64 measurements exclude setup and do not compare layouts or internal precision. They cannot justify a new buffer abstraction. The [next experiment](next-runtime-slice.md) compares direct planar and packed stereo processing through a complete signal path. Finish with a measured decision to retain ordinary slices or introduce a specific helper. Require equivalent history, no extra callback allocation and less caller work or a reproducible performance benefit.
 
 ## Decisions after measurement
 
-1. **DSP interfaces.** Test the smallest changes that let callers process their own layouts, reuse setup and update settings with explicit history behavior. Compare against ordinary slices and existing kernels. Keep new abstractions only if they remove demonstrated caller work or improve measured behavior. Migrate examples and test precision and resource trade-offs.
+1. **DSP interfaces.** Use the [standalone qualification policy](design/validation.md#standalone-dsp-qualification) for subsequent precision, setup reuse or settings changes. Specify history behavior and migrate affected callers. Avoid a universal processing trait.
 2. **Execution.** Prototype a path combining standalone DSP with a managed component. Compare it to direct processing and the [stereo composition contracts](design/composition.md). Require equivalent timing, routing, failure and reclamation behavior before replacing specialized paths. A general graph or scheduler is not a prerequisite.
 3. **Component and deployment integration.** Recheck direct embedding, authoring cost, state interchange and both format consumers after foundation changes. Review adoption, compatibility, distribution and licensing before proposing a release.
 
@@ -20,7 +20,7 @@ Test default time, DSP and runtime independently of optional features. Keep the 
 
 ## Plug-in deployment
 
-Maintain CLAP and the isolated native VST3 checks. Resume VST3 work with [declaration admission](research/vst3-deployment.md) before broadening export support. Qualify format conformance, editor integration and named hosts separately. The [REAPER smoke](design/validation.md#reaper-786-candidate-refresh) applies only to its CLAP candidate.
+Maintain CLAP and the [two isolated native VST3 exports](design/validation.md#two-vst3-exports) as regression consumers while adapter expansion is paused. Resume VST3 work with [declaration admission](research/vst3-deployment.md) before broadening export support. Qualify format conformance, editor integration and named hosts separately. The [REAPER smoke](design/validation.md#reaper-786-candidate-refresh) applies only to its CLAP candidate.
 
 ## Later decisions
 

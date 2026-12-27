@@ -1,11 +1,11 @@
-# Current task — standalone streaming spectral analysis baseline
+# Current task — planar stereo processing experiment
 
-[Milestone](roadmap.md#active-milestone--standalone-dsp-foundations) · [Spectral contract](design/spectral.md) · [Qualification policy](design/validation.md#standalone-dsp-qualification)
+[Milestone](roadmap.md#active-milestone--standalone-dsp-interfaces) · [EQ](design/equalization.md) · [Linked compressor](design/dynamics.md) · [Measurement policy](design/validation.md#standalone-dsp-qualification)
 
-Measure the existing f64 `Analyzer` without changing its framing, FFT backend or public API. Unlike the [linked compressor](design/validation.md#standalone-linked-compressor-baseline), a push may emit zero or several windows. Measure work per input sample and per emitted window. Do not force this workload into an in-place processor interface.
+The [EQ preview](../crates/chassis-dsp/examples/eq_preview.rs) works on separate mono slices. [Alternate renders](../crates/chassis-dsp/examples/alternate_renders.rs) uses packed stereo frames. The [embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) maps linked frames directly and mixes dry and wet per sample. None proves that a new buffer type is necessary.
 
-1. Use deterministic broadband input with a partial final hop. Compare 32, 128, 512 and 2,048 sample pushes at two representative FFT sizes. Verify every emitted position and complex spectrum against a continuous reference including `finish`. Keep the existing independent spectral tests and add a correctness-only CI preflight.
-2. Exclude planning and input preparation from streaming measurements. Consume results, specify visitor cost, separate finalization and distinguish pushes by emitted window count. Compare `spectral` and `spectral-simd` with matched inputs and interleaved runs. Do not infer instruction selection from a feature name.
-3. Record exact commands, revision, conditions, spread, numerical and resource checks and limitations in [validation](design/validation.md). Keep wall-clock thresholds out of CI.
+Test one standalone f64 caller: independent EQ histories on planar stereo followed by linked compression. Keep caller input and output planar. Compare a direct slice loop using `process_stereo` with packing into reusable scratch, `process_stereo_block` and unpacking. Include all conversions in timing. Try a private checked planar helper only if it removes concrete caller work. No public API or dependency change in the experiment.
 
-Reproduce any correctness defect before optimizing. Otherwise review the three baselines against actual caller costs and select the first justified DSP interface experiment. No device, DAW or adapter changes required.
+Check both channels and detector history against the same continuous reference, including empty and split blocks, asymmetric peaks and release. Reject unequal lengths before either channel advances. Check heap traffic and report scratch bytes. Compare repeated interleaved measurements at 32, 128, 512 and 2,048 frames. Keep DSP arithmetic and input identical.
+
+Record the decision and limitations in [validation](design/validation.md). If ordinary slices suffice, keep them. Do not replace the packed path or assume that a fully wet helper serves timed dry/wet mixing. Advance the task to the next demonstrated caller need.
