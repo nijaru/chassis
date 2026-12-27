@@ -1,9 +1,9 @@
-# Current task — isolate small-block execution costs
+# Current task — test held-gain evaluation
 
-[Milestone](roadmap.md#active-milestone--mixed-audio-execution) · [Baseline](design/validation.md#mixed-execution-baseline) · [Harness](../crates/chassis-runtime/examples/support/mixed_measure.rs)
+[Milestone](roadmap.md#active-milestone--mixed-audio-execution) · [Cost isolation](design/validation.md#mixed-execution-cost-isolation) · [Walkthrough gain](../examples/stereo-gain/gain.rs)
 
-The routed path consistently cost more than fused direct DSP, including with no edits. The comparison changed both control handling and audio loop structure. Find out which differences matter before optimizing.
+The largest measured difference was between separate direct passes and manual managed gain. It includes several different operations. Test whether per-frame control evaluation is worth changing before optimizing the runtime.
 
-1. Start with no edits and a non-unity held gain. Compare fused direct processing, separate direct compression and gain passes, manual managed processing with empty contexts, and the actual routed path. Match scratch, publication, inputs, gain and detector history. Keep setup and validation boundaries explicit.
-2. Reuse the baseline's frame counts, preflights and timing controls. Interleave the variants, report paired differences and variability, and check whether the same explanation holds for sparse edits if the result warrants it. Do not infer a specific runtime hot spot from a whole-stage comparison.
-3. Decide whether a targeted optimization merits a separate change. Preserve rejection, completed controls, output atomicity and realtime bounds. Run focused release and composition regressions. No public API, live device, DAW or CI timing threshold required.
+1. Compare the existing managed gain with a benchmark-local variant that resolves a held coefficient once when there are no parameter events. Keep the same schema, activation, runtime admission, stereo traversal, arithmetic and output publication. Use the ordinary cursor path for edited blocks. Do not assume a held value just because endpoints agree.
+2. Check non-unity gain, sparse changes followed by empty blocks, ramps and completed values. Preserve rejection, frame bounds and zero-frame behavior. Run matched release measurements at 8, 32 and 64 frames, retaining paired results and observer controls.
+3. Decide whether any measured benefit warrants a separate implementation change. Keep the shared walkthrough, deployment consumers and public APIs unchanged during this trial. Run focused release, parameter and composition regressions. No device, DAW or timing threshold in CI.

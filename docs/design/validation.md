@@ -379,6 +379,29 @@ Empty clock reads had median 0 ns, p99 42 ns and maximum 83 ns across the runs. 
 
 All nine partition/workload preflights passed. Nine release example tests, 81 focused regressions, 368 release all-feature DSP/runtime tests and 553 all-feature workspace tests passed. Formatting and warning-denied all-target runtime Clippy passed on Rust 1.98.0 and stable. Keep the direct option for callers needing only arithmetic. Isolate the small-block difference before extracting shared execution code.
 
+### Mixed execution cost isolation
+
+At `38265ac`, repeated the [baseline commands](#mixed-execution-baseline) on the same M3 Max, AC power, macOS 26.7.5 arm64, Rust 1.98.0, default features and release profile. Use that section's original revision for the earlier unity-gain comparison. Here every path starts at gain 0.625 set before timing. The [harness](../../crates/chassis-runtime/examples/support/mixed_measure.rs) now emits each round's batch duration as well as summaries.
+
+- **Fused** multiplies both lanes in the direct compressor loop. **Split** applies gain in separate planar passes on the same scratch, specializing for at most one step in a block.
+- **Manual** uses the same one-point limit to build a context and call the managed stage through `Path::process`. **Routed** accepts the full 12-point budget through `Path::routed` with source checks, destination arrays and gain prevalidation. Both run the same gain processor and runtime admission. All four include source slicing, stage the detector and publish completed audio. Preparation, teardown and output checks are outside timing.
+- Sparse has one step per 256 frames at offset four in the affected block. Only fused and routed take the full-budget workload; do not use that pair to apportion costs. Before measurement each variant matched fused output, held gain, quiet continuation and the post-reset threshold probe after every block.
+
+Six runs, 12 rounds each, 65,536 frames per batch. Four balanced orders rotate each variant through every position and every preceding variant. For each adjacent column comparison below, subtract batch durations **within each round**, divide by blocks per batch, then take the median within each run. Values are medians [min, max] of those six estimates, in ns per stereo block.
+
+| Frames | Steps | Split − fused | Manual − split | Routed − manual |
+| ---: | --- | ---: | ---: | ---: |
+| 8 | none | 4.2 [3.8, 4.4] | 123.4 [119.2, 124.4] | 7.4 [7.0, 8.4] |
+| 8 | sparse | 2.4 [2.0, 3.3] | 126.0 [123.5, 126.9] | 14.9 [12.4, 17.0] |
+| 32 | none | 30.2 [25.8, 31.3] | 161.7 [154.6, 179.3] | 7.8 [7.6, 9.0] |
+| 32 | sparse | 32.5 [0.6, 38.7] | 160.0 [157.8, 194.0] | 22.9 [17.9, 28.0] |
+| 64 | none | 9.1 [−0.1, 40.4] | 241.4 [208.7, 331.6] | 9.9 [7.6, 13.5] |
+| 64 | sparse | 15.4 [−55.8, 46.1] | 221.0 [213.5, 246.4] | 33.5 [19.2, 46.1] |
+
+The largest difference in every case was manual versus split. That changes context construction, buffer access, validation, gain traversal, cursor evaluation and completion together. It does not identify an individual hot function. The 64-frame loop-only difference even changed sign between runs. Keep the existing routing and public interfaces. Test held-gain evaluation separately before changing the managed path.
+
+Empty clock p99 was 42 ns, with a 16,917 ns maximum. One separately timed fused call reached 43.5 ms. Retain these observations without assigning them to DSP or treating batch estimates as deadline bounds. Nine example tests, 81 focused regressions, 368 release all-feature DSP/runtime tests and 553 all-feature workspace tests passed. Formatting and warning-denied runtime Clippy passed on Rust 1.98.0 and stable.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.
