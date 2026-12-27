@@ -15,6 +15,11 @@ spectral-simd = ["spectral", "rustfft/avx", "rustfft/sse", "rustfft/neon"]
 rustfft = { version = "=6.4.1", optional = true, default-features = false }
 
 [[bench]]
+name = "spectral"
+harness = false
+required-features = ["spectral"]
+
+[[bench]]
 name = "compressor"
 harness = false
 

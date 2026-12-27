@@ -53,6 +53,11 @@ jobs:
           --baseline 90dd4b6cc9751990d5ec5568f431a52348c5237c --compare-state
       - name: Verify standalone DSP benchmark partitions without timing thresholds
         run: cargo +1.98.0 bench --locked -p chassis-dsp --bench eq --bench compressor -- --verify-only
+      - name: Verify streaming spectral partitions with both planner configurations
+        run: |
+          for feature in spectral spectral-simd; do
+            cargo +1.98.0 bench --locked -p chassis-dsp --features "$feature" --bench spectral -- --verify-only
+          done
       - name: Test default core without optional DSP or runtime features
         run: cargo +1.98.0 test --locked -p chassis-time -p chassis-dsp -p chassis-runtime
       - name: Test workspace with all features
