@@ -412,7 +412,7 @@ cargo +1.98.0 build --release --locked -p chassis-runtime --example mixed_path
 for i in 1 2 3 4 5 6; do target/release/examples/mixed_path --measure-held; done
 ```
 
-Both variants used the [same routed path](../../crates/chassis-runtime/examples/support/mixed_measure.rs), gain schema, initial gain 0.625, activation settings, f64 stereo mapping and output commit. The [walkthrough](../../examples/stereo-gain/gain.rs) queries its cursor every frame. The [candidate](../../crates/chassis-runtime/examples/support/held_gain.rs) queries it once at offset zero only for positive frame counts with no parameter events. A threshold-only edit still allows that shortcut because the compressor consumes it upstream. All gain edits use ordinary cursor traversal. Full blocks always carry gain edits and serve as a fallback control.
+Both variants used the [same routed path](../../crates/chassis-runtime/examples/support/mixed_measure.rs), gain schema, initial gain 0.625, activation settings, f64 stereo mapping and output commit. At that revision the walkthrough queried its cursor every frame. The benchmark-only candidate queried it once at offset zero only for positive frame counts with no parameter events. A threshold-only edit still allows that shortcut because the compressor consumes it upstream. All gain edits use ordinary cursor traversal. Full blocks always carry gain edits and serve as a fallback control.
 
 Each run alternated order over 12 rounds of 65,536 frames using the [same workloads and timing boundaries](#mixed-execution-baseline). Columns show median batch-derived ns per stereo block across six run medians. Savings subtract candidate from walkthrough within each round, then summarize the six run medians. Percentages use the paired walkthrough time as denominator before taking medians. Negative savings mean a slowdown.
 
@@ -431,6 +431,28 @@ Each run alternated order over 12 rounds of 65,536 frames using the [same worklo
 All nine cases passed the output, completed gain and detector preflights. Direct stage checks covered zero, one and 64 frames, a ramp returning to its starting value, a last-frame step followed by an empty event stream, invalid gain and 65-frame rejection. The heap probe saw no traffic during those calls. Empty clock p99 was 42 ns, maximum 13,375 ns; the largest separately timed call was 85,042 ns. The paired batch differences are not individual call latencies.
 
 The 32- and 64-frame results justify trying a processor-local change for mostly held controls, not a runtime-wide shortcut. The full-budget loss was consistent; the test does not isolate branch cost from compiler effects. Neither the walkthrough nor its deployment consumers changed. Ten example tests, 93 focused parameter and composition regressions, 369 release all-feature DSP/runtime tests and 554 all-feature workspace tests passed. Formatting and warning-denied runtime Clippy passed on Rust 1.98.0 and stable.
+
+### Shared held gain
+
+At `117f25c`, the [shared walkthrough](../../examples/stereo-gain/gain.rs) resolves the effective gain once on nonempty event-free blocks. The [per-frame reference](../../crates/chassis-runtime/examples/support/per_frame.rs) remains separate. Both precisions matched bit for bit on held values, a ramp returning to its initial value, a final step and subsequent blocks without edits. At input 0.3 and gain 0.33333333 the f32 check distinguishes coefficient rounding before multiplication from late narrowing. Zero frames, invalid gain, excessive length, completed controls and heap probes passed.
+
+Repeated the [held-gain commands and paired analysis](#held-gain-trial) on the same M3 Max, AC power, macOS 26.7.5 arm64, Rust 1.98.0, release defaults. The benchmark now compares `PerFrame` with `Routed` (the walkthrough). Positive savings mean faster processing. These are **f64** mixed-path results, not f32 or plug-in timings.
+
+| Frames | No edits | Sparse | Full | No-edit savings, ns/block [min, max] |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 4.2% | 3.4% | −2.4% | 9.3 [8.0, 9.6] |
+| 32 | 11.5% | 9.8% | −2.1% | 62.1 [60.0, 65.5] |
+| 64 | 12.8% | 10.9% | −0.8% | 122.6 [120.1, 145.0] |
+
+All six run medians favored the change on empty and sparse workloads. Full-budget results favored the reference except in one 64-frame run. Empty clock p99 was 42 ns and maximum 10,292 ns; the largest separately timed call was 45,166 ns. Keep the processor-local branch for the walkthrough's mostly held control. Do not apply it globally.
+
+- **Rust:** 530 default and 554 all-feature workspace tests passed, as did 369 all-feature release DSP/runtime tests, 10 mixed example tests, 93 focused regressions, three main-only CLAP tests and 20 isolated VST3 tests. Formatting and warning-denied workspace Clippy passed on Rust 1.98.0 and stable.
+- **Direct and CLAP:** copied the [walkthrough](../../examples/stereo-gain/README.md) outside the workspace with local Git dependencies pinned to this revision. Direct render and state recall passed. The packaged macOS bundle passed 35 checks with nine skipped, no failures or warnings under the rebuilt patched validator at `b2f1d9b79b1d264a5747f46707d72b1aa40a02ef`. The separate fuzz check below failed.
+- **Isolated VST3:** the [validator script](../../.github/scripts/check-vst3-validator.sh) passed the independent C++ host checks, 51 validator self-tests and 47 tests on each bundle. Gain still intentionally omits bypass. No DAW or live deadline qualification.
+
+#### Walkthrough CLAP fuzz failure
+
+`clap-validator fuzz -j2 -d5s` reported subnormal output for the standalone walkthrough package. With the SDK fixed at `117f25c`, rebuilt the plug-in separately with `gain.rs` from `0a6a61b` and `117f25c`. Running `clap-validator fuzz --reproduce SEED PATH` produced byte-identical failure reports between versions for each seed: `3605058162657264529`, `11855058083889491094`, `14778363609108883645`, `9990369913521807750`. The walkthrough multiplies without subnormal cleanup. These failures predate the held-value change. They concern this package, not the distinct workspace gain or conformance fixture.
 
 ## Realtime allocation and performance
 
