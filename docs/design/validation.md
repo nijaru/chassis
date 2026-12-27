@@ -347,6 +347,38 @@ The [ordered fixture](../../crates/chassis-runtime/examples/support/mixed_steps.
 
 Overflow, decreasing source frames across destinations, points outside the block, invalid gain and a late invalid threshold followed by a valid replacement all rejected before live advancement. Caller samples were unchanged and a quiet retry matched continued release. Heap probes observed no allocation or deallocation in the exercised routing calls. These checks do not measure runtime overhead.
 
+### Mixed execution baseline
+
+At `ea5d707`, Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, release profile and default features:
+
+```sh
+cargo +1.98.0 test --release --locked -p chassis-runtime --example mixed_path
+cargo +1.98.0 build --release --locked -p chassis-runtime --example mixed_path
+for i in 1 2 3 4 5 6; do target/release/examples/mixed_path --measure; done
+```
+
+The [comparison](../../crates/chassis-runtime/examples/support/mixed_measure.rs) runs the example's actual `Path::routed` in realtime mode against direct linked compression and multiplication in one loop. Both stage the scalar detector, use 1,024 bytes of planar f64 audio scratch and copy out completed blocks. Direct code asserts valid inputs and holds gain in one scalar. It does not provide a schema, durable parameter store, activation or recoverable errors. The routed path uses two fixed 12-entry edit arrays, runtime storage and a separate in-place gain pass. This comparison cannot attribute the difference to routing alone.
+
+Each pass processes 65,536 deterministic stereo noise frames, with the last 128 of every 512 at 1% amplitude. Sparse means one step every 256 frames; full means six threshold and six gain steps **per block**, so full event density changes with block size. Preflight compares both lanes bitwise, completed gain, quiet continuation and a reset peak probing the held threshold after every block. Timed passes check all output bits after timing. Setup, input copies and retirement are excluded. Batch timing includes slicing the ordered stream and processing. Separate instrumented passes time individual calls after slicing.
+
+Each run alternated path order over 12 rounds per case. Values below are **ns per stereo block**, derived from batch durations, not individual call percentiles. Direct and routed columns are medians of six run medians. The last column summarizes the six within-run differences, so it need not equal the difference of the columns.
+
+| Frames | Steps | Direct | Routed | Added median [min, max] |
+| ---: | --- | ---: | ---: | ---: |
+| 8 | none | 90.7 | 223.7 | 132.0 [125.9, 136.8] |
+| 8 | sparse | 95.2 | 237.1 | 141.8 [137.4, 145.0] |
+| 8 | full | 155.1 | 374.1 | 218.3 [212.2, 223.2] |
+| 32 | none | 342.8 | 537.9 | 194.7 [191.5, 221.5] |
+| 32 | sparse | 339.7 | 545.6 | 206.8 [205.0, 214.0] |
+| 32 | full | 412.1 | 662.2 | 249.6 [242.0, 262.2] |
+| 64 | none | 692.8 | 941.6 | 248.7 [246.2, 251.8] |
+| 64 | sparse | 691.5 | 966.9 | 275.1 [268.8, 279.4] |
+| 64 | full | 760.8 | 1082.7 | 327.0 [305.8, 363.0] |
+
+Empty clock reads had median 0 ns, p99 42 ns and maximum 83 ns across the runs. Individual routed call p99s ranged from 292 to 1,375 ns; the largest observation was 65,458 ns. Clock granularity matters for small calls. These are neither callback guarantees nor evidence of a processor-caused stall.
+
+All nine partition/workload preflights passed. Nine release example tests, 81 focused regressions, 368 release all-feature DSP/runtime tests and 553 all-feature workspace tests passed. Formatting and warning-denied all-target runtime Clippy passed on Rust 1.98.0 and stable. Keep the direct option for callers needing only arithmetic. Isolate the small-block difference before extracting shared execution code.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.
