@@ -7,6 +7,8 @@ mod gain;
 #[cfg(test)]
 #[path = "../../test-support/heap.rs"]
 mod heap;
+#[path = "support/mixed_measure.rs"]
+mod measure;
 #[path = "support/mixed_steps.rs"]
 mod steps;
 #[path = "support/stereo.rs"]
@@ -247,6 +249,10 @@ fn verify(mut path: Path<GainProcessor>, mode: ProcessMode, block: usize) {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--measure") {
+        measure::run();
+        return;
+    }
     verify(prepare(Gain), ProcessMode::Offline, MAX);
     verify(prepare(Gain), ProcessMode::Realtime, 17);
     delayed_mix::verify(ProcessMode::Offline, MAX, stereo::Delay::pure(3));
