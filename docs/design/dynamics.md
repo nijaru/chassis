@@ -22,4 +22,4 @@ Silence targets zero. The knee is hard. A 4:1 ratio leaves 3 dB above threshold 
 
 `cargo test --release --locked -p chassis-dsp --test dynamics` checks the static curve, attack and release at both rate bounds, 1,234.5678 Hz and 44.1/48/96 kHz, the longest time constants at both extremes, silence, bypass, invalid settings, partitions, reset and asymmetric stereo input. The [preview regression](../../crates/chassis-dsp/tests/dynamics.rs) puts a transient one frame before selection: replay matches the full crop exactly; a cold start does not. Applications own history replay and selection.
 
-Each frame advances one scalar state with bounded arithmetic, at most one logarithm and one power evaluation, no heap storage or locks. A heap probe covers linked processing and reset, not throughput or a callback deadline.
+Each frame advances one scalar state with bounded arithmetic, at most one logarithm and one power evaluation, no heap storage or locks. A heap probe covers linked processing and reset. The [standalone benchmark](validation.md#standalone-linked-compressor-baseline) measures throughput and individual calls separately, not callback deadlines.

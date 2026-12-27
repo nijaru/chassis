@@ -191,6 +191,34 @@ All 65,536 late outputs were subnormal at Q 100 and zero at Q 0.7. The Q 100 zer
 
 Empty clock pairs measured 0/42 ns p50/p99, as did individual bypass calls on noise. Short calls are quantized. The largest observed call was 112.5 µs on Q 100 noise at 2,048 frames. These are warm in-process measurements, not isolated CPU costs or deadline guarantees.
 
+### Standalone linked compressor baseline
+
+At `ac2cd69`, Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, default features, Cargo bench profile, no core pinning:
+
+```sh
+cargo +1.98.0 test --release --locked -p chassis-dsp --test dynamics
+cargo +1.98.0 bench --locked -p chassis-dsp --bench eq --bench compressor -- --verify-only
+# Two series of five invocations each
+for run in 1 2 3 4 5; do cargo +1.98.0 bench --locked -p chassis-dsp --bench compressor; done
+```
+
+Seven [dynamics tests](dynamics.md#evidence), 24 compressor and 40 EQ partition checks passed. The [compressor workload](../../crates/chassis-dsp/benches/compressor.rs) checks both lanes bit for bit against continuous frame calls. During preflight, a quiet frame on cloned processors also checks history after every block. CI runs both preflights without speed thresholds.
+
+At 48 kHz, −18 dBFS, 4:1, 5 ms attack and 100 ms release, each burst lasts 96 frames every 997 frames, alternating dominant channels. The above-threshold and release cases start after one second of `[1, −0.25]`. Below-threshold and silent controls start reset. After 0, 4,800 and 65,536 silent frames, the next quiet frame's gain was 0.211417, 0.564590 and 0.999998 respectively. The full 1.365 s silence window still contained release history. Bypass uses the burst input at 1:1.
+
+The [shared driver](../../crates/chassis-dsp/benches/support/mod.rs) alternates case order over nine rounds per invocation. Each batch processes 65,536 linked f64 frames, excluding setup, cloning, refill and verification. Times in µs are medians of ten run medians; brackets show their range for bursts. The last column gives the median per-run p50 and p99 for individually timed burst calls in a separate pass.
+
+| Frames/call | Bursts | Above | Below | Release | Silence | Bypass | Burst call p50/p99 (ns) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 625.73 [563.21–683.96] | 603.56 | 608.60 | 382.15 | 381.02 | 7.52 | 292/417 |
+| 128 | 617.42 [556.25–1,104.33] | 598.33 | 598.92 | 376.77 | 376.48 | 1.88 | 1,187/1,500 |
+| 512 | 601.46 [563.83–903.42] | 599.52 | 593.23 | 375.94 | 375.69 | 0.46 | 4,666.5/5,687.5 |
+| 2,048 | 596.40 [560.04–763.21] | 607.04 | 595.06 | 375.33 | 375.17 | 0.12 | 18,666.5/46,250 |
+
+Silence cost less than nonzero input even during release. Crossing the threshold showed no comparable sustained cost difference. These inputs do not isolate the logarithm or power operation. No detector change follows from this comparison.
+
+The second series was faster (128-frame burst batch median 574 vs 633 µs). Maximum individual call times across all cases were 4.707 ms and 39.375 µs respectively. Empty clock pairs measured 0/42 ns p50/p99 in both series, with maxima of 40.542 µs and 125 ns. Individual bypass calls were at clock resolution. Keep both series: the source of the spikes is unresolved. These wall times do not establish realtime deadlines.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.
