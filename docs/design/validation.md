@@ -163,6 +163,34 @@ Assess each algorithm through its public sample or block API without a component
 - **Performance:** verify outputs before timing. Measure small blocks and sustained throughput separately. Report the revision, machine, compiler, profile, features, inputs, block sizes, timed region, repetitions and variation. Label batch averages as such. Record clock overhead for individual calls; neither measure proves a live deadline. Compare changes on matched workloads with interleaved runs. Keep timing thresholds off uncontrolled CI machines.
 - **Portability:** scope results to tested targets and enabled implementations. Compare optimized paths with a reference and record changes in error, storage and latency alongside speed. Do not infer a cross-platform result from one CPU.
 
+### Standalone EQ baseline
+
+At `c82cf83`, Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, default features and Cargo bench profile, no core pinning:
+
+```sh
+cargo +1.98.0 test --locked -p chassis-dsp --release --test eq
+cargo +1.98.0 run --locked -p chassis-dsp --example eq_preview
+cargo +1.98.0 bench --locked -p chassis-dsp --bench eq -- --verify-only
+for run in 1 2 3 4 5; do cargo +1.98.0 bench --locked -p chassis-dsp --bench eq; done
+```
+
+All five [EQ tests](equalization.md#evidence), the preview and 40 partition checks passed. The [benchmark](../../crates/chassis-dsp/benches/eq.rs) checks every pass bit for bit against one continuous call, including preroll. The independent numerical reference is in the release tests. CI runs only the benchmark preflight.
+
+One mono f64 band at 48 kHz, 6 kHz center, +6 dB, Q 0.7 or 100, with 0 dB bypass as a control. Each batch processes 65,536 frames in consecutive blocks. The inputs are seeded xorshift noise, a unit impulse followed by silence (frames 0–65,535), and silence after that impulse (frames 393,216–458,751, about 8.192–9.557 seconds). A separate Q 100 control starts silent with zero history. Each run alternates case order over nine rounds. Input refill, filter cloning, preroll and verification are outside timing.
+
+Batch times in µs, median of five run medians. Brackets give their range for the matched silence comparison. Call p50/p99 in ns are medians of per-run percentiles from separate individually timed Q 0.7 noise calls.
+
+| Frames/call | Noise Q 0.7 | Early impulse Q 100 | Late Q 100 | Zero history Q 100 | Noise call p50/p99 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 167.29 | 185.92 | 175.96 [164.67–186.58] | 177.25 [171.75–190.25] | 83/84 |
+| 128 | 165.46 | 177.79 | 178.58 [171.29–181.79] | 177.29 [160.79–181.71] | 292/417 |
+| 512 | 166.50 | 172.29 | 170.25 [160.75–181.79] | 172.00 [170.29–179.96] | 1,292/1,750 |
+| 2,048 | 170.92 | 172.83 | 175.21 [167.00–186.50] | 173.21 [164.96–178.17] | 5,167/9,709 |
+
+All 65,536 late outputs were subnormal at Q 100 and zero at Q 0.7. The Q 100 zero-history control produced only zeros. The late/control timing difference changed sign across runs at every block size. No consistent slowdown was resolved here. This does not establish when the residual ends or how other CPUs handle it. Keep the recurrence unchanged.
+
+Empty clock pairs measured 0/42 ns p50/p99, as did individual bypass calls on noise. Short calls are quantized. The largest observed call was 112.5 µs on Q 100 noise at 2,048 frames. These are warm in-process measurements, not isolated CPU costs or deadline guarantees.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.

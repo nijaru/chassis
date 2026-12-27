@@ -6,7 +6,7 @@ Chassis should be useful for signal processing without a plug-in, component or e
 
 [Two VST3 exports](design/validation.md#two-vst3-exports) demonstrated reuse of one adapter. More format coverage would not tell us how accurate, predictable or fast the underlying DSP is. Pause adapter expansion and establish those baselines before changing numerical interfaces.
 
-Start with the [current task](next-runtime-slice.md). Complete the milestone when a caller can reproduce correctness, resource and performance checks for a recursive EQ, a linked compressor and a streaming spectral analyzer without the runtime. Record which buffer, precision and setup costs actually limit each workload. Use the [standalone qualification policy](design/validation.md#standalone-dsp-qualification).
+The [EQ baseline](design/validation.md#standalone-eq-baseline) is complete on macOS arm64. [Linked compression](next-runtime-slice.md) is next, followed by streaming spectral analysis. Complete the milestone when a caller can reproduce correctness, resource and performance checks for a recursive EQ, a linked compressor and a streaming spectral analyzer without the runtime. Record which buffer, precision and setup costs actually limit each workload. Use the [standalone qualification policy](design/validation.md#standalone-dsp-qualification).
 
 ## Decisions after measurement
 

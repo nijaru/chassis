@@ -16,4 +16,4 @@ The [biquad filter API](https://docs.rs/biquad/latest/biquad/coefficients/enum.T
 
 `cargo test --locked -p chassis-dsp --release --test eq` compares measured complex impulse responses with the independently evaluated prewarped analog prototype to `1e-10` absolute error at the tested frequencies. It also checks parameter corners, invalid settings, inverse pairs, bypass, reset, isolation, partition equivalence and heap activity. This is not a uniform error or throughput guarantee.
 
-`cargo run --locked -p chassis-dsp --example eq_preview` checks two independently filtered signals. Replaying history before a selection reproduces the full mix crop. Workspace checks passed with 439 default and 455 all-feature tests, formatting, warning-denied Clippy and rustdoc, cargo-deny and cargo-machete.
+`cargo run --locked -p chassis-dsp --example eq_preview` checks two independently filtered signals. Replaying history before a selection reproduces the full mix crop. The [standalone baseline](validation.md#standalone-eq-baseline) compares streaming calls and sustained processing, including a late impulse response with subnormal output.
