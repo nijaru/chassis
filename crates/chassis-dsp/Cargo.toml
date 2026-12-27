@@ -20,6 +20,10 @@ harness = false
 required-features = ["spectral"]
 
 [[bench]]
+name = "stereo_layout"
+harness = false
+
+[[bench]]
 name = "compressor"
 harness = false
 
