@@ -84,24 +84,108 @@ def run_embed_example(dsp, *args):
                     "--target-dir", dsp / "target", "--", *args], cwd=dsp, check=True)
 
 
-def run_embedding(dsp, git_url, revision, *example_args):
+def runtime_project(dsp, name, git_url, revision):
     manifest = dsp / "Cargo.toml"
     manifest.write_text(
-        '[package]\nname = "chassis-conformance-dsp"\nversion = "0.0.0"\n'
+        f'[package]\nname = "{name}"\nversion = "0.0.0"\n'
         'edition = "2024"\npublish = false\n\n[dependencies]\n'
         f"chassis-runtime = {pin(git_url, revision)}\n",
         encoding="utf-8",
     )
     metadata = subprocess.check_output(["cargo", "metadata", "--format-version", "1"], cwd=dsp)
     dependencies = [(p["name"], p["source"]) for p in json.loads(metadata)["packages"]
-                    if (p["name"], p["source"]) != ("chassis-conformance-dsp", None)]
+                    if (p["name"], p["source"]) != (name, None)]
     if (len(dependencies) != 1 or dependencies[0][0] != "chassis-runtime"
             or not pinned(dependencies[0][1], git_url, revision)):
         raise SystemExit(f"expected runtime-only embedding at {revision}, got {dependencies}")
+
+
+def run_embedding(dsp, git_url, revision, *example_args):
+    runtime_project(dsp, "chassis-conformance-dsp", git_url, revision)
     run_embed_example(dsp, *example_args)
     if (dsp / "examples/offline_edit.rs").is_file():  # Older pinned consumers lack this example.
         subprocess.run(["cargo", "run", "--release", "--locked", "--example", "offline_edit",
                         "--target-dir", dsp / "target"], cwd=dsp, check=True)
+
+
+def build_package(plugin_root, plugin, bundle_id, name):
+    build = [
+        "cargo",
+        "build",
+        "--release",
+        "--locked",
+        "--message-format=json-render-diagnostics",
+    ]
+    messages = subprocess.check_output(
+        [*build, "--target-dir", plugin_root / "target"], cwd=plugin_root
+    )
+    (library,) = [
+        Path(filename)
+        for line in messages.splitlines()
+        if (message := json.loads(line))["reason"] == "compiler-artifact"
+        and "cdylib" in message["target"]["crate_types"]
+        for filename in message["filenames"]
+        if Path(filename).suffix in {".dylib", ".so", ".dll"}
+    ]
+    subprocess.run(
+        [
+            sys.executable,
+            ROOT / "tools/package-clap.py",
+            library,
+            plugin,
+            "--bundle-id",
+            bundle_id,
+            "--name",
+            name,
+            "--version",
+            "0.0.0",
+        ],
+        check=True,
+    )
+
+
+def check_walkthrough(consumer, git_url, revision, validator):
+    """Build the copyable example, not the workspace or conformance gain."""
+    plugin_root = consumer / "plugin"
+    dsp = plugin_root / "dsp"
+    for source, output in (
+        ("gain.rs", dsp / "src/lib.rs"),
+        ("render.rs", dsp / "src/main.rs"),
+        ("plugin.rs", plugin_root / "src/lib.rs"),
+    ):
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(git("show", f"{revision}:examples/stereo-gain/{source}"))
+
+    runtime_project(dsp, "stereo-gain", git_url, revision)
+    subprocess.run(
+        ["cargo", "run", "--release", "--locked", "--target-dir", dsp / "target"],
+        cwd=dsp, check=True,
+    )
+    (plugin_root / "Cargo.toml").write_text(
+        '[package]\nname = "stereo-gain-clap"\nversion = "0.0.0"\n'
+        'edition = "2024"\npublish = false\n\n[lib]\ncrate-type = ["cdylib"]\n\n'
+        f"[dependencies]\nchassis-clap = {pin(git_url, revision)}\n"
+        'stereo-gain = { path = "dsp" }\n',
+        encoding="utf-8",
+    )
+    metadata = subprocess.check_output(
+        ["cargo", "metadata", "--format-version", "1"], cwd=plugin_root
+    )
+    check_sources(json.loads(metadata), git_url, revision)
+    plugin = consumer / "StereoGain.clap"
+    build_package(plugin_root, plugin, "org.example.stereo-gain", "StereoGain")
+
+    # Standard validation missed these subnormal outputs. Replay each seed
+    # before the fresh bounded run, using exactly the same staged package.
+    for seed in (
+        "3605058162657264529", "11855058083889491094",
+        "14778363609108883645", "9990369913521807750",
+    ):
+        print(f"Replaying stereo gain seed {seed}", flush=True)
+        subprocess.run([validator, "fuzz", "--reproduce", seed, plugin], check=True)
+    subprocess.run([validator, "validate", plugin], check=True)
+    subprocess.run([validator, "fuzz", "-j2", "-d5s", plugin], check=True)
+    print(f"Stereo gain walkthrough passed at {revision}.")
 
 
 def main():
@@ -110,6 +194,10 @@ def main():
         "--validator", type=Path, help="Run this clap-validator on the package"
     )
     replay = parser.add_mutually_exclusive_group()
+    replay.add_argument(
+        "--walkthrough", action="store_true",
+        help="Check the local HEAD stereo gain walkthrough, including seed replay and fuzzing.",
+    )
     replay.add_argument(
         "--save-lock", type=Path,
         help="Save this same-revision public consumer's Cargo.lock after success (requires --github).",
@@ -135,6 +223,11 @@ def main():
         help="Fetch SDK dependencies from the public GitHub URL instead of the local clone",
     )
     args = parser.parse_args()
+    if args.walkthrough and (args.github or not args.validator):
+        parser.error("--walkthrough requires --validator and a local Git pin")
+    validator = args.validator.resolve() if args.validator else None
+    if validator and sys.platform == "win32" and not validator.suffix:
+        validator = validator.with_suffix(".exe")
     if args.save_lock and not args.github:
         parser.error("--save-lock requires --github to retain a portable SDK source")
     git_url = PUBLIC_GIT if args.github else ROOT.as_uri()
@@ -157,6 +250,9 @@ def main():
             raise SystemExit(
                 "Set TMPDIR outside the Chassis checkout for the consumer test."
             )
+        if args.walkthrough:
+            check_walkthrough(consumer, git_url, revision, validator)
+            return
         plugin_root = consumer / "plugin"
         plugin_root.mkdir()
         (plugin_root / "Cargo.toml").write_text(
@@ -210,44 +306,9 @@ def main():
                 print("\n".join(diff), file=sys.stderr)
                 raise SystemExit("consumer resolution changed beyond the SDK source")
             print("Consumer lock matched apart from the SDK source.", flush=True)
-        build = [
-            "cargo",
-            "build",
-            "--release",
-            "--locked",
-            "--message-format=json-render-diagnostics",
-        ]
-        messages = subprocess.check_output(
-            [*build, "--target-dir", plugin_root / "target"], cwd=plugin_root
-        )
-        (library,) = [
-            Path(filename)
-            for line in messages.splitlines()
-            if (message := json.loads(line))["reason"] == "compiler-artifact"
-            and "cdylib" in message["target"]["crate_types"]
-            for filename in message["filenames"]
-            if Path(filename).suffix in {".dylib", ".so", ".dll"}
-        ]
         plugin = consumer / "chassis-external-conformance.clap"
-        subprocess.run(
-            [
-                sys.executable,
-                ROOT / "tools/package-clap.py",
-                library,
-                plugin,
-                "--bundle-id",
-                "org.nijaru.chassis.conformance",
-                "--name",
-                "Chassis Conformance",
-                "--version",
-                "0.0.0",
-            ],
-            check=True,
-        )
-        if args.validator is not None:
-            validator = args.validator.resolve()
-            if sys.platform == "win32" and not validator.suffix:
-                validator = validator.with_suffix(".exe")
+        build_package(plugin_root, plugin, "org.nijaru.chassis.conformance", "Chassis Conformance")
+        if validator:
             subprocess.run([validator, "validate", plugin], check=True)
         if args.save_lock:
             with args.save_lock.open("xb") as output:

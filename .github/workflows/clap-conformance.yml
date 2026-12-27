@@ -23,6 +23,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -48,12 +49,14 @@ jobs:
             target/clap-validator/bin/clap-validator validate "target/release/$name.clap"
           done
 
-      - name: Build, package, and validate the pinned external consumer
+      - name: Validate the external consumer and fuzz the stereo gain walkthrough
         env:
           RUSTUP_TOOLCHAIN: 1.98.0
         run: |
           if [[ "$RUNNER_OS" == "Windows" ]]; then python=python; else python=python3; fi
-          "$python" .github/scripts/check-external-clap.py --validator target/clap-validator/bin/clap-validator
+          validator=target/clap-validator/bin/clap-validator
+          "$python" .github/scripts/check-external-clap.py --validator "$validator"
+          "$python" .github/scripts/check-external-clap.py --walkthrough --validator "$validator"
 
       - name: Bounded CLAP fuzz
         run: |
