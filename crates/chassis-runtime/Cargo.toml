@@ -25,6 +25,10 @@ name = "embedded_compressor"
 test = true
 
 [[example]]
+name = "mixed_path"
+test = true
+
+[[example]]
 name = "prepared-unload"
 path = "examples/prepared-unload/probe.rs"
 crate-type = ["cdylib"]
