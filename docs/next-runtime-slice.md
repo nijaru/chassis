@@ -1,9 +1,9 @@
-# Current task — test held-gain evaluation
+# Current task — evaluate held gain in the shared walkthrough
 
-[Milestone](roadmap.md#active-milestone--mixed-audio-execution) · [Cost isolation](design/validation.md#mixed-execution-cost-isolation) · [Walkthrough gain](../examples/stereo-gain/gain.rs)
+[Milestone](roadmap.md#active-milestone--mixed-audio-execution) · [Held-gain trial](design/validation.md#held-gain-trial) · [Walkthrough](../examples/stereo-gain/gain.rs)
 
-The largest measured difference was between separate direct passes and manual managed gain. It includes several different operations. Test whether per-frame control evaluation is worth changing before optimizing the runtime.
+The benchmark-only f64 variant saved 10–13% on 32- and 64-frame blocks with no or sparse edits and lost 0.7–1.6% at full event capacity. Test the actual dual-precision processor before adopting this trade-off. Keep runtime admission and public APIs unchanged.
 
-1. Compare the existing managed gain with a benchmark-local variant that resolves a held coefficient once when there are no parameter events. Keep the same schema, activation, runtime admission, stereo traversal, arithmetic and output publication. Use the ordinary cursor path for edited blocks. Do not assume a held value just because endpoints agree.
-2. Check non-unity gain, sparse changes followed by empty blocks, ramps and completed values. Preserve rejection, frame bounds and zero-frame behavior. Run matched release measurements at 8, 32 and 64 frames, retaining paired results and observer controls.
-3. Decide whether any measured benefit warrants a separate implementation change. Keep the shared walkthrough, deployment consumers and public APIs unchanged during this trial. Run focused release, parameter and composition regressions. No device, DAW or timing threshold in CI.
+1. Try resolving the effective coefficient once on positive-length, event-free blocks in the walkthrough's shared gain loop. Preserve f32 coefficient rounding before multiplication, f64 identity, zero-frame handling and cursor traversal for all edited blocks. Keep the per-frame reference in the benchmark so the two sides remain distinct.
+2. Compare both precisions against the reference for held values, sparse steps, ramps returning to their starting value, rejection and completion. Rerun paired release measurements including full-budget fallback. Retain the change only if the benefit survives in the actual implementation and the example stays clear.
+3. Trace the shared source into direct, CLAP and isolated VST3 consumers. Run affected headless checks and document the scope of evidence separately from live-host support. No new DAW session, device or publication.

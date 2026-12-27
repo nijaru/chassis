@@ -402,6 +402,36 @@ The largest difference in every case was manual versus split. That changes conte
 
 Empty clock p99 was 42 ns, with a 16,917 ns maximum. One separately timed fused call reached 43.5 ms. Retain these observations without assigning them to DSP or treating batch estimates as deadline bounds. Nine example tests, 81 focused regressions, 368 release all-feature DSP/runtime tests and 553 all-feature workspace tests passed. Formatting and warning-denied runtime Clippy passed on Rust 1.98.0 and stable.
 
+### Held gain trial
+
+At `8cca470`, Apple M3 Max, AC power, macOS 26.7.5 arm64, Rust 1.98.0 release, default features:
+
+```sh
+cargo +1.98.0 test --release --locked -p chassis-runtime --example mixed_path
+cargo +1.98.0 build --release --locked -p chassis-runtime --example mixed_path
+for i in 1 2 3 4 5 6; do target/release/examples/mixed_path --measure-held; done
+```
+
+Both variants used the [same routed path](../../crates/chassis-runtime/examples/support/mixed_measure.rs), gain schema, initial gain 0.625, activation settings, f64 stereo mapping and output commit. The [walkthrough](../../examples/stereo-gain/gain.rs) queries its cursor every frame. The [candidate](../../crates/chassis-runtime/examples/support/held_gain.rs) queries it once at offset zero only for positive frame counts with no parameter events. A threshold-only edit still allows that shortcut because the compressor consumes it upstream. All gain edits use ordinary cursor traversal. Full blocks always carry gain edits and serve as a fallback control.
+
+Each run alternated order over 12 rounds of 65,536 frames using the [same workloads and timing boundaries](#mixed-execution-baseline). Columns show median batch-derived ns per stereo block across six run medians. Savings subtract candidate from walkthrough within each round, then summarize the six run medians. Percentages use the paired walkthrough time as denominator before taking medians. Negative savings mean a slowdown.
+
+| Frames | Steps | Walkthrough | Candidate | Saved ns [min, max] | Saved |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 8 | none | 218.5 | 212.1 | 7.4 [6.4, 8.3] | 3.4% |
+| 8 | sparse | 231.8 | 223.9 | 7.2 [5.3, 17.8] | 3.1% |
+| 8 | full | 372.7 | 378.1 | −6.0 [−10.0, −4.0] | −1.6% |
+| 32 | none | 534.0 | 472.9 | 61.4 [58.3, 92.1] | 11.5% |
+| 32 | sparse | 549.6 | 492.9 | 55.8 [54.1, 57.5] | 10.3% |
+| 32 | full | 670.2 | 680.9 | −10.2 [−13.0, −5.6] | −1.5% |
+| 64 | none | 953.9 | 829.7 | 123.8 [115.1, 141.2] | 12.9% |
+| 64 | sparse | 969.1 | 862.0 | 108.3 [96.1, 115.2] | 11.2% |
+| 64 | full | 1103.2 | 1110.0 | −7.2 [−13.8, −4.5] | −0.7% |
+
+All nine cases passed the output, completed gain and detector preflights. Direct stage checks covered zero, one and 64 frames, a ramp returning to its starting value, a last-frame step followed by an empty event stream, invalid gain and 65-frame rejection. The heap probe saw no traffic during those calls. Empty clock p99 was 42 ns, maximum 13,375 ns; the largest separately timed call was 85,042 ns. The paired batch differences are not individual call latencies.
+
+The 32- and 64-frame results justify trying a processor-local change for mostly held controls, not a runtime-wide shortcut. The full-budget loss was consistent; the test does not isolate branch cost from compiler effects. Neither the walkthrough nor its deployment consumers changed. Ten example tests, 93 focused parameter and composition regressions, 369 release all-feature DSP/runtime tests and 554 all-feature workspace tests passed. Formatting and warning-denied runtime Clippy passed on Rust 1.98.0 and stable.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.

@@ -6,7 +6,7 @@ These are unresolved design questions, not a backlog. Follow the [roadmap](../ro
 
 The [consumer review](validation.md#offline-edit-and-stateful-chain-at-7ec480b) covers a closed set of stages and a serialized replacement with reset histories. Reopen dispatch or activation design if a caller needs an open set of types, edits during preparation without a caller-owned revision check, or continuous history across a switch.
 
-The [mixed examples](composition.md#caller-owned-mixed-path) combine a standalone kernel and managed component without a dummy schema, including compensation and recovery after partial history advancement. [One ordered stream](composition.md#ordered-mixed-steps) suffices for bounded steps. The [matched comparison](validation.md#mixed-execution-cost-isolation) leaves managed admission, traversal and control evaluation grouped together. How much work can a processor avoid for a constant trajectory without weakening admission? Which decisions can offline and streaming callers share without imposing a timeline, device clock or edit model?
+The [mixed examples](composition.md#caller-owned-mixed-path) combine a standalone kernel and managed component without a dummy schema, including compensation and recovery after partial history advancement. [One ordered stream](composition.md#ordered-mixed-steps) suffices for bounded steps. The [held-gain trial](validation.md#held-gain-trial) avoided repeated cursor queries on event-free blocks without changing admission. The evidence is specific to a single f64 control; it does not establish a general constant-trajectory API. Which decisions can offline and streaming callers share without imposing a timeline, device clock or edit model?
 
 ## Prepared data and background-work lifetime
 
