@@ -1,21 +1,25 @@
-//! Caller-owned linked compression followed by the walkthrough gain.
+//! Caller-owned linked compression with managed gain or a delayed parallel mix.
 //! Prepare and retire the whole path outside processing, including on failure.
+#[path = "support/delayed_mix.rs"]
+mod delayed_mix;
 #[path = "../../../examples/stereo-gain/gain.rs"]
 mod gain;
 #[cfg(test)]
 #[path = "../../test-support/heap.rs"]
 mod heap;
+#[path = "support/stereo.rs"]
+mod stereo;
 
 use chassis_dsp::dynamics::{Compressor, CompressorError};
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
-    automation::{ParameterEvent, ParameterEventValue, ParameterEvents},
+    automation::{ParameterEvent, ParameterEventValue},
+    composition::StereoCompensation,
     process::{ProcessConfig, ProcessContext, ProcessMode},
     runtime::{
         BoundComponent, Component, InstanceLifecycleError, InstanceProcessError, InstanceRuntime,
         LatencySamples, Process, Processor, TailLength,
     },
-    transport::TransportSnapshot,
 };
 use gain::{GAIN, Gain, GainProcessor};
 use std::num::NonZeroU32;
@@ -32,7 +36,8 @@ fn compressor() -> Compressor {
 
 struct Path<P: Processor> {
     compressor: Compressor,
-    gain: InstanceRuntime<P>,
+    stage: InstanceRuntime<P>,
+    dry: Option<StereoCompensation<f64>>,
     scratch: [[f64; MAX]; 2],
     failed: bool,
 }
@@ -41,7 +46,7 @@ struct Path<P: Processor> {
 enum Failure {
     Shape,
     Threshold(CompressorError),
-    Gain(InstanceProcessError),
+    Stage(InstanceProcessError),
     Reset(InstanceLifecycleError),
     Failed,
 }
@@ -61,12 +66,14 @@ where
     C::ActivationError: std::fmt::Debug,
 {
     let component = BoundComponent::new(definition).unwrap();
-    let mut gain = component.instantiate();
-    gain.activate(&component, config(), DEFAULT_EFFECT_CONFIGURATION)
+    let mut stage = component.instantiate();
+    stage
+        .activate(&component, config(), DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
     Path {
         compressor: compressor(),
-        gain,
+        stage,
+        dry: None,
         scratch: [[0.; MAX]; 2],
         failed: false,
     }
@@ -98,16 +105,24 @@ impl<P: Process<f64>> Path<P> {
                 .map_err(Failure::Threshold)?;
         }
 
-        // Even a gain admission error now follows detector advancement. Only
+        // Even a stage admission error now follows detector advancement. Only
         // publish completed audio; don't mistake scratch for a history rollback.
         self.failed = true;
         let [l, r] = &mut self.scratch;
         for i in 0..n {
             [l[i], r[i]] = self.compressor.process_stereo([left[i], right[i]]);
         }
-        self.gain
+        self.stage
             .process_stereo_in_place(context, &mut [&mut l[..n], &mut r[..n]])
-            .map_err(Failure::Gain)?;
+            .map_err(Failure::Stage)?;
+        // Dry history advances only after the whole wet block succeeds.
+        if let Some(dry) = &mut self.dry {
+            for i in 0..n {
+                let [dry_left, dry_right] = dry.process_frame([left[i], right[i]]);
+                l[i] = l[i].midpoint(dry_left);
+                r[i] = r[i].midpoint(dry_right);
+            }
+        }
         left.copy_from_slice(&l[..n]);
         right.copy_from_slice(&r[..n]);
         self.failed = false;
@@ -120,18 +135,17 @@ impl<P: Process<f64>> Path<P> {
         }
         self.failed = true;
         self.compressor.reset();
-        self.gain.reset().map_err(Failure::Reset)?;
+        if let Some(dry) = &mut self.dry {
+            dry.reset();
+        }
+        self.stage.reset().map_err(Failure::Reset)?;
         self.failed = false;
         Ok(())
     }
 }
 
 fn context(mode: ProcessMode, n: usize, events: &[ParameterEvent]) -> ProcessContext<'_> {
-    ProcessContext::new(
-        mode,
-        &TransportSnapshot::UNKNOWN,
-        ParameterEvents::new(events, n.try_into().unwrap(), 1).unwrap(),
-    )
+    stereo::context(mode, n.try_into().unwrap(), events)
 }
 
 fn input(i: usize) -> [f64; 2] {
@@ -143,7 +157,7 @@ fn input(i: usize) -> [f64; 2] {
 }
 
 fn verify(mut path: Path<GainProcessor>, mode: ProcessMode, block: usize) {
-    let index = GAIN.resolve(path.gain.parameters()).unwrap().index();
+    let index = GAIN.resolve(path.stage.parameters()).unwrap().index();
     let mut direct = compressor();
     let mut start = 0;
     while start < LENGTH {
@@ -187,13 +201,13 @@ fn verify(mut path: Path<GainProcessor>, mode: ProcessMode, block: usize) {
                 "frame {i}"
             );
         }
-        assert_eq!(path.gain.active_latency(), Some(LatencySamples::new(0)));
-        assert_eq!(path.gain.active_tail(), Some(TailLength::ZERO));
-        assert!(!path.gain.restart_requested());
+        assert_eq!(path.stage.active_latency(), Some(LatencySamples::new(0)));
+        assert_eq!(path.stage.active_tail(), Some(TailLength::ZERO));
+        assert!(!path.stage.restart_requested());
         start = end;
     }
     assert_eq!(
-        path.gain.parameters().get_event_value(index),
+        path.stage.parameters().get_event_value(index),
         Some(ParameterEventValue::Float(0.5))
     );
     // Reset drops the release history, not the accepted threshold or gain.
@@ -211,13 +225,22 @@ fn verify(mut path: Path<GainProcessor>, mode: ProcessMode, block: usize) {
         [l[0], r[0]].map(f64::to_bits),
         direct.process_stereo(input(1)).map(|v| (v * 0.5).to_bits())
     );
-    path.gain.deactivate().unwrap();
+    path.stage.deactivate().unwrap();
 }
 
 fn main() {
     verify(prepare(Gain), ProcessMode::Offline, MAX);
     verify(prepare(Gain), ProcessMode::Realtime, 17);
-    println!("Linked compression and managed gain match direct processing in both schedules.");
+    delayed_mix::verify(ProcessMode::Offline, MAX, stereo::Delay::pure(3));
+    delayed_mix::verify(
+        ProcessMode::Realtime,
+        17,
+        stereo::Delay {
+            latency: 5,
+            echo_after: 3,
+        },
+    );
+    println!("Serial gain and delayed dry/wet mixes match direct processing.");
 }
 
 #[cfg(test)]
@@ -313,7 +336,7 @@ mod tests {
         let mut r = [right];
         let before = path.compressor.clone().process_sample(0.01);
         let probe = HeapProbe::start();
-        let Err(Failure::Gain(error)) =
+        let Err(Failure::Stage(error)) =
             path.process(&mut l, &mut r, None, context(Realtime, 1, events))
         else {
             panic!("expected downstream failure")
@@ -332,7 +355,7 @@ mod tests {
             [l[0], r[0]].map(f64::to_bits),
             input(frame).map(f64::to_bits)
         );
-        path.gain.deactivate().unwrap();
+        path.stage.deactivate().unwrap();
         error
     }
 
@@ -342,7 +365,7 @@ mod tests {
         // Commit the first peak. Recovery must replay it before frame one.
         path.process(&mut [0.05], &mut [-1.], None, context(Realtime, 1, &[]))
             .unwrap();
-        let index = GAIN.resolve(path.gain.parameters()).unwrap().index();
+        let index = GAIN.resolve(path.stage.parameters()).unwrap().index();
         let bad = ParameterEvent::set(0, index, ParameterEventValue::Float(2.));
         assert!(matches!(
             fail(path, 1, &[bad]),
