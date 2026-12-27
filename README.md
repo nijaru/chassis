@@ -53,6 +53,8 @@ To build [your first stereo CLAP effect](examples/stereo-gain/README.md), copy t
 
 For a stateful stereo insert, run `cargo run --locked -p chassis-runtime --example embedded_compressor`. The [example](crates/chassis-runtime/examples/embedded_compressor.rs) accepts `f32` and `f64` buffers, keeps the linked detector running while dry and compares timed wet/dry changes against standalone processing. Its [range render](crates/chassis-runtime/examples/support/range_render.rs) replays earlier audio in 64-frame scratch, then saves only the selection. Starting cold misses the earlier peak even with the correct wet mix.
 
+To run standalone DSP before a managed component, try `cargo run --locked -p chassis-runtime --example mixed_path`. The [example](crates/chassis-runtime/examples/mixed_path.rs) changes the compressor threshold during release and schedules a gain edit without giving the compressor a component schema.
+
 For two independently placed sources, run `cargo run --locked -p chassis-runtime --example aligned_inputs`. The [example](crates/chassis-runtime/examples/aligned_inputs.rs) compares an offline mix, a streaming loop and a preview against the same expected samples.
 
 For a [multi-block offline edit](examples/clap-conformance/dsp/examples/offline_edit.rs), restore a preset and render the same trim ramp with four different block schedules. The example checks every stereo sample and the final state without loading a plug-in:

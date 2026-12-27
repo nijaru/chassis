@@ -315,6 +315,22 @@ All 10 dynamics and 11 insert tests passed, along with 359 release DSP/runtime t
 
 The [setter](dynamics.md#threshold-changes) is additive. No constructor, fixed-setting arithmetic, component parameter, serialized state or deployment identity changed. Heap probes covered valid and rejected edits with processing. The preflights check correctness, not timing.
 
+### Mixed stereo path
+
+At `ab2001b`, macOS arm64, Rust 1.98.0:
+
+```sh
+cargo +1.98.0 run --release --locked -p chassis-runtime --example mixed_path
+cargo +1.98.0 test --release --locked -p chassis-runtime --example mixed_path
+cargo +1.98.0 test --release --locked -p chassis-runtime --test serial_chain --test routing --test parallel_merge --test realtime_alloc --test render
+```
+
+All three [example tests](../../crates/chassis-runtime/examples/mixed_path.rs) and 77 composition, allocation and render regressions passed. The 117-frame fixture matched direct f64 processing bit for bit on both lanes with offline blocks up to 64 frames and realtime-mode blocks up to 1, 12, 17 or 31. A right peak precedes the threshold edit at frame 41; gain halves at frame 53 before a left peak at 89. Reset cleared reduction while retaining both settings. The gain reported zero latency and tail with no restart request.
+
+Shape and threshold errors allowed retry. Invalid gain automation after a committed peak and a test processor returning an error after overwriting scratch both left caller samples intact despite detector advancement. The [path](composition.md#caller-owned-mixed-path) refused reset and retry. Fresh processing replayed the source from frame zero. Heap probes found no allocation or deallocation in the exercised processing, rejection, reset and failure calls. These are headless checks, not deadline measurements.
+
+All-feature release DSP/runtime tests (362) and all-feature workspace tests (547) passed. Formatting and warning-denied all-target runtime Clippy passed on Rust 1.98.0 and stable.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.

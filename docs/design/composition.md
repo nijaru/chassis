@@ -18,6 +18,14 @@ A chain-level shape error leaves histories unchanged and the chain usable. Once 
 
 See [serial_chain.rs](../../crates/chassis-runtime/tests/serial_chain.rs), the runnable [serial_chain example](../../crates/chassis-runtime/examples/serial_chain.rs), and the [stereo chain fixture](../../crates/chassis-runtime/tests/support/linked_composition/chain.rs).
 
+## Caller-owned mixed path
+
+The [mixed path example](../../crates/chassis-runtime/examples/mixed_path.rs) runs a standalone linked compressor before the [walkthrough gain](../../examples/stereo-gain/gain.rs). The caller owns both histories and one 64-frame planar stereo scratch buffer (1,024 sample bytes). Compression writes directly into scratch; gain can run in place there. The caller splits at threshold edits and schedules gain changes relative to each resulting block. Both stages have zero latency and produce no tail on silent input, even while the detector releases.
+
+Unlike `SerialChain`, this path needs no stage list, per-stage context array or second stereo buffer. In return the caller checks the block, orders reset, tracks failure and commits audio. Shape and threshold rejection permit correction. Once compression runs, even rejected gain automation invalidates the path. Stop processing, deactivate and drop off the audio thread, then prepare fresh processors and replay from a known starting point. Reset is for a healthy path and preserves completed settings.
+
+Keep this as [example code](validation.md#mixed-stereo-path). A single fixed ordering with no delay does not justify widening the sealed stage interface. The common work is protecting output and managing failure across stages, not giving every kernel a component lifecycle.
+
 ## Fixed stereo compensation
 
 [`StereoCompensation<S>`](../../crates/chassis-runtime/src/composition/compensation.rs) is available without feature flags. For two paths at the same sample rate, choose the target latency in the caller. Construct with the path and target `LatencySamples` off the callback. A target below the path latency fails rather than advancing audio. Setup reserves one stereo ring of `target − path` frames, initially silent. Use sample types whose default is silence. Equal latencies need no ring storage. Retire storage off the audio thread.

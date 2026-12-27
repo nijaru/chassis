@@ -4,7 +4,7 @@ Chassis should be useful for signal processing without a plug-in, component or e
 
 ## Active milestone — mixed audio execution
 
-Can a caller combine a standalone processor with a managed component without giving the kernel a schema? The [first trial](next-runtime-slice.md) compares a fixed path with direct processing and the [stereo composition contracts](design/composition.md). Require equivalent audio, timing, routing, failure and reclamation behavior before replacing specialized paths. A general graph or scheduler is not a prerequisite.
+The [first trial](design/validation.md#mixed-stereo-path) combined standalone compression and managed gain with one stereo scratch buffer and no new stage interface. The [next trial](next-runtime-slice.md) tests whether the same ownership rules suffice when a delayed wet path must stay aligned with dry audio. Require equivalent audio, timing, routing, failure and reclamation behavior before replacing specialized paths. A general graph or scheduler is not a prerequisite.
 
 ## Standalone DSP foundations
 
