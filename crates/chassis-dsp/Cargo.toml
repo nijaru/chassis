@@ -14,6 +14,10 @@ spectral-simd = ["spectral", "rustfft/avx", "rustfft/sse", "rustfft/neon"]
 [dependencies]
 rustfft = { version = "=6.4.1", optional = true, default-features = false }
 
+[[bench]]
+name = "eq"
+harness = false
+
 [[example]]
 name = "alternate_renders"
 test = true

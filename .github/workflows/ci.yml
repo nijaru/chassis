@@ -51,6 +51,8 @@ jobs:
         run: >-
           python3 .github/scripts/check-external-clap.py
           --baseline 90dd4b6cc9751990d5ec5568f431a52348c5237c --compare-state
+      - name: Verify standalone EQ benchmark partitions without timing thresholds
+        run: cargo +1.98.0 bench --locked -p chassis-dsp --bench eq -- --verify-only
       - name: Test default core without optional DSP or runtime features
         run: cargo +1.98.0 test --locked -p chassis-time -p chassis-dsp -p chassis-runtime
       - name: Test workspace with all features
