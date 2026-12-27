@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — walkthrough regression coverage
+## Active milestone — standalone DSP consumption
 
-The copyable example is a separate package from the workspace plug-ins. Its [subnormal output failure](design/validation.md#walkthrough-output-boundary) escaped standard validation. [Next](next-runtime-slice.md), make the external direct and packaged checks repeatable from a clean checkout.
+The runtime and plug-in examples have external build checks. [Next](next-runtime-slice.md), verify that an application can depend on the standalone DSP package alone and process a stateful edit without importing runtime or deployment dependencies.
 
 ## Mixed audio execution
 
@@ -21,6 +21,8 @@ The [planar stereo trial](design/validation.md#planar-stereo-chain) retained ord
 Test default time, DSP and runtime independently of optional features. Keep the [unchanged consumer and saved-state check](design/validation.md#sdk-upgrade-rehearsal) as a regression witness. Review intentional breaks explicitly against the [core stability gates](design/sdk-baseline.md#core-stability-gates); do not move the baseline to hide a regression. Reproduce shared defects without a host.
 
 ## Plug-in deployment
+
+The [external walkthrough gate](design/validation.md#external-walkthrough-gate) checks the actual copyable stereo gain, including the [subnormal regression](design/validation.md#walkthrough-output-boundary) that standard validation missed.
 
 Maintain CLAP and the [two isolated native VST3 exports](design/validation.md#two-vst3-exports) as regression consumers while adapter expansion is paused. Resume VST3 work with [declaration admission](research/vst3-deployment.md) before broadening export support. Qualify format conformance, editor integration and named hosts separately. The [REAPER smoke](design/validation.md#reaper-786-candidate-refresh) applies only to its CLAP candidate.
 

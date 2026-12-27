@@ -81,7 +81,7 @@ With [clap-validator](https://github.com/free-audio/clap-validator) on `PATH`:
 clap-validator validate target/release/StereoGain.clap
 ```
 
-For the SDK's exact validator revision and patches, see [the conformance workflow](../../.github/workflows/clap-conformance.yml). The [in-process tests](../../crates/chassis-clap/tests/host_main_only.rs) check port enumeration, automation and recall in both precisions. The [walkthrough checks](../../docs/design/validation.md#walkthrough-output-boundary) include deterministic replay and bounded fuzzing because standard validation alone missed subnormal output. Validation of your package is separate from testing session recall in your target DAW.
+For the SDK's exact validator revision and patches, see [the conformance workflow](../../.github/workflows/clap-conformance.yml). The [in-process tests](../../crates/chassis-clap/tests/host_main_only.rs) check port enumeration, automation and recall in both precisions. The [automated walkthrough check](../../docs/design/validation.md#external-walkthrough-gate) includes deterministic replay and bounded fuzzing because standard validation alone missed subnormal output. Validation of your package is separate from testing session recall in your target DAW.
 
 ## Replace the gain
 

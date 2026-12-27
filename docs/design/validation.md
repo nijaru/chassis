@@ -552,7 +552,20 @@ All four workspace packages completed bounded fuzzing (`-j2 -d5s` each). These c
 
 ## CLAP conformance
 
-The [workflow](../../.github/workflows/clap-conformance.yml) builds and packages the effect, delayed effect, instrument and MIDI processor. It validates all four packages and runs a five-second, two-worker fuzz pass on each. It also runs the direct DSP examples outside the workspace and validates a separately packaged Git consumer. A validator pass does not establish DAW behavior.
+The [workflow](../../.github/workflows/clap-conformance.yml) builds and packages the effect, delayed effect, instrument and MIDI processor. It validates all four packages and runs a five-second, two-worker fuzz pass on each. It also runs the direct DSP examples outside the workspace, validates a separately packaged Git consumer and checks the [stereo gain walkthrough](#external-walkthrough-gate). A validator pass does not establish DAW behavior.
+
+### External walkthrough gate
+
+After building the [patched validator](#validator-source-and-local-fix), run from the checkout root:
+
+```sh
+RUSTUP_TOOLCHAIN=1.98.0 python3 .github/scripts/check-external-clap.py \
+  --walkthrough --validator target/clap-validator/bin/clap-validator
+```
+
+The [script](../../.github/scripts/check-external-clap.py) reads the three committed [walkthrough files](../../examples/stereo-gain/README.md) from local HEAD, not working-tree edits. It creates two temporary Cargo roots outside the checkout. The direct program must resolve only the pinned runtime and complete render and state recall. The export must resolve the adapter, runtime and vendored Clack from the same local Git revision. The native packager stages a macOS bundle or a Linux/Windows file without installation. The four [regression seeds](#walkthrough-clap-fuzz-failure), standard validation and a fresh five-second two-worker fuzz run all target that same package.
+
+At `8de2c43`, a clean depth-one clone on macOS arm64 passed all four replays, standard validation (35 passed, nine skipped, no failures or warnings) and fresh fuzzing. With the new script against `117f25c`, the first seed reproduced subnormal output and the command exited nonzero before further checks. Both paths cleaned up their temporary consumer. The existing external conformance package and [M4 state comparison](#sdk-upgrade-rehearsal) also passed locally against `294c12d`. Ruff and Arbitre passed; ShellCheck was unavailable. These results do not cover hosted jobs, Linux, Windows or live hosts.
 
 ### Validator source and local fix
 
