@@ -1,4 +1,6 @@
 //! A directly hosted stereo insert using the standalone compressor.
+//! Supply finite PCM with headroom for the mix in the destination format.
+//! Detection and blending use f64; only the final output rounds to f32.
 //! Run with `cargo run -p chassis-runtime --example embedded_compressor`.
 
 #[cfg(test)]
@@ -76,17 +78,42 @@ impl Processor for Active {
     // Default zero latency and zero tail: silence advances release but emits silence.
 }
 
-impl Process<f64> for Active {
-    fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
+impl Active {
+    fn apply<S: Copy + Into<f64>>(
+        &mut self,
+        block: &mut ProcessBlock<'_, S>,
+        output: impl Fn(f64) -> S,
+    ) -> Result<(), ProcessError> {
         let mut mix = self.mix.cursor(block)?;
-        block.try_map_stereo(|offset, dry| {
+        block.try_map_stereo(|offset, frame| {
+            let dry = frame.map(Into::into);
             // Do not freeze the detector when fully dry.
             let wet = self.compressor.process_stereo(dry);
             let amount = mix.value_at(offset)?;
             Ok(std::array::from_fn(|i| {
-                dry[i] * (1. - amount) + wet[i] * amount
+                output(dry[i] * (1. - amount) + wet[i] * amount)
             }))
         })
+    }
+}
+
+impl Process<f64> for Active {
+    fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
+        self.apply(block, std::convert::identity)
+    }
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "round once at the f32 output"
+)]
+fn single(sample: f64) -> f32 {
+    sample as f32
+}
+
+impl Process<f32> for Active {
+    fn process(&mut self, block: &mut ProcessBlock<'_, f32>) -> Result<(), ProcessError> {
+        self.apply(block, single)
     }
 }
 
@@ -115,11 +142,40 @@ fn prepared() -> chassis_runtime::runtime::InstanceRuntime<Active> {
     runtime
 }
 
-#[allow(
-    clippy::float_cmp,
-    reason = "identical detector history, exact samples"
-)]
-fn verify(chunk: usize) {
+fn direct<S: Copy + Into<f64>>(
+    left: &[S; LENGTH],
+    right: &[S; LENGTH],
+    sample: fn(f64) -> S,
+) -> [[u64; 2]; LENGTH] {
+    let mut reference = fixed(RATE).unwrap();
+    let mut frozen = fixed(RATE).unwrap();
+    let mut expected = [[0_u64; 2]; LENGTH];
+    let bits = |x: S| x.into().to_bits();
+    for i in 0..LENGTH {
+        let amount = match i {
+            0..17 | 64..98 => 0.,
+            17..42 => 1.,
+            42..64 => 0.25,
+            _ => 0.75,
+        };
+        let dry = [left[i].into(), right[i].into()];
+        let wet = reference.process_stereo(dry);
+        if amount > 0. {
+            let wrong = frozen.process_stereo(dry);
+            if i == 17 || i == 98 {
+                assert_ne!(wrong.map(sample).map(bits), wet.map(sample).map(bits));
+            }
+        }
+        expected[i] =
+            std::array::from_fn(|c| bits(sample(dry[c] * (1. - amount) + wet[c] * amount)));
+    }
+    expected
+}
+
+fn verify<S: Copy + Into<f64>>(chunk: usize, sample: fn(f64) -> S)
+where
+    Active: Process<S>,
+{
     let component = BoundComponent::new(Insert).unwrap();
     let mut runtime = component.instantiate();
     let index = MIX.resolve(runtime.parameters()).unwrap().index();
@@ -131,30 +187,12 @@ fn verify(chunk: usize) {
     assert_eq!(runtime.active_latency(), Some(LatencySamples::ZERO));
     assert_eq!(runtime.active_tail(), Some(TailLength::ZERO));
 
-    let mut left = [0.05; LENGTH];
-    let mut right = [-0.025; LENGTH];
-    right[16] = -1.;
-    left[97] = 2.;
-    let mut reference = fixed(RATE).unwrap();
-    let mut frozen = fixed(RATE).unwrap();
-    let mut expected = [[0.; 2]; LENGTH];
-    for i in 0..LENGTH {
-        let amount = match i {
-            0..17 | 64..98 => 0.,
-            17..42 => 1.,
-            42..64 => 0.25,
-            _ => 0.75,
-        };
-        let dry = [left[i], right[i]];
-        let wet = reference.process_stereo(dry);
-        if amount > 0. {
-            let wrong = frozen.process_stereo(dry);
-            if i == 17 || i == 98 {
-                assert_ne!(wrong, wet);
-            }
-        }
-        expected[i] = std::array::from_fn(|c| dry[c] * (1. - amount) + wet[c] * amount);
-    }
+    let mut left = [sample(0.05); LENGTH];
+    let mut right = [sample(-0.025); LENGTH];
+    right[16] = sample(-1.);
+    left[97] = sample(2.);
+    let expected = direct(&left, &right, sample);
+    let bits = |x: S| x.into().to_bits();
 
     for start in (0..LENGTH).step_by(chunk) {
         let end = (start + chunk).min(LENGTH);
@@ -190,7 +228,7 @@ fn verify(chunk: usize) {
         );
     }
     for i in 0..LENGTH {
-        assert_eq!([left[i], right[i]], expected[i]);
+        assert_eq!([left[i], right[i]].map(bits), expected[i]);
     }
 
     for reactivate in [false, true] {
@@ -210,13 +248,16 @@ fn verify(chunk: usize) {
             runtime.parameters().get_event_value(index),
             Some(ParameterEventValue::Float(0.75))
         );
-        let mut pair = [[0.05, 1.], [-0.025, 0.]];
+        let mut pair = [[0.05, 1.], [-0.025, 0.]].map(|lane| lane.map(sample));
         runtime
             .process_stereo_in_place(context(2, &[]), &mut pair)
             .unwrap();
-        assert_eq!([pair[0][0], pair[1][0]], [0.05, -0.025]);
+        assert_eq!(
+            [pair[0][0], pair[1][0]].map(bits),
+            [0.05, -0.025].map(sample).map(bits)
+        );
         let wet = fixed(RATE).unwrap().process_stereo([1., 0.]);
-        assert_eq!(pair[0][1].to_bits(), (0.25 + 0.75 * wet[0]).to_bits());
+        assert_eq!(bits(pair[0][1]), bits(sample(0.25 + 0.75 * wet[0])));
     }
     runtime.deactivate().unwrap();
 }
@@ -224,9 +265,10 @@ fn verify(chunk: usize) {
 #[cfg_attr(test, test)]
 fn linked_history_automation_and_lifecycle() {
     for chunk in [1, 17, 31, 64] {
-        verify(chunk);
+        verify(chunk, std::convert::identity::<f64>);
+        verify(chunk, single);
     }
-    println!("Embedded compressor matches the continuously running standalone path.");
+    println!("Both f32 and f64 inserts match the continuously running standalone compressor.");
 }
 
 fn main() {

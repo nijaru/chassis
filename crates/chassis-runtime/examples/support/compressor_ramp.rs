@@ -113,6 +113,85 @@ fn original_ramp_survives_both_schedulers() {
     }
 }
 
+// Start with caller-format PCM, not the higher-precision source that generated it.
+fn check_separate<S: Copy + Into<f64>>(sample: fn(f64) -> S) -> bool
+where
+    super::Active: chassis_runtime::runtime::Process<S>,
+{
+    use chassis_runtime::{
+        audio::{MAIN_INPUT, MAIN_OUTPUT},
+        buffer::{ChannelBuffer, InputEndpoint, OutputEndpoint},
+    };
+
+    let mut runtime = prepared();
+    let mix = super::MIX.resolve(runtime.parameters()).unwrap().index();
+    let input_port = runtime.schema().audio_port_index(&MAIN_INPUT).unwrap();
+    let output_port = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
+    let mut dry = input().map(|lane| lane.map(sample));
+    // Drive the detector with a peak that also rounds at the f32 input.
+    dry[1][START - 1] = sample(-0.937_123);
+    let mut rendered = [[sample(f64::NAN); LENGTH]; 2];
+    let mut start = 0;
+    for &requested in PARTITIONS {
+        let frames = requested.min(u32::try_from(LENGTH - start).unwrap());
+        let end = start + frames as usize;
+        let probe = HeapProbe::start();
+        let mut events = [ParameterEvent::set(0, mix, ParameterEventValue::Float(0.)); 2];
+        let mut count = 0;
+        for event in Ramp::Plain(mix).project(start, 0..frames, START..=END, level) {
+            events[count] = event;
+            count += 1;
+        }
+        let [left, right] = &mut rendered;
+        let mut views = [(0, left), (1, right)].map(|(channel, lane)| {
+            ChannelBuffer::separate(
+                InputEndpoint::new(input_port, channel),
+                &dry[channel as usize][start..end],
+                OutputEndpoint::new(output_port, channel),
+                &mut lane[start..end],
+                frames,
+            )
+            .unwrap()
+        });
+        runtime
+            .process(frames, super::context(frames, &events[..count]), &mut views)
+            .unwrap();
+        probe.assert_empty();
+        start = end;
+    }
+    assert_eq!(start, LENGTH);
+    runtime.deactivate().unwrap();
+
+    let mut detector = fixed(RATE).unwrap();
+    let mut distinguishable = false;
+    for i in 0..LENGTH {
+        let frame = [dry[0][i].into(), dry[1][i].into()];
+        let wet = detector.process_stereo(frame);
+        let amount = level(i.clamp(START, END));
+        for c in 0..2 {
+            let blend = |y: f64| {
+                sample(frame[c] * (1. - amount) + y * amount)
+                    .into()
+                    .to_bits()
+            };
+            let expected = blend(wet[c]);
+            assert_eq!(
+                rendered[c][i].into().to_bits(),
+                expected,
+                "frame {i}, lane {c}"
+            );
+            distinguishable |= expected != blend(sample(wet[c]).into());
+        }
+    }
+    distinguishable
+}
+
+#[test]
+fn separate_ramp_rounds_only_after_mixing() {
+    assert!(!check_separate(std::convert::identity::<f64>));
+    assert!(check_separate(super::single));
+}
+
 #[path = "ramp_precision.rs"]
 mod ramp_precision;
 
