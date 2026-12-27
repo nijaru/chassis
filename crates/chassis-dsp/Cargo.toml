@@ -28,6 +28,10 @@ name = "compressor"
 harness = false
 
 [[bench]]
+name = "meter"
+harness = false
+
+[[bench]]
 name = "eq"
 harness = false
 

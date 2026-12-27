@@ -1,9 +1,9 @@
 //! Shared in-place block benchmark. Preflight all partitions before measuring.
 use std::{hint::black_box, time::Instant};
 
-pub const FRAMES: usize = 65_536;
-const BLOCKS: [usize; 4] = [32, 128, 512, 2048];
-const ROUNDS: usize = 9;
+mod timing;
+pub use timing::FRAMES;
+use timing::{BLOCKS, ROUNDS, percentiles};
 
 pub struct Window<P, F> {
     pub name: &'static str,
@@ -48,11 +48,6 @@ impl<P: Clone, F: Copy> Case<'_, P, F> {
         black_box(filter);
         check(self.window, work);
     }
-}
-
-fn percentiles(ns: &mut [u128]) -> [u128; 3] {
-    ns.sort_unstable();
-    [50, 99, 100].map(|p| ns[(ns.len() * p).div_ceil(100) - 1])
 }
 
 pub fn measure<P: Clone, F: Copy>(

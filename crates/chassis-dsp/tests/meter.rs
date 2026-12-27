@@ -1,9 +1,12 @@
-//! Public sample-peak contract checks.
+//! Public sample-peak and RMS contract checks.
 
 #![allow(
     clippy::float_cmp,
     reason = "inputs use exact binary values or widened f32"
 )]
+
+#[path = "../../test-support/heap.rs"]
+mod heap;
 
 use chassis_dsp::meter::{PeakMeter, RmsMeter, rms, sample_peak};
 
@@ -115,6 +118,37 @@ fn rms_handles_finite_samples_across_the_f64_range() {
         rms(&[f64::MIN_POSITIVE, -f64::MIN_POSITIVE]),
         f64::MIN_POSITIVE
     );
+}
+
+fn extremes<S: Copy + Into<f64>>(zero: S, tiny: S, maximum: S, infinity: S, nan: S) {
+    let probe = heap::HeapProbe::start();
+    let mut peak = PeakMeter::new();
+    let mut energy = RmsMeter::new();
+    for block in [&[zero, zero][..], &[], &[tiny], &[maximum]] {
+        peak.observe(block);
+        energy.observe(block);
+    }
+    // The tiny term is below rounding precision next to the maximum.
+    assert_eq!(peak.peak(), maximum.into());
+    assert_eq!(energy.rms(), maximum.into() / 2.0);
+    for sample in [infinity, nan, zero] {
+        peak.observe(&[sample]);
+        energy.observe(&[sample]);
+    }
+    assert!(peak.peak().is_nan() && energy.rms().is_nan());
+    peak.reset();
+    energy.reset();
+    assert_eq!((peak.peak(), energy.rms()), (0.0, 0.0));
+    peak.observe(&[tiny; 3]);
+    energy.observe(&[tiny; 3]);
+    assert_eq!((peak.peak(), energy.rms()), (tiny.into(), tiny.into()));
+    probe.assert_empty();
+}
+
+#[test]
+fn extremes_reset_and_continuation_without_heap_traffic() {
+    extremes(0f32, f32::from_bits(1), f32::MAX, f32::INFINITY, f32::NAN);
+    extremes(0f64, f64::from_bits(1), f64::MAX, f64::INFINITY, f64::NAN);
 }
 
 #[test]
