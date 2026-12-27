@@ -7,7 +7,7 @@ Choose the smallest check that exercises the change. No automated job requires a
 | When | Checks |
 | --- | --- |
 | During development | Run the affected package or integration test, e.g. `cargo test --locked -p chassis-runtime --test realtime_alloc`. Use `--all-features` for shared preparation. |
-| Push to main | [Rust CI](../../.github/workflows/ci.yml) on Linux: formatting, Clippy, rustdoc, dependency policy, default core and all-feature workspace tests, standalone Rust probes, external runtime consumer, [M4 upgrade](#sdk-upgrade-rehearsal) and native unload. |
+| Push to main | [Rust CI](../../.github/workflows/ci.yml) on Linux: formatting, Clippy, rustdoc, dependency policy, default core and all-feature workspace tests, standalone Rust probes, [isolated DSP and runtime consumers](#isolated-core-consumers), [M4 upgrade](#sdk-upgrade-rehearsal) and native unload. |
 | Pull request or manual qualification | Full Rust CI adds macOS and Windows default-feature tests and shared-preparation checks, macOS unload and device linking, Linux and macOS native VST3 hosts and exhaustive Loom model. [CLAP Conformance](../../.github/workflows/clap-conformance.yml) runs independently on all three platforms. |
 | Candidate review | Dispatch both workflows on the same revision. Check the tested SHA, not just the branch. Repeat affected [cost](#realtime-allocation-and-performance), [compatibility](#sdk-upgrade-rehearsal) and unsafe-boundary checks. Only test a named DAW when reviewing that integration. |
 
@@ -162,6 +162,17 @@ Assess each algorithm through its public sample or block API without a component
 - **Realtime bounds:** identify setup, first use, steady state, rejection, reset and teardown. Check heap activity separately from work bounds, waiting and resource retirement. Distinguish the checks that apply to streaming APIs from those for whole-file tools.
 - **Performance:** verify outputs before timing. Measure small blocks and sustained throughput separately. Report the revision, machine, compiler, profile, features, inputs, block sizes, timed region, repetitions and variation. Label batch averages as such. Record clock overhead for individual calls; neither measure proves a live deadline. Compare changes on matched workloads with interleaved runs. Keep timing thresholds off uncontrolled CI machines.
 - **Portability:** scope results to tested targets and enabled implementations. Compare optimized paths with a reference and record changes in error, storage and latency alongside speed. Do not infer a cross-platform result from one CPU.
+
+### Isolated core consumers
+
+Run `RUSTUP_TOOLCHAIN=1.98.0 python3 .github/scripts/check-external-core.py` from the checkout root. The [script](../../.github/scripts/check-external-core.py) copies each example from committed HEAD into a separate temporary Cargo project. Cargo metadata must show only the consumer and its one SDK package from that exact local Git revision. Each release run uses the resulting lockfile. This catches accidental dependencies that workspace feature selection or dev-dependencies can hide.
+
+At `9145b30` on macOS arm64 with Rust 1.98.0, a clean depth-one checkout passed both checks:
+
+- The [linked compressor](../../crates/chassis-dsp/examples/linked_compressor.rs) resolved only default `chassis-dsp`. Blocks of 64, 128, 96, 256 and 177 frames matched individual stereo frames bit for bit. The [threshold edit](#compressor-threshold-edits) at frame 241 split the third block. Final reduction was 4.127663 dB, within 1e−11 dB of the unrounded analytical value.
+- The [embedded gain](../../crates/chassis-runtime/examples/embedded_gain.rs) resolved only `chassis-runtime` and passed render and state recall.
+
+In disposable clones, adding a normal dependency on `chassis-time` failed metadata admission and changing the expected reduction failed the release run. Both exited nonzero. Temporary consumers were removed on success and failure. The 350 default core tests and ten release dynamics tests passed locally, as did formatting, all-feature workspace Clippy, Ruff and Arbitre (without ShellCheck). No hosted run or performance claim follows from these checks.
 
 ### Standalone EQ baseline
 

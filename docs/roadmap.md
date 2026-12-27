@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — standalone DSP consumption
+## Active milestone — standalone metering
 
-The runtime and plug-in examples have external build checks. [Next](next-runtime-slice.md), verify that an application can depend on the standalone DSP package alone and process a stateful edit without importing runtime or deployment dependencies.
+[Next](next-runtime-slice.md), qualify sample peak and RMS on caller-owned streams. Check numerical behavior and streaming costs before changing the implementation.
 
 ## Mixed audio execution
 
@@ -20,7 +20,7 @@ The [planar stereo trial](design/validation.md#planar-stereo-chain) retained ord
 
 ## Shared core stability
 
-Test default time, DSP and runtime independently of optional features. Keep the [unchanged consumer and saved-state check](design/validation.md#sdk-upgrade-rehearsal) as a regression witness. Review intentional breaks explicitly against the [core stability gates](design/sdk-baseline.md#core-stability-gates); do not move the baseline to hide a regression. Reproduce shared defects without a host.
+Test default time, DSP and runtime independently of optional features. The [isolated consumer checks](design/validation.md#isolated-core-consumers) now exercise a stateful compressor edit with only the DSP package and gain recall with only the runtime. Keep the [unchanged consumer and saved-state check](design/validation.md#sdk-upgrade-rehearsal) as a regression witness. Review intentional breaks explicitly against the [core stability gates](design/sdk-baseline.md#core-stability-gates); do not move the baseline to hide a regression. Reproduce shared defects without a host.
 
 ## Plug-in deployment
 
