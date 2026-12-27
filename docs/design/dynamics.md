@@ -1,4 +1,4 @@
-# Fixed compressor
+# Linked peak compressor
 
 [`Compressor`](../../crates/chassis-dsp/src/dynamics.rs) processes finite `f64` PCM without a component runtime. Use one instance per mono stream or linked stereo pair. `process_sample` and `process` advance mono history. `process_stereo` and `process_stereo_block` advance the same state once per complete `[left, right]` frame. Do not process a linked pair as two mono calls. Empty blocks leave history unchanged. Cloning copies history; `reset` restores unity gain.
 
@@ -17,6 +17,12 @@ target = max(0, 20 log10(peak) − threshold_db) × (1 − 1/ratio)
 Silence targets zero. The knee is hard. A 4:1 ratio leaves 3 dB above threshold for a steady input 12 dB above it. A 1:1 ratio bypasses compression. Use attack when target reduction exceeds current reduction and release otherwise. A zero time reaches the target immediately; for a constant target the remaining distance in dB decays as `exp(−elapsed/time)`. Release to zero clears residual reduction below machine epsilon. Apply `10^(−reduction/20)` **after** updating, identically to both stereo samples. This preserves balance even when only one side triggers compression.
 
 [JUCE's compressor](https://docs.juce.com/master/classjuce_1_1dsp_1_1Compressor.html) exposes the same four controls. [FFmpeg's acompressor](https://ffmpeg.org/ffmpeg-filters.html#acompressor) also offers RMS detection and average linking. Here peak detection, maximum linking and dB smoothing are fixed; equal knob settings do not imply matching other processors. The implementation uses no external code or dependency.
+
+## Threshold changes
+
+Call `set_threshold_db(db)` immediately before the affected mono sample or linked stereo frame. For a block, split the slices at the edit and process the two parts with the same instance. The setter checks the same inclusive −120 to +24 dBFS range as construction, then writes one scalar. Invalid or non-finite edits return `CompressorError::Threshold` without changing settings or history. The last accepted edit before processing wins. Rate, ratio and time constants remain fixed.
+
+Changing threshold preserves the current reduction in dB. The next frame computes a new target and applies the usual attack or release before multiplying both channels. There is no threshold interpolation or click-free guarantee: zero attack or release can make gain step. A unity ratio still bypasses compression. Clones carry their own settings and history; reset clears reduction but keeps the edited threshold. Reconstructing the compressor instead would discard the release from earlier peaks.
 
 ## Evidence
 

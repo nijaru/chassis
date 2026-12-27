@@ -82,6 +82,82 @@ fn step_response_matches_continuous_time_at_sample_boundaries() {
 }
 
 #[test]
+fn threshold_edit_changes_the_next_target_without_restarting_release() {
+    // A right-channel peak sets 10 dB reduction. For the quiet left-led
+    // frames the target changes from 0 to 3 dB halfway through one time constant.
+    let quiet = [0.01, -0.005];
+    let mut input = [quiet; 721];
+    input[0] = [0.05, -1.];
+    let mut cold = Compressor::new(48_000., -46., 2., 0., 10.).unwrap();
+    let cold_frame = cold.process_stereo(quiet);
+    for chunk in [1, 17, 240, 512] {
+        let mut c = Compressor::new(48_000., -20., 2., 0., 10.).unwrap();
+        let mut audio = input;
+        let probe = HeapProbe::start();
+        for block in audio[..241].chunks_mut(chunk) {
+            c.process_stereo_block(block);
+        }
+        c.set_threshold_db(-46.).unwrap();
+        c.process_stereo_block(&mut []);
+        for block in audio[241..].chunks_mut(chunk) {
+            c.process_stereo_block(block);
+        }
+        probe.assert_empty();
+
+        assert!(audio[241][0] < cold_frame[0]);
+        let at_edit = 10. * (-0.5_f64).exp();
+        for (i, (dry, wet)) in (0..).zip(input.iter().zip(audio)) {
+            let reduction = if i <= 240 {
+                10. * (-f64::from(i) / 480.).exp()
+            } else {
+                3. + (at_edit - 3.) * (-f64::from(i - 240) / 480.).exp()
+            };
+            for lane in 0..2 {
+                close(20. * (wet[lane] / dry[lane]).log10(), -reduction);
+            }
+        }
+    }
+}
+
+#[test]
+fn rejected_threshold_preserves_settings_and_history() {
+    let mut c = Compressor::new(48_000., -18., 4., 5., 100.).unwrap();
+    c.process_sample(1.);
+    c.set_threshold_db(-30.).unwrap();
+    let mut unchanged = c.clone();
+    let probe = HeapProbe::start();
+    for bad in [-121., 25., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(c.set_threshold_db(bad), Err(CompressorError::Threshold));
+        // Quiet input exposes a history reset; loud input exposes a changed threshold.
+        for x in [0.001, 1.] {
+            assert_eq!(
+                c.process_sample(x).to_bits(),
+                unchanged.process_sample(x).to_bits()
+            );
+        }
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn mono_edits_survive_reset_and_respect_unity_ratio() {
+    let mut c = Compressor::new(48_000., -20., 2., 0., 100.).unwrap();
+    let mut original = c.clone();
+    c.set_threshold_db(24.).unwrap();
+    close(c.process_sample(1.), 1.);
+    close(20. * original.process_sample(1.).log10(), -10.);
+    c.set_threshold_db(-120.).unwrap();
+    close(20. * c.process_sample(1.).log10(), -60.);
+    c.reset();
+    close(c.process_sample(1e-7) / 1e-7, 1.);
+    close(20. * c.process_sample(1.).log10(), -60.);
+
+    let mut bypass = Compressor::new(48_000., 0., 1., 0., 0.).unwrap();
+    bypass.set_threshold_db(-120.).unwrap();
+    assert_eq!(bypass.process_sample(-1.).to_bits(), (-1_f64).to_bits());
+}
+
+#[test]
 fn longest_times_still_advance_at_extreme_rates() {
     for rate in [1000., 768_000.] {
         let mut c = Compressor::new(rate, -120., 100., 60_000., 60_000.).unwrap();

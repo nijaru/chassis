@@ -1,4 +1,4 @@
-//! Fixed dynamics processing on caller-owned PCM.
+//! Dynamics processing on caller-owned PCM.
 
 use core::fmt;
 
@@ -54,7 +54,7 @@ pub struct Compressor {
 }
 
 impl Compressor {
-    /// Prepare fixed settings. Threshold is relative to unit amplitude. A ratio
+    /// Prepare the compressor. Threshold is relative to unit amplitude. A ratio
     /// of 1 bypasses processing. Attack and release are time constants for gain
     /// reduction in dB: one time constant closes 1 − 1/e of the remaining gap.
     /// Zero means immediate. Fractional sample rates are accepted from 1,000
@@ -72,9 +72,7 @@ impl Compressor {
         if !(1000.0..=768_000.0).contains(&sample_rate) {
             return Err(CompressorError::SampleRate);
         }
-        if !(-120.0..=24.0).contains(&threshold_db) {
-            return Err(CompressorError::Threshold);
-        }
+        Self::validate_threshold(threshold_db)?;
         if !(1.0..=100.0).contains(&ratio) {
             return Err(CompressorError::Ratio);
         }
@@ -95,6 +93,40 @@ impl Compressor {
             release: step(release_ms).ok_or(CompressorError::Release)?,
             reduction_db: 0.0,
         })
+    }
+
+    fn validate_threshold(db: f64) -> Result<(), CompressorError> {
+        if (-120.0..=24.0).contains(&db) {
+            Ok(())
+        } else {
+            Err(CompressorError::Threshold)
+        }
+    }
+
+    /// Change the threshold in dBFS for the next mono sample or linked frame.
+    ///
+    /// Existing reduction in dB is preserved. Attack and release govern the
+    /// response to the new target; zero times can produce a gain step. A 1:1
+    /// ratio still bypasses compression. [Reset](Self::reset) keeps the edit.
+    ///
+    /// # Errors
+    /// Returns [`CompressorError::Threshold`] without changing settings or history
+    /// for non-finite values or values outside −120 through +24 dBFS.
+    ///
+    /// ```
+    /// use chassis_dsp::dynamics::Compressor;
+    /// let mut c = Compressor::new(48_000., -20., 2., 0., 10.)?;
+    /// let mut audio = [[0.05, -1.], [0.01, -0.005]];
+    /// c.process_stereo_block(&mut audio[..1]);
+    /// c.set_threshold_db(-30.)?;
+    /// c.process_stereo_block(&mut audio[1..]);
+    /// assert!(audio[1][0] < 0.01); // Still releasing from the right-channel peak.
+    /// # Ok::<(), chassis_dsp::dynamics::CompressorError>(())
+    /// ```
+    pub fn set_threshold_db(&mut self, threshold_db: f64) -> Result<(), CompressorError> {
+        Self::validate_threshold(threshold_db)?;
+        self.threshold_db = threshold_db;
+        Ok(())
     }
 
     /// Restore unity gain without changing settings.
