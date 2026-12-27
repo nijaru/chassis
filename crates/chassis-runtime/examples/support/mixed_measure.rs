@@ -1,14 +1,66 @@
 //! Matched headless comparison. Run the release example with `--measure`.
 use super::{
-    Gain, MAX, compressor, prepare,
+    Gain, GainProcessor, MAX, Path, compressor, context, prepare,
     steps::{CAPACITY, Step, take_before},
 };
 use chassis_dsp::dynamics::Compressor;
-use chassis_runtime::{automation::ParameterEventValue, process::ProcessMode::Realtime};
+use chassis_runtime::{
+    automation::{ParameterEvent, ParameterEventValue},
+    process::ProcessMode::Realtime,
+};
 use std::{hint::black_box, time::Instant};
 
 const FRAMES: usize = 65_536;
 const ROUNDS: usize = 12;
+const HELD: f64 = 0.625;
+
+#[derive(Debug, Clone, Copy)]
+enum Variant {
+    Fused,
+    Split,
+    Manual,
+    Routed,
+}
+
+fn managed() -> Path<GainProcessor> {
+    let mut path = prepare(Gain);
+    path.stage
+        .parameters_mut()
+        .set_event_value(path.gain_index, ParameterEventValue::Float(black_box(HELD)))
+        .unwrap();
+    path
+}
+
+// A caller that knows there is at most one point need not provision the
+// general router. The stage still admits and validates its ordinary events.
+fn manual(
+    path: &mut Path<GainProcessor>,
+    start: usize,
+    edits: &[Point],
+    l: &mut [f64],
+    r: &mut [f64],
+) {
+    let (threshold, event) = match edits {
+        [] => (None, None),
+        &[(frame, Step::Threshold(db))] => (Some((frame - start, db)), None),
+        &[(frame, Step::Gain(value))] => (
+            None,
+            Some(ParameterEvent::set(
+                (frame - start).try_into().unwrap(),
+                path.gain_index,
+                ParameterEventValue::Float(value),
+            )),
+        ),
+        _ => unreachable!("only empty or sparse blocks"),
+    };
+    path.process(
+        l,
+        r,
+        threshold.as_slice(),
+        context(Realtime, l.len(), event.as_slice()),
+    )
+    .unwrap();
+}
 type Audio = [Vec<f64>; 2];
 type Point = (usize, Step);
 
@@ -38,16 +90,27 @@ impl Direct {
     fn new() -> Self {
         Self {
             detector: compressor(),
-            gain: 1.,
+            gain: black_box(HELD),
             scratch: [[0.; MAX]; 2],
         }
     }
 
-    fn process(&mut self, start: usize, mut edits: &[Point], left: &mut [f64], right: &mut [f64]) {
+    fn process<const SPLIT: bool>(
+        &mut self,
+        start: usize,
+        mut edits: &[Point],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
         let n = left.len();
         assert!(n > 0 && n <= MAX && n == right.len() && edits.len() <= CAPACITY);
         let mut detector = self.detector.clone();
         let mut gain = self.gain;
+        // Split is used only for zero or one step per block.
+        let mut change_at = 0;
+        if SPLIT {
+            assert!(edits.len() <= 1);
+        }
         let [l, r] = &mut self.scratch;
         for i in 0..n {
             while let Some(&(frame, step)) = edits.first() {
@@ -59,15 +122,26 @@ impl Direct {
                     Step::Gain(value) => {
                         assert!((0.0..=1.0).contains(&value));
                         gain = value;
+                        change_at = i;
                     }
                 }
                 edits = &edits[1..];
             }
-            [l[i], r[i]] = detector
-                .process_stereo([left[i], right[i]])
-                .map(|v| v * gain);
+            let wet = detector.process_stereo([left[i], right[i]]);
+            [l[i], r[i]] = if SPLIT { wet } else { wet.map(|v| v * gain) };
         }
         assert!(edits.is_empty());
+        if SPLIT {
+            for lane in [&mut l[..n], &mut r[..n]] {
+                let (before, after) = lane.split_at_mut(change_at);
+                for v in before {
+                    *v *= self.gain;
+                }
+                for v in after {
+                    *v *= gain;
+                }
+            }
+        }
         self.detector = detector;
         self.gain = gain;
         left.copy_from_slice(&l[..n]);
@@ -118,9 +192,18 @@ impl Case {
         }
     }
 
-    fn preflight(&mut self) {
+    fn variants(&self) -> &'static [Variant] {
+        use Variant::{Fused, Manual, Routed, Split};
+        match self.load {
+            Load::Empty | Load::Sparse => &[Fused, Split, Manual, Routed],
+            Load::Full => &[Fused, Routed],
+        }
+    }
+
+    fn preflight(&mut self, variant: Variant) {
         let mut direct = Direct::new();
-        let mut path = prepare(Gain);
+        let mut split = Direct::new();
+        let mut path = managed();
         let mut pending = self.edits.as_slice();
         let [mut left, mut right] = self.dry.clone();
         for start in (0..FRAMES).step_by(self.block) {
@@ -132,19 +215,35 @@ impl Case {
             let mut b = [0.; MAX];
             a[..self.block].copy_from_slice(l);
             b[..self.block].copy_from_slice(r);
-            direct.process(start, edits, &mut a[..self.block], &mut b[..self.block]);
-            path.routed(Realtime, start, edits, l, r).unwrap();
+            direct.process::<false>(start, edits, &mut a[..self.block], &mut b[..self.block]);
+            let (mut actual, held) = match variant {
+                Variant::Split => {
+                    split.process::<true>(start, edits, l, r);
+                    (
+                        split.detector.clone(),
+                        Some(ParameterEventValue::Float(split.gain)),
+                    )
+                }
+                Variant::Manual | Variant::Routed => {
+                    if matches!(variant, Variant::Manual) {
+                        manual(&mut path, start, edits, l, r);
+                    } else {
+                        path.routed(Realtime, start, edits, l, r).unwrap();
+                    }
+                    (
+                        path.compressor.clone(),
+                        path.stage.parameters().get_event_value(path.gain_index),
+                    )
+                }
+                Variant::Fused => unreachable!("fused is the reference"),
+            };
             for i in 0..self.block {
                 assert_eq!(
                     [l[i], r[i]].map(f64::to_bits),
                     [a[i], b[i]].map(f64::to_bits)
                 );
             }
-            assert_eq!(
-                path.stage.parameters().get_event_value(path.gain_index),
-                Some(ParameterEventValue::Float(direct.gain))
-            );
-            let mut actual = path.compressor.clone();
+            assert_eq!(held, Some(ParameterEventValue::Float(direct.gain)));
             let mut expected = direct.detector.clone();
             // Quiet continuation exposes history. A fresh peak after reset
             // distinguishes held thresholds even when release masks a change.
@@ -198,20 +297,35 @@ impl Case {
         }
     }
 
-    fn measure<const CLOCK: bool>(&self, routed: bool, stats: &mut Stats) {
-        if routed {
-            let mut path = prepare(Gain);
-            self.pass::<CLOCK>(stats, |start, edits, l, r| {
-                path.routed(Realtime, start, edits, l, r).unwrap();
-            });
-            black_box(&path);
-            path.stage.deactivate().unwrap();
-        } else {
-            let mut direct = Direct::new();
-            self.pass::<CLOCK>(stats, |start, edits, l, r| {
-                direct.process(start, edits, l, r);
-            });
-            black_box(&direct);
+    fn measure<const CLOCK: bool>(&self, variant: Variant, stats: &mut Stats) {
+        match variant {
+            Variant::Fused | Variant::Split => {
+                let mut direct = Direct::new();
+                if matches!(variant, Variant::Fused) {
+                    self.pass::<CLOCK>(stats, |start, edits, l, r| {
+                        direct.process::<false>(start, edits, l, r);
+                    });
+                } else {
+                    self.pass::<CLOCK>(stats, |start, edits, l, r| {
+                        direct.process::<true>(start, edits, l, r);
+                    });
+                }
+                black_box(&direct);
+            }
+            Variant::Manual | Variant::Routed => {
+                let mut path = managed();
+                if matches!(variant, Variant::Manual) {
+                    self.pass::<CLOCK>(stats, |start, edits, l, r| {
+                        manual(&mut path, start, edits, l, r);
+                    });
+                } else {
+                    self.pass::<CLOCK>(stats, |start, edits, l, r| {
+                        path.routed(Realtime, start, edits, l, r).unwrap();
+                    });
+                }
+                black_box(&path);
+                path.stage.deactivate().unwrap();
+            }
         }
     }
 }
@@ -237,7 +351,9 @@ fn verified() -> Vec<Case> {
     for block in [8, 32, MAX] {
         for load in [Load::Empty, Load::Sparse, Load::Full] {
             let mut case = Case::new(block, load);
-            case.preflight();
+            for &variant in &case.variants()[1..] {
+                case.preflight(variant);
+            }
             cases.push(case);
         }
     }
@@ -252,7 +368,7 @@ fn mixed_preflights() {
 pub(super) fn run() {
     let cases = verified();
     println!(
-        "{} preflights passed; frames={FRAMES} rounds={ROUNDS}",
+        "{} cases verified; frames={FRAMES} rounds={ROUNDS}",
         cases.len()
     );
     let mut clock: Vec<_> = (0..10_000)
@@ -260,26 +376,42 @@ pub(super) fn run() {
         .collect();
     println!("clock min/median/p99/max ns {:?}", summary(&mut clock));
     println!(
-        "block load routed batch_min_ns batch_median_ns batch_max_ns call_median_ns call_p99_ns call_max_ns"
+        "block load variant batch_min_ns batch_median_ns batch_max_ns call_median_ns call_p99_ns call_max_ns"
     );
     for case in cases {
-        let mut stats = [Stats::default(), Stats::default()];
-        for s in &mut stats {
-            s.calls.reserve(ROUNDS * FRAMES / case.block);
-        }
+        let variants = case.variants();
+        let mut stats: Vec<_> = variants
+            .iter()
+            .map(|_| Stats {
+                calls: Vec::with_capacity(ROUNDS * FRAMES / case.block),
+                batches: Vec::with_capacity(ROUNDS),
+            })
+            .collect();
+        // Balanced orders: every variant occupies each position equally and
+        // every directed pair occurs equally often as consecutive batches.
+        let orders: &[&[usize]] = if variants.len() == 4 {
+            &[&[0, 1, 3, 2], &[1, 2, 0, 3], &[2, 3, 1, 0], &[3, 0, 2, 1]]
+        } else {
+            &[&[0, 1], &[1, 0]]
+        };
         for round in 0..ROUNDS {
-            for i in [round % 2, 1 - round % 2] {
-                case.measure::<false>(i == 1, &mut stats[i]);
+            let order = orders[round % orders.len()];
+            for &i in order {
+                case.measure::<false>(variants[i], &mut stats[i]);
             }
-            for i in [1 - round % 2, round % 2] {
-                case.measure::<true>(i == 1, &mut stats[i]);
+            for &i in order.iter().rev() {
+                case.measure::<true>(variants[i], &mut stats[i]);
             }
         }
-        for (i, mut s) in stats.into_iter().enumerate() {
+        for (variant, mut s) in variants.iter().zip(stats) {
+            println!(
+                "rounds_ns {} {:?} {variant:?} {:?}",
+                case.block, case.load, s.batches
+            );
             let [min, median, _, max] = summary(&mut s.batches);
             let [_, call, p99, worst] = summary(&mut s.calls);
             println!(
-                "{} {:?} {i} {min} {median} {max} {call} {p99} {worst}",
+                "{} {:?} {variant:?} {min} {median} {max} {call} {p99} {worst}",
                 case.block, case.load
             );
         }
