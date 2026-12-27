@@ -256,6 +256,35 @@ At N=2,048, seven of eight 128-sample pushes complete no window (median 41 ns in
 
 The SIMD-enabled configuration reduced median batch time by about 35–38% here. That comparison does not identify dispatched instructions, qualify other targets or justify a default feature change. Push size changed the concentration of work more than the sustained cost.
 
+### Planar stereo chain
+
+At `f537224` on Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, Cargo bench profile, default features, no core pinning:
+
+```sh
+cargo +1.98.0 test --locked --release -p chassis-dsp --test eq --test dynamics
+cargo +1.98.0 bench --locked -p chassis-dsp --bench stereo_layout -- --verify-only
+for run in 1 2 3 4 5 6; do cargo +1.98.0 bench --locked -p chassis-dsp --bench stereo_layout; done
+```
+
+The [layout trial](../../crates/chassis-dsp/benches/stereo_layout.rs) starts and ends with two caller-owned f64 slices at 48 kHz. Each channel has independent peaking EQ history (1 kHz, Q 0.7, +6 dB), followed by one linked compressor (−18 dBFS, 4:1, 5 ms attack, 100 ms release). Seeded noise alternates dominant channels in 96-frame bursts every 997 frames. The final 8,192 frames are silence.
+
+- **Direct:** filter each slice in place, then zip them and compress each frame.
+- **Packed:** same EQ passes, pack into reusable stereo storage, compress the block and unpack. Both conversions are timed.
+- **Fused:** filter and compress one frame at a time in a single loop over both slices.
+
+All 12 preflights matched continuous frame processing bit for bit, including a 13-frame first call and short final call. After every block, the trial inserts an empty call and rejects unequal lengths in both orders, checks rejected buffers and compares two subsequent EQ samples and a quiet detector probe on cloned histories. No Rust allocation or release was detected on the measured thread. The five EQ and seven dynamics release tests passed. CI checks partitions without timing thresholds.
+
+Each run uses all six path orders twice. Setup, input refill and verification are excluded. Every timed pass checks both outputs and final history afterward. Times are µs per 65,536 stereo frames, median of six run medians [range]. Only packing uses extra sample scratch.
+
+| Block | Direct | Packed | Fused | Packed scratch |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 759.92 [754.29–769.65] | 778.67 [773.69–787.73] | 902.65 [896.23–916.69] | 512 B |
+| 128 | 884.00 [868.00–902.50] | 920.47 [909.77–928.77] | 894.02 [886.37–915.81] | 2 KiB |
+| 512 | 909.96 [892.56–930.46] | 939.31 [931.04–957.50] | 891.48 [885.71–906.23] | 8 KiB |
+| 2,048 | 918.16 [912.40–930.73] | 939.92 [928.27–947.79] | 889.68 [883.02–899.81] | 32 KiB |
+
+Packing lost to direct processing in every matched run median. Fusion lost at 32 frames and won at 512 and 2,048. Keep ordinary slices and frame calls for this caller. There is no reason here to mandate conversion, select a universal loop order or add a public buffer type. This does not compare native packed input, timed dry/wet mixing, other precisions, CPUs or callback deadlines.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.

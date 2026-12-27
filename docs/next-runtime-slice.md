@@ -1,11 +1,11 @@
-# Current task — planar stereo processing experiment
+# Current task — dual-precision embedded compressor
 
-[Milestone](roadmap.md#active-milestone--standalone-dsp-interfaces) · [EQ](design/equalization.md) · [Linked compressor](design/dynamics.md) · [Measurement policy](design/validation.md#standalone-dsp-qualification)
+[Milestone](roadmap.md#active-milestone--standalone-dsp-interfaces) · [Compressor contract](design/dynamics.md) · [Planar trial](design/validation.md#planar-stereo-chain)
 
-The [EQ preview](../crates/chassis-dsp/examples/eq_preview.rs) works on separate mono slices. [Alternate renders](../crates/chassis-dsp/examples/alternate_renders.rs) uses packed stereo frames. The [embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) maps linked frames directly and mixes dry and wet per sample. None proves that a new buffer type is necessary.
+The [gain walkthrough](../examples/stereo-gain/gain.rs) accepts f32 and f64. The [stateful compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) accepts only f64. Use the existing frame API to support f32 caller buffers without a conversion buffer or a second detector implementation.
 
-Test one standalone f64 caller: independent EQ histories on planar stereo followed by linked compression. Keep caller input and output planar. Compare a direct slice loop using `process_stereo` with packing into reusable scratch, `process_stereo_block` and unpacking. Include all conversions in timing. Try a private checked planar helper only if it removes concrete caller work. No public API or dependency change in the experiment.
+1. Widen f32 samples exactly. Keep linked detection, wet output and timed dry/wet mixing in f64; round once at the output. Preserve the f64 path and continue advancing history when fully dry. State the finite input and output headroom assumptions. Do not change gain's distinct coefficient-rounding policy.
+2. Compare against direct processing of widened input. Include asymmetric peaks, a dry interval followed by wet release, a timed ramp and split blocks. Include a witness that detects premature rounding. Check both sample formats, reset, in-place and separate buffers, and heap traffic in the measured processing path.
+3. Run the example and relevant release DSP and runtime tests. Record results and any repeated conversion or validation work that could justify a standalone helper. Keep the public DSP interface unchanged unless a separate consumer demonstrates the need.
 
-Check both channels and detector history against the same continuous reference, including empty and split blocks, asymmetric peaks and release. Reject unequal lengths before either channel advances. Check heap traffic and report scratch bytes. Compare repeated interleaved measurements at 32, 128, 512 and 2,048 frames. Keep DSP arithmetic and input identical.
-
-Record the decision and limitations in [validation](design/validation.md). If ordinary slices suffice, keep them. Do not replace the packed path or assume that a fully wet helper serves timed dry/wet mixing. Advance the task to the next demonstrated caller need.
+No plug-in, DAW or device work is required. This tests caller precision, not an f32 recurrence or an inference about speed.

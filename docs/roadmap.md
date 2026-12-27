@@ -6,7 +6,7 @@ Chassis should be useful for signal processing without a plug-in, component or e
 
 The [EQ](design/validation.md#standalone-eq-baseline), [linked compressor](design/validation.md#standalone-linked-compressor-baseline) and [streaming analyzer](design/validation.md#standalone-spectral-baseline) now have reproducible standalone correctness, resource and timing checks on macOS arm64. EQ showed no consistent late-decay penalty. Compressor history matters even during silence. FFT work depends on completed windows, so keep streaming analysis independent of in-place transforms.
 
-These f64 measurements exclude setup and do not compare layouts or internal precision. They cannot justify a new buffer abstraction. The [next experiment](next-runtime-slice.md) compares direct planar and packed stereo processing through a complete signal path. Finish with a measured decision to retain ordinary slices or introduce a specific helper. Require equivalent history, no extra callback allocation and less caller work or a reproducible performance benefit.
+The [planar stereo trial](design/validation.md#planar-stereo-chain) retained ordinary slices. Packing added scratch and lost to direct processing at every tested block size. The [next task](next-runtime-slice.md) is to run the stateful compressor on f32 caller buffers without changing f64 detector history. Finish when the same component handles both precisions with explicit rounding, timed mixing, partition and resource checks.
 
 ## Decisions after measurement
 
