@@ -8,7 +8,9 @@ The runtime and plug-in examples have external build checks. [Next](next-runtime
 
 ## Mixed audio execution
 
-The [first trial](design/validation.md#mixed-stereo-path) combined standalone compression and managed gain with one stereo scratch buffer and no new stage interface. The [delayed mix](design/validation.md#delayed-mixed-path) reused stereo compensation and the same commit rule. [Ordered steps](design/validation.md#ordered-mixed-steps) preserved source timing without splitting caller blocks. The [mixed baseline](design/validation.md#mixed-execution-baseline) found a repeatable small-block cost even without edits. [Matched variants](design/validation.md#mixed-execution-cost-isolation) placed most of the difference in the managed stage comparison, not the router. The [held-gain trial](design/validation.md#held-gain-trial) improved mostly constant blocks but slowed dense automation. The [shared walkthrough](design/validation.md#shared-held-gain) retained the improvement in f64 measurements and passed both precision checks. Keep the mixed path caller-owned. Require equivalent audio, timing, routing, failure and reclamation behavior before replacing specialized paths. A general graph or scheduler is not a prerequisite.
+Keep mixed execution [caller-owned](design/composition.md#caller-owned-mixed-path). The examples combine standalone compression with managed gain, [align a delayed branch](design/validation.md#delayed-mixed-path) and [route ordered steps](design/validation.md#ordered-mixed-steps) without widening the sealed stage interface. Require equivalent audio, timing, routing, failure and reclamation behavior before replacing specialized paths.
+
+The [cost comparison](design/validation.md#mixed-execution-cost-isolation) did not justify a new router. The [shared gain](design/validation.md#shared-held-gain) evaluates a held coefficient once per block. This helped sparse and event-free f64 workloads but slowed dense automation. Keep that choice local to the processor.
 
 ## Standalone DSP foundations
 
