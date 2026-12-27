@@ -1,5 +1,7 @@
 //! Mono true-peak observation and stream completion. Pass --verify-only to skip timing.
 
+#[path = "support/phase_layout.rs"]
+mod phase_layout;
 #[path = "support/reduction.rs"]
 mod reduction;
 #[path = "support/timing.rs"]
@@ -96,7 +98,8 @@ fn main() {
     assert_eq!(check(&single[FRAMES - 32..]).to_bits(), expected.to_bits());
     assert_eq!(check(&double[FRAMES - 32..]).to_bits(), expected.to_bits());
     println!("true peak partition checks passed: pending 1, completed {expected:.9}");
-    if verify {
+    if verify || std::env::args().any(|arg| arg == "--layout") {
+        phase_layout::run(&single, &double, expected, verify);
         return;
     }
     let mut clock: Vec<_> = (0..10_000)
