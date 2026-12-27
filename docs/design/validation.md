@@ -174,6 +174,33 @@ At `9145b30` on macOS arm64 with Rust 1.98.0, a clean depth-one checkout passed 
 
 In disposable clones, adding a normal dependency on `chassis-time` failed metadata admission and changing the expected reduction failed the release run. Both exited nonzero. Temporary consumers were removed on success and failure. The 350 default core tests and ten release dynamics tests passed locally, as did formatting, all-feature workspace Clippy, Ruff and Arbitre (without ShellCheck). No hosted run or performance claim follows from these checks.
 
+### Sample peak and RMS baseline
+
+At `e57caa2`, Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, default features and Cargo bench profile, no core pinning:
+
+```sh
+cargo +1.98.0 test --release --locked -p chassis-dsp --test meter
+cargo +1.98.0 bench --locked -p chassis-dsp --bench meter -- --verify-only
+cargo +1.98.0 bench --locked -p chassis-dsp --bench meter
+```
+
+All nine [meter tests](../../crates/chassis-dsp/tests/meter.rs) passed. The heap probe observed no allocation or release during construction, uneven and empty blocks, reads, non-finite input, reset and reuse with the smallest subnormal for both input types. The [meters](measurement.md) have fixed scalar storage, linear observation work and constant-time reads and reset.
+
+The [harness](../../crates/chassis-dsp/benches/meter.rs) compared both meters bitwise with whole-slice results for 32, 127, 128, 512 and 2,048 sample blocks over 65,536 samples, including a short final block at 127. Inputs were silence, repeated [0.5, −0.25, 0.125, −1] (peak 1, RMS √(85/256)) and a rising ramp i/N for i = 1…N. The ramp forces rescaling at every new maximum. RMS differed from the closed-form sum-of-squares reference by 2.22e−16 for both input types. The 64ε absolute regression tolerance allows rounding through repeated rescaling on this unit-range fixture; it is not a general error bound.
+
+Six runs, nine batches each. Each batch started empty, timed the block loop and checked the result after timing. Values are median [range] of run medians in **ns/sample**, rounded to three decimals. The 127-sample case runs only in preflight.
+
+| Input and operation | f32, 32 | f64, 32 | f32, 2,048 | f64, 2,048 |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary peak | 0.428 [0.427–0.528] | 0.419 [0.418–0.429] | 0.413 [0.409–0.419] | 0.411 [0.409–0.411] |
+| Ordinary RMS | 6.040 [5.959–6.310] | 5.949 [5.933–6.039] | 5.941 [5.933–6.021] | 5.933 [5.933–5.971] |
+| Silent RMS | 1.476 [1.476–1.480] | 1.493 [1.478–3.237] | 1.356 [1.352–1.383] | 1.354 [1.351–1.383] |
+| Rising RMS | 8.122 [8.080–8.198] | 8.034 [8.013–8.212] | 8.088 [8.085–8.181] | 8.043 [8.023–8.126] |
+
+Separate batches of 65,536 reads on populated meters took 0.396 [0.395–0.404] ns/read for peak and 0.865 [0.863–0.914] for RMS, including barriers and loop overhead (identity control 0.352 [0.351–0.359]). These are throughput figures, not isolated call latencies. A separate instrumented observation pass saw a maximum of 28 µs; empty clock p50/p99 were 0/42 ns, too coarse to resolve many small peak calls. No deadline or cross-platform claim. Keep the scaled RMS arithmetic: the input-dependent costs alone do not justify losing range or compensation.
+
+Linux CI runs correctness preflight only. Locally, all 65 release all-feature DSP tests, 533 default and 557 all-feature workspace tests passed, along with EQ, compressor and stereo layout preflights, formatting, warning-denied workspace Clippy and Arbitre without ShellCheck.
+
 ### Standalone EQ baseline
 
 At `c82cf83`, Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, default features and Cargo bench profile, no core pinning:

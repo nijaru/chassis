@@ -6,6 +6,8 @@ For calibrated one-sided bin energy and finite selection boundaries, see [short-
 
 ## Sample peak
 
+See the [sample peak and RMS baseline](validation.md#sample-peak-and-rms-baseline) for partition, heap and timing checks.
+
 `chassis_dsp::meter::sample_peak` measures one block; `PeakMeter` accumulates across blocks with no allocation.
 
 - **Value:** maximum absolute sample magnitude observed. The result for no samples is `0.0`.
@@ -49,6 +51,6 @@ Sample peak, RMS and estimated true peak do not measure integrated loudness. App
 `chassis_dsp::meter::rms` measures one block; `RmsMeter` accumulates across blocks with no allocation.
 
 - **Value:** square root of the mean squared sample value. Empty input returns `0.0`. RMS is computed over all observed samples, not separately per channel.
-- **Accumulation:** exactly widened samples are normalized by the largest observed magnitude, and normalized squared contributions are accumulated in `f64` using compensated (Neumaier) summation; the sample count is held in `f64`. This avoids overflow and underflow from squaring finite samples across the `f64` range. Observing arbitrary partial blocks in order matches `rms` over the concatenated samples.
+- **Accumulation:** exactly widened samples are normalized by the largest observed magnitude, and normalized squared contributions are accumulated in `f64` using compensated (Neumaier) summation; the sample count is held in `f64`. Scaling avoids directly squaring extreme samples. A tiny contribution relative to the maximum can still round away, and a final subnormal result has limited precision. The count advances exactly through 2⁵³ samples; beyond that, adding one no longer advances it. Observing arbitrary partial blocks in order matches `rms` over the concatenated samples.
 - **Non-finite input:** NaN poisons the result until `reset`, even after an infinity; otherwise any infinity makes the result infinite. `reset` clears energy, count and non-finite state.
 - **Exclusions:** RMS is not loudness (for example LUFS), frequency weighting or an envelope follower. Window length and time constants belong to the caller.
