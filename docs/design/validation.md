@@ -154,6 +154,15 @@ Linux (arm64, Debian Bookworm with Rust 1.100.1 locally) performed two actual lo
 
 The [exclusive](../../crates/chassis-runtime/tests/support/live_table.rs), [shared](../../crates/chassis-runtime/tests/support/live_table/shared.rs) and [persisted](../../crates/chassis-runtime/tests/support/persisted_table.rs) tests cover adoption, stale results, state/resource pairing and off-audio retirement. M3 covers direct embedding, not shared persisted swaps, Windows unload or a CLAP export with background workers.
 
+## Standalone DSP qualification
+
+Assess each algorithm through its public sample or block API without a component or plug-in. The [M4 baseline](sdk-baseline.md) covers component authoring and deployment, not the standalone numerical library. The adapter benchmark below cannot establish kernel performance.
+
+- **Numerics:** check independent references or analytical properties, not just agreement between two calls to the same kernel. State the domain, arithmetic precision, tolerances and their rationale. Cover boundaries, long decays, silence, tiny signals and exceptional inputs according to the contract. Compare whole and split streams, reset and independent histories where applicable.
+- **Realtime bounds:** identify setup, first use, steady state, rejection, reset and teardown. Check heap activity separately from work bounds, waiting and resource retirement. Distinguish the checks that apply to streaming APIs from those for whole-file tools.
+- **Performance:** verify outputs before timing. Measure small blocks and sustained throughput separately. Report the revision, machine, compiler, profile, features, inputs, block sizes, timed region, repetitions and variation. Label batch averages as such. Record clock overhead for individual calls; neither measure proves a live deadline. Compare changes on matched workloads with interleaved runs. Keep timing thresholds off uncontrolled CI machines.
+- **Portability:** scope results to tested targets and enabled implementations. Compare optimized paths with a reference and record changes in error, storage and latency alongside speed. Do not infer a cross-platform result from one CPU.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.
@@ -341,7 +350,7 @@ At `4467e58` on macOS 26.7.5 arm64, Rust 1.98.0, the [native check](../../.githu
 - Component and controller read the [direct program's](../../tools/vst3-probe/examples/reference.rs) CHSS at plain trim `0.3`. Event-free output and saved bytes were exact. A point at sample 3 ramped from the recalled coordinate to `0.5` in the normalized domain. Direct and packaged renders each matched the square-law reference within `4e-16`. Saved endpoint bytes matched the direct writer. A new instance retained gain `0.25` even after a rejected truncated replacement.
 - All 13 isolated Rust tests passed. The unchanged M4 consumer restored state, matched canonical bytes and packaged its CLAP export. After the test-only Clippy cleanup at `1139a93`, both workspace suites passed (515 default, 539 all features) and warning-denied workspace Clippy passed on 1.98.0 and stable.
 
-This result covers the [offline fixture](../../tools/vst3-probe/README.md#loaded-module) only. Linux has a scripted loader but was not run locally. No Steinberg validator, DAW, realtime, or general VST3 compatibility claim follows.
+This result covers the [offline fixture](../../tools/vst3-probe/README.md#loaded-modules) only. Linux has a scripted loader but was not run locally. No Steinberg validator, DAW, realtime, or general VST3 compatibility claim follows.
 
 ### Dual-precision VST3 package
 

@@ -1,9 +1,11 @@
-# Current task — VST3 export admission
+# Current task — standalone peaking EQ baseline
 
-[Milestone](roadmap.md) · [Two exports](design/validation.md#two-vst3-exports) · [Deployment decision](research/vst3-deployment.md)
+[Milestone](roadmap.md#active-milestone--standalone-dsp-foundations) · [EQ contract](design/equalization.md) · [Qualification policy](design/validation.md#standalone-dsp-qualification)
 
-At `a28695b` the independent host and Steinberg validator passed both trim and unchanged stereo gain. The isolated adapter still trusts reviewed topology and state assumptions. Some binding errors surface as assertions during object construction, after the factory has advertised classes.
+Measure the existing `f64` filter before changing its recurrence, precision, buffer API or history model. The [release tests](../crates/chassis-dsp/tests/eq.rs) already cover an independent frequency response, parameter corners, inverse pairs, reset, partitioning and heap activity. Reuse that evidence. The missing comparison is the cost of real streaming calls and long decays versus sustained block processing.
 
-Make unsupported declarations fail before discovery. Check the actual schema and bindings against what the adapter can represent. Exercise wrong ports, invalid or duplicate IDs, missing or misclassified controls, unsupported ranges and extra state. Separate mechanically checkable facts from author obligations such as whether an unexposed value affects processing. Avoid validating one definition and then using a different one.
+1. Add a reproducible release benchmark in `chassis-dsp` using the public API and no runtime or format dependency. Include a quick correctness-only mode. Check split output against a continuous run before timing. Consume results and keep setup, input generation and verification outside the timed region.
+2. Compare 32, 128, 512 and 2,048 frames on a repeatable broadband signal and an impulse followed by long silence. Keep history across blocks. Include a high-Q case and bypass as a control. Report the decay interval actually reached; do not assume silence implies zero state or subnormal arithmetic.
+3. Run `cargo test --locked -p chassis-dsp --release --test eq`, the EQ preview, benchmark preflight and repeated matched measurements. Record the exact commands, revision, conditions, spread and limitations in [validation](design/validation.md). Distinguish batch throughput from individual call timing. Do not gate CI on wall-clock speed.
 
-Keep the existing publication bounds and both products unchanged. Run negative Rust cases, both loaded host suites, the pinned validator and M4 checks. No SDK dependency changes, DAW or live device required.
+Finish with a measured finding or an explicit inconclusive result. If a correctness defect appears, reproduce it independently before optimizing. Otherwise advance to linked compression. No new public interface, live device or DAW is needed.

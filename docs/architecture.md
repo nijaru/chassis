@@ -4,7 +4,9 @@
 
 Chassis is a modular Rust SDK for signal processing. It provides audio DSP, an audio and event runtime, CLAP export, and tools for media time and control state. A meter works on a slice of samples. An effect can run in an offline tool or a host. Neither requires a Chassis project model, event loop or global engine.
 
-Evaluate execution changes against three use cases:
+Evaluate changes against callers that enter at different layers:
+
+- **Standalone DSP:** a caller can filter, measure or transform samples without a component, event protocol or scheduler. The [EQ preview](../crates/chassis-dsp/examples/eq_preview.rs) owns the buffers, chooses block sizes and reconstructs history for a selection.
 
 - **Audiovisual application:** a [visual preset](../crates/chassis-runtime/tests/visual_state.rs) needs no audio processor. The [headless display](design/media-execution.md) uses completed audio measurements at irregular presentation positions. [Independent schedules](design/media-execution.md#independent-schedules) have been simulated, not qualified on live devices.
 - **DAW:** the application can schedule independent instances, supply audio, automation, events and transport, and use reported timing to align paths in its own mixer. It owns the session, musical time map, routing edits, scheduling and history on seek. It can use prepared subchains without surrendering control of the rest of the graph.
@@ -26,7 +28,7 @@ See the [workspace](../README.md#workspace) for available packages, the [qualifi
 | Audio rendering and playback | Feeding sequential blocks, translating positions, managing preparation and reporting completion or failure | An editor or a required plug-in host; offline work also needs no device |
 | Integrations | Plug-in export and hosting, devices, media, MIDI and editor attachment, each at its own boundary | Unrelated backends |
 
-These are entry points, not a mandatory stack. Share data contracts where two domains have the same meaning; do not require a universal processor, buffer, graph tick or resource lifetime. An analyzer can consume buffers directly. A plug-in can export one component or use a prepared chain internally. A renderer can drive one instance or a composition. An application with its own engine can stop at any of those boundaries. Dependencies point toward the capabilities used: a format adapter can depend on the runtime, never the reverse. [Package boundaries](design/crate-boundaries.md) follow actual dependency, safety and independent-use needs.
+These are entry points, not a mandatory stack. The design goal is to compose ordinary DSP without manufacturing component identities or persistent state. Today's [serial chain](design/composition.md#serial-chain) only accepts managed stereo instances. A general execution plan is a proposal, not an SDK facility. Share data contracts where two domains have the same meaning; do not require a universal processor, buffer, graph tick or resource lifetime. An analyzer can consume buffers directly. A plug-in can export one component or use a prepared chain internally. A renderer can drive one instance or a composition. An application with its own engine can stop at any of those boundaries. Dependencies point toward the capabilities used: a format adapter can depend on the runtime, never the reverse. [Package boundaries](design/crate-boundaries.md) follow actual dependency, safety and independent-use needs.
 
 ### DSP and analysis
 
@@ -36,7 +38,11 @@ These are entry points, not a mandatory stack. Share data contracts where two do
 
 Keep numerical operations independent of component metadata. A stateful kernel can own history and scratch without owning a schema. A component adds the lifecycle, automation and persistence needed for reusable deployment. A whole-file measurement can accumulate and finalize outside a callback; it need not simulate an audio output or implement `Process<S>`.
 
-A shared facility needs a defined numerical and resource contract. For example, a peak meter must say how it combines channels, whether it retains history, and when it resets. Prefer a reviewed implementation where it meets that contract. Products choose the target level, processing strategy and sound.
+Use slices or arrays when they express the operation. Sample access should not require runtime endpoint identities. Justify shared views with callers that need layout, borrowing or alias guarantees those types cannot express conveniently. Keep contiguous access cheap. A fixed-rate insert, a windowed analyzer and a rate converter need not consume and produce the same number of frames or implement a common trait.
+
+Distinguish validated settings, reusable setup, working storage and per-stream history. Separate them in the API when callers need to share setup, change settings or reuse memory. Specify whether a change preserves, transforms or resets history. Source automation describes requested values; smoothing and transitions belong to the algorithm.
+
+For each kernel, specify input domain, sample and internal precision, error expectations, exceptional values, channel linking, partition behavior and reset. Document setup cost, storage and work bounds separately from measured speed. The [qualification policy](design/validation.md#standalone-dsp-qualification) applies without a deployment adapter.
 
 ### Composition and execution
 
@@ -52,7 +58,7 @@ The application chooses the render range, latency trimming, tail cutoff and canc
 
 ### Integration boundaries
 
-The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. See [plug-in deployment](roadmap.md#plug-in-deployment) for format priorities. Compare a reviewed wrapper with a native adapter against the shared semantics and lifecycle. A wrapper target is not supported merely because it builds; a focused probe can test core assumptions before either route is adopted.
+The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. See [plug-in deployment](roadmap.md#plug-in-deployment) for format priorities. The [wrapper screen](research/vst3-wrapper-screen.md) found timing and failure mismatches. The [native VST3 experiment](design/validation.md#two-vst3-exports) remains outside the SDK.
 
 Keep format, toolkit, device, codec, and OS concepts at their integration boundaries. Do not wrap a dependency merely to hide its name; wrap where Chassis must own stronger semantic or lifecycle guarantees.
 

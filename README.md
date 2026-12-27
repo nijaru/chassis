@@ -1,8 +1,8 @@
 # Chassis
 
-Chassis is a modular Rust SDK for signal processing, starting with audio. Write an effect, instrument or event processor once, run it on caller-owned buffers, and export it as a CLAP plug-in. The same component handles timed controls, state and resources in realtime and sequential offline processing.
+Chassis is a modular Rust SDK for signal processing, starting with audio. Use standalone DSP on caller-owned samples, run components in your own audio engine, or export a component as a CLAP plug-in.
 
-Use [meters](docs/design/measurement.md), [gain envelopes](docs/design/gain.md), [EQ](docs/design/equalization.md) and [compression](docs/design/dynamics.md) directly on samples. The runtime supports [serial chains and parallel dry/wet processing](docs/design/composition.md) by default. Enable `shared-preparation` for live replacement of a prepared merge. The [sequential render driver](docs/design/composition.md#block-delivery) accounts for latency and tails on caller-owned buffers.
+Use [meters](docs/design/measurement.md), [gain envelopes](docs/design/gain.md), [EQ](docs/design/equalization.md) and [compression](docs/design/dynamics.md) without a component or backend. The runtime adds timed controls, state and resource management for realtime and offline processing. It supports [serial chains and parallel dry/wet processing](docs/design/composition.md) by default. Enable `shared-preparation` for live replacement of a prepared merge. The [sequential render driver](docs/design/composition.md#block-delivery) accounts for latency and tails on caller-owned buffers.
 
 **Pre-alpha.** The crates are unpublished. Public APIs and the CHSS state format can change.
 
@@ -25,7 +25,16 @@ The repository selects the stable Rust toolchain and Edition 2024. CLAP dependen
 
 ### Use Chassis from another Cargo project
 
-Pin a Chassis commit in your `Cargo.toml`. Use `chassis-runtime` for direct embedding; add `chassis-clap` at the same revision for CLAP deployment.
+Pin a Chassis commit in your `Cargo.toml` and keep your lockfile. For standalone processing, depend on `chassis-dsp` alone:
+
+```toml
+[dependencies]
+chassis-dsp = { git = "https://github.com/nijaru/chassis", rev = "<commit SHA>" }
+```
+
+The [EQ preview](crates/chassis-dsp/examples/eq_preview.rs) processes two paths in blocks, mixes them and replays their history to reproduce a selection. Run it with `cargo run --locked -p chassis-dsp --example eq_preview`.
+
+For managed components, use `chassis-runtime`. Add `chassis-clap` at the same revision only for CLAP deployment.
 
 ```toml
 [dependencies]

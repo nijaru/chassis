@@ -6,7 +6,7 @@ These are unresolved design questions, not a backlog. Follow the [roadmap](../ro
 
 The [consumer review](validation.md#offline-edit-and-stateful-chain-at-7ec480b) covers a closed set of stages and a serialized replacement with reset histories. Reopen dispatch or activation design if a caller needs an open set of types, edits during preparation without a caller-owned revision check, or continuous history across a switch.
 
-Which routing or rendering decisions can offline and streaming callers share without imposing a timeline, device clock or edit model?
+Can a prepared path run a standalone kernel alongside a managed component without a dummy schema? Compare against direct calls and the current stereo chain. Preserve routed event ordering, compensation, unchanged caller audio on stage failure and explicit recovery after partial history advancement. Which decisions can offline and streaming callers share without imposing a timeline, device clock or edit model?
 
 ## Prepared data and background-work lifetime
 

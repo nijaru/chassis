@@ -1,29 +1,27 @@
 # Roadmap
 
-Chassis currently provides standalone audio DSP, component execution, sequential rendering and CLAP export. [Media time](design/media-execution.md) and [standalone controls](design/component-schema.md#semantic-controls-versus-audio-topology) also work without audio processing. See the [workspace](../README.md#workspace) for available packages and the [validation record](design/validation.md) for what has been qualified.
+Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
+
+## Active milestone — standalone DSP foundations
+
+[Two VST3 exports](design/validation.md#two-vst3-exports) demonstrated reuse of one adapter. More format coverage would not tell us how accurate, predictable or fast the underlying DSP is. Pause adapter expansion and establish those baselines before changing numerical interfaces.
+
+Start with the [current task](next-runtime-slice.md). Complete the milestone when a caller can reproduce correctness, resource and performance checks for a recursive EQ, a linked compressor and a streaming spectral analyzer without the runtime. Record which buffer, precision and setup costs actually limit each workload. Use the [standalone qualification policy](design/validation.md#standalone-dsp-qualification).
+
+## Decisions after measurement
+
+1. **DSP interfaces.** Test the smallest changes that let callers process their own layouts, reuse setup and update settings with explicit history behavior. Compare against ordinary slices and existing kernels. Keep new abstractions only if they remove demonstrated caller work or improve measured behavior. Migrate examples and test precision and resource trade-offs.
+2. **Execution.** Prototype a path combining standalone DSP with a managed component. Compare it to direct processing and the [stereo composition contracts](design/composition.md). Require equivalent timing, routing, failure and reclamation behavior before replacing specialized paths. A general graph or scheduler is not a prerequisite.
+3. **Component and deployment integration.** Recheck direct embedding, authoring cost, state interchange and both format consumers after foundation changes. Review adoption, compatibility, distribution and licensing before proposing a release.
 
 ## Shared core stability
 
-Every deployment depends on the [core stability gates](design/sdk-baseline.md#core-stability-gates). Test the default time, DSP and runtime crates independently of optional features. Keep the [unchanged consumer and saved-state check](design/validation.md#sdk-upgrade-rehearsal) running as the SDK evolves. Reproduce shared failures without a host and fix them before adding adapter workarounds.
+Test default time, DSP and runtime independently of optional features. Keep the [unchanged consumer and saved-state check](design/validation.md#sdk-upgrade-rehearsal) as a regression witness. Review intentional breaks explicitly against the [core stability gates](design/sdk-baseline.md#core-stability-gates); do not move the baseline to hide a regression. Reproduce shared defects without a host.
 
-## Active milestone — second plug-in format
+## Plug-in deployment
 
-The [stereo walkthrough](../examples/stereo-gain/README.md) covers direct processing and CLAP export. The [CLAP candidate](design/validation.md#headless-clap-candidate-at-4aed1a7) passed the [same-build REAPER smoke](design/validation.md#reaper-786-candidate-refresh).
-
-The isolated VST3 module matches direct renders in [realtime, prefetch and offline modes](design/validation.md#vst3-processing-modes) for both sample precisions. The independent host also exercises [active state replacement](design/validation.md#vst3-active-replacement) and [callback ownership](design/validation.md#vst3-callback-ownership). [Trim and stereo gain](design/validation.md#two-vst3-exports) now share that adapter and passed the pinned Steinberg validator. The [next task](next-runtime-slice.md) is to reject unsupported export declarations before exposing a factory.
-
-## Product readiness after authoring
-
-- **Deployment:** test a second adapter against the same processing and state expectations. Refresh named-host checks when the corresponding support claim changes.
-- **Editor integration:** prove attachment, resizing, focus, gestures, telemetry and teardown with a real host before committing to a toolkit. Keep the runtime window-independent.
-- **Adoption:** have independent developers build and update a product using only public materials. Record blockers and review compatibility, distribution, licensing and support before proposing a release.
+Maintain CLAP and the isolated native VST3 checks. Resume VST3 work with [declaration admission](research/vst3-deployment.md) before broadening export support. Qualify format conformance, editor integration and named hosts separately. The [REAPER smoke](design/validation.md#reaper-786-candidate-refresh) applies only to its CLAP candidate.
 
 ## Later decisions
 
-- **Audio applications:** prioritize reproducible gaps in processing, routing and deployment. Keep independent source scheduling, mixing policy and project state with applications. Device streaming and third-party plug-in hosting are possible integrations, not current SDK services.
-- **Visual processing:** use the timing experiment to decide what a visual caller needs beyond the existing APIs. No graphics backend or graph model has been selected.
-- **Compatibility:** [stability criteria](design/sdk-baseline.md#core-stability-gates) are separate from the current development milestone.
-
-### Plug-in deployment
-
-The [native package plan](research/vst3-deployment.md) keeps the experimental export outside the public SDK while processing and host contracts are qualified. The [wrapper review](research/vst3-wrapper-screen.md) and [native probes](design/validation.md#cross-format-differential-gate) are research, not a supported adapter. Qualify each format, editor integration and named host separately.
+Device streaming, third-party hosting and editor toolkits need concrete consumers. Keep application documents, scheduling policy and mixing decisions with applications. Use [independent media schedules](design/media-execution.md#independent-schedules) to test shared timing requirements before introducing graphics or a common media executor.

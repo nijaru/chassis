@@ -63,7 +63,7 @@ Implemented details include:
 - `BoundComponent` as the constructor for runtimes: it admits defaults together and rejects a custom payload admitted by a different binding;
 - activation rejection for audio/event/parameter/state-identity and audio-I/O-policy drift;
 - explicit bypass role as immutable parameter metadata, with Boolean-only/unique schema admission rather than name inference;
-- runtime-owned semantic state identity/version for complete save/load/migration APIs, with runtime explicit-ID compatibility shims removed;
+- runtime-owned semantic state identity and version for complete save, load and migration;
 - the exact runtime-frozen schema exposed through `ActivationConfig::schema()` so processor setup never regenerates component metadata;
 - audio and event stable keys/display metadata that may remain borrowed for static product declarations or own runtime-discovered metadata;
 - stable audio keys resolved to `AudioPortIndex` before processing;
