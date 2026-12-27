@@ -228,6 +228,36 @@ Empty clock p50/p99 were 0/42 ns (maximum 4,292 ns). The separate instrumented p
 
 Linux CI runs correctness preflight only. Locally all 65 release all-feature DSP tests, 533 default and 557 all-feature workspace tests passed. The EQ, compressor, meter and stereo layout preflights, timed sample peak/RMS harness, formatting, warning-denied workspace Clippy and Arbitre without ShellCheck also passed.
 
+### Inter-sample peak phase layout trial
+
+At `af5d5b8` on the [baseline](#inter-sample-peak-baseline) M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, default bench profile and features:
+
+```sh
+cargo +1.98.0 test --release --locked -p chassis-dsp --test true_peak
+cargo +1.98.0 bench --locked -p chassis-dsp --bench true_peak -- --verify-only
+cargo +1.98.0 bench --locked -p chassis-dsp --bench true_peak -- --layout
+```
+
+The [benchmark-only comparison](../../crates/chassis-dsp/benches/support/phase_layout.rs) used the production coefficients three ways: seven values per row, eight with the last ignored by the peak reduction (stride only), and eight including the zero sentinel in the reduction (full row). History stores finite samples or zero. A zero-weight lane therefore contributes zero magnitude, never a new interpolation phase. Padding costs 512 bytes per shared table (3,584 to 4,096), not per channel.
+
+Both padded layouts matched all seven phase outputs of the narrow trial bitwise over the baseline streams and 63 padding steps. Running peaks at 257-sample boundaries and completed peaks matched the production meter. Checks included silent reuse, an interior crest, infinity, NaN and reset. The phase trace is disabled during timing. Inspecting the timed arm64 loops with `otool -tvV` showed three two-lane f64 multiplies and adds plus a scalar multiply and add per tap for narrow and stride-only cases. The full row used four two-lane pairs without the scalar remainder. Inspecting the trace instead would be misleading: returning all eight results keeps the unused lane live.
+
+Six processes ran 12 rounds per case with all six orders twice. Each timed observation batch covered 65,536 samples, then completed and checked the result outside timing. Completion batches timed 256 primed meters, including reset and result stores. Columns show medians of run medians in ns/sample (last row ns/completion). Savings use the median of paired round percentages per run, then median [range] across runs, relative to the narrow trial.
+
+| Input / block | Narrow | Stride only | Full row | Full row savings (%) |
+| --- | ---: | ---: | ---: | ---: |
+| f32 / 32 | 105.59 | 105.37 | 45.24 | 57.28 [57.07–57.43] |
+| f32 / 128 | 105.50 | 105.42 | 44.88 | 57.37 [56.87–57.44] |
+| f32 / 512 | 105.43 | 105.32 | 44.83 | 57.43 [56.78–57.49] |
+| f32 / 2,048 | 105.39 | 105.47 | 44.90 | 57.31 [57.22–57.54] |
+| f64 / 32 | 103.71 | 103.89 | 44.40 | 57.16 [57.01–57.32] |
+| f64 / 128 | 103.69 | 103.74 | 44.06 | 57.40 [56.94–57.51] |
+| f64 / 512 | 103.44 | 104.04 | 44.20 | 57.36 [57.26–57.43] |
+| f64 / 2,048 | 103.57 | 104.15 | 44.27 | 57.17 [57.00–57.44] |
+| Completion | 6,541 | 6,537 | 2,844 | 56.46 [56.10–56.62] |
+
+Stride alone did not consistently help. The full-row result warrants a separate production comparison, not a speed claim for the unchanged library or other targets. All seven estimator tests, 65 release all-feature DSP tests, both default and all-feature preflights, the normal timed harness, formatting and warning-denied workspace Clippy passed locally.
+
 ### Standalone EQ baseline
 
 At `c82cf83`, Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, default features and Cargo bench profile, no core pinning:

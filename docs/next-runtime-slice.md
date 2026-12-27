@@ -1,9 +1,11 @@
-# Current task — compare inter-sample peak phase layouts
+# Current task — verify the production inter-sample peak kernel
 
-[Milestone](roadmap.md#active-milestone--inter-sample-peak-layout-trial) · [Baseline](design/validation.md#inter-sample-peak-baseline) · [Estimator contract](design/measurement.md#inter-sample-peak-estimate)
+[Milestone](roadmap.md#active-milestone--verify-the-production-inter-sample-peak-kernel) · [Layout trial](design/validation.md#inter-sample-peak-phase-layout-trial) · [Estimator contract](design/measurement.md#inter-sample-peak-estimate)
 
-Test whether padding each seven-coefficient row to eight f64 lanes improves throughput enough to justify the additional storage. This is a benchmark-only hypothesis, not a change to the interpolation grid.
+Determine whether the full-row improvement survives in the public meter. Do not change the interpolation grid, coefficient values, arithmetic order, history, latency, API or standards claims.
 
-1. Match the existing seven-phase kernel against a padded variant with one unused lane. Hold coefficient values, tap order, history movement, non-finite handling, latency and completion constant. Do not add a public API, unsafe code or target-specific requirements.
-2. Check both against the production meter on f32 and f64 streams, including interior and trailing crests, uneven partitions, silence, reset and reuse. Compare individual fractional outputs between trial layouts so a shared maximum cannot hide a difference.
-3. Interleave matched runs. Report observation and completion costs, variation and table size. Check generated code before attributing differences to vectorization. Retain the existing implementation unless a repeatable benefit warrants a separate production change.
+1. Test eight f64 slots per row in the production kernel. Generate only seven fractional phases; the last slot must stay zero and participate in the peak reduction. Keep the original seven-lane reference available for differential checks without exposing private weights. Update the benchmark's private table access in the same change.
+2. Verify bitwise equivalence, lookahead, non-finite handling, reset, completion, heap behavior and existing independent accuracy tests. Inspect the actual optimized production loop, not the phase trace.
+3. Interleave old and candidate production runs using the ordinary true_peak benchmark, not --layout. Compare both precisions and completion. Retain only with a repeatable benefit and unchanged behavior. Document storage and target limits.
+
+After the decision, review the SDK foundations against application needs rather than automatically selecting another micro-optimization.

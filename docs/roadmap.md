@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — inter-sample peak layout trial
+## Active milestone — verify the production inter-sample peak kernel
 
-[Next](next-runtime-slice.md), compare seven fractional accumulators with a padded row in a benchmark. Require unchanged results and a repeatable benefit before considering an estimator change.
+The [layout trial](design/validation.md#inter-sample-peak-phase-layout-trial) reduced observation time by about 57% on one arm64 machine only when the peak reduction consumed the zero lane. [Next](next-runtime-slice.md), test that change in the library. Then review foundation gaps against application needs before scheduling more kernel work.
 
 ## Mixed audio execution
 
