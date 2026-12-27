@@ -36,7 +36,7 @@ impl Process<f64> for PerFrameProcessor {
         let mut gain = self.0.cursor(block)?;
         block.try_map_stereo(|offset, frame| {
             let amount = gain.value_at(offset)?;
-            Ok(frame.map(|sample| sample * amount))
+            Ok(frame.map(|sample| super::super::gain::output_f64(sample * amount)))
         })
     }
 }
@@ -48,7 +48,7 @@ impl Process<f32> for PerFrameProcessor {
         block.try_map_stereo(|offset, frame| {
             #[allow(clippy::cast_possible_truncation)]
             let amount = gain.value_at(offset)? as f32;
-            Ok(frame.map(|sample| sample * amount))
+            Ok(frame.map(|sample| super::super::gain::output_f32(sample * amount)))
         })
     }
 }
@@ -64,6 +64,77 @@ mod tests {
         runtime::InstanceProcessError,
         transport::TransportSnapshot,
     };
+
+    macro_rules! output_boundary {
+        ($name:ident, $sample:ty) => {
+            #[test]
+            fn $name() {
+                let min = <$sample>::MIN_POSITIVE;
+                let just_below = min.next_down() * 2.;
+                assert!(just_below.is_normal());
+                assert!((just_below * 0.5).is_subnormal());
+                let mut path = managed(Gain);
+                let mut reference = managed(PerFrame);
+                let step = [ParameterEvent::set(
+                    0,
+                    path.gain_index,
+                    ParameterEventValue::Float(0.5),
+                )];
+                // First use the timed step, then its completed value with no events.
+                for events in [step.as_slice(), &[]] {
+                    let ctx = ProcessContext::new(
+                        Realtime,
+                        &TransportSnapshot::UNKNOWN,
+                        ParameterEvents::new(events, 5, 1).unwrap(),
+                    );
+                    let input = [0., min, just_below, 2. * min, 1.];
+                    let mut audio = [input, input.map(|x| -x)];
+                    let mut control = audio;
+                    let probe = HeapProbe::start();
+                    path.stage.process_stereo_in_place(ctx, &mut audio).unwrap();
+                    reference
+                        .stage
+                        .process_stereo_in_place(ctx, &mut control)
+                        .unwrap();
+                    probe.assert_empty();
+                    let expected = [0., 0., 0., min, 0.5];
+                    for result in [audio, control] {
+                        assert_eq!(
+                            result[0].map(<$sample>::to_bits),
+                            expected.map(<$sample>::to_bits)
+                        );
+                        assert_eq!(
+                            result[1].map(<$sample>::to_bits),
+                            expected.map(|x| (-x).to_bits())
+                        );
+                    }
+                }
+                // A tiny coefficient can still produce normal output. Only
+                // the product, not the gain or input, is subject to cleanup.
+                let tiny: f64 = (min * 0.5).into();
+                let event = [ParameterEvent::set(
+                    0,
+                    path.gain_index,
+                    ParameterEventValue::Float(tiny),
+                )];
+                let ctx = ProcessContext::new(
+                    Realtime,
+                    &TransportSnapshot::UNKNOWN,
+                    ParameterEvents::new(&event, 1, 1).unwrap(),
+                );
+                let mut audio: [[$sample; 1]; 2] = [[2.], [-2.]];
+                path.stage.process_stereo_in_place(ctx, &mut audio).unwrap();
+                assert_eq!(
+                    audio.map(|lane| lane[0].to_bits()),
+                    [min.to_bits(), (-min).to_bits()]
+                );
+                path.stage.deactivate().unwrap();
+                reference.stage.deactivate().unwrap();
+            }
+        };
+    }
+    output_boundary!(f32_output_boundary, f32);
+    output_boundary!(f64_output_boundary, f64);
 
     // Exercise the managed stage directly: the surrounding path rejects zero
     // frames itself and would otherwise hide the processor's behavior.
