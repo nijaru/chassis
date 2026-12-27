@@ -1,21 +1,11 @@
 //! Standalone f64 EQ. Run `cargo bench -p chassis-dsp --bench eq -- --verify-only` first.
 
 use chassis_dsp::eq::PeakingEq;
-use std::{hint::black_box, time::Instant};
-
-const FRAMES: usize = 65_536;
+mod support;
+use support::{FRAMES, Window, measure};
 const LATE: usize = 393_216;
-const BLOCKS: [usize; 4] = [32, 128, 512, 2048];
-const ROUNDS: usize = 9;
 
-struct Window {
-    name: &'static str,
-    start: PeakingEq,
-    dry: Vec<f64>,
-    reference: Vec<f64>,
-}
-
-impl Window {
+impl Window<PeakingEq, f64> {
     fn new(name: &'static str, filter: &PeakingEq, source: &[f64], offset: usize) -> Self {
         // One continuous call from frame zero is the partitioning oracle.
         let mut stream = source[..offset + FRAMES].to_vec();
@@ -52,49 +42,7 @@ impl Window {
     }
 }
 
-struct Case<'a> {
-    window: &'a Window,
-    block: usize,
-    batches: Vec<u128>,
-    calls: Vec<u128>,
-}
-
-impl Case<'_> {
-    fn run(&mut self, work: &mut [f64], timed: bool) {
-        work.copy_from_slice(&self.window.dry);
-        let mut filter = black_box(self.window.start.clone());
-        let start = Instant::now();
-        for block in work.chunks_exact_mut(self.block) {
-            filter.process(black_box(block));
-        }
-        let elapsed = start.elapsed();
-        black_box(filter);
-        self.window.check(work);
-        if !timed {
-            return;
-        }
-        self.batches.push(elapsed.as_nanos());
-
-        // A separate pass keeps per-call clock reads out of the throughput measurement.
-        work.copy_from_slice(&self.window.dry);
-        let mut filter = black_box(self.window.start.clone());
-        for block in work.chunks_exact_mut(self.block) {
-            let start = Instant::now();
-            filter.process(black_box(block));
-            self.calls.push(start.elapsed().as_nanos());
-        }
-        black_box(filter);
-        self.window.check(work);
-    }
-}
-
-fn percentiles(ns: &mut [u128]) -> [u128; 3] {
-    ns.sort_unstable();
-    [50, 99, 100].map(|p| ns[(ns.len() * p).div_ceil(100) - 1])
-}
-
 fn main() {
-    let verify = std::env::args().any(|arg| arg == "--verify-only");
     let mut seed = 0x1234_5678_u32;
     let noise: Vec<_> = (0..FRAMES)
         .map(|_| {
@@ -124,49 +72,5 @@ fn main() {
         &impulse[LATE..],
         0,
     ));
-    let mut work = vec![0.; FRAMES];
-    let mut cases = Vec::new();
-    for window in &windows {
-        for block in BLOCKS {
-            assert!(FRAMES.is_multiple_of(block));
-            let mut case = Case {
-                window,
-                block,
-                batches: Vec::with_capacity(ROUNDS),
-                calls: Vec::with_capacity(ROUNDS * FRAMES / block),
-            };
-            case.run(&mut work, false);
-            cases.push(case);
-        }
-    }
-    println!("{} partition checks passed", cases.len());
-    if verify {
-        return;
-    }
-
-    let mut clock: Vec<_> = (0..10_000)
-        .map(|_| Instant::now().elapsed().as_nanos())
-        .collect();
-    println!("clock p50/p99/max ns: {:?}", percentiles(&mut clock));
-    for _ in 0..ROUNDS {
-        for case in &mut cases {
-            case.run(&mut work, true);
-        }
-        cases.reverse();
-    }
-    println!(
-        "case block batch_min_ns batch_median_ns batch_max_ns call_p50_ns call_p99_ns call_max_ns"
-    );
-    for mut case in cases.into_iter().rev() {
-        case.batches.sort_unstable();
-        let [median, p99, max] = percentiles(&mut case.calls);
-        println!(
-            "{} {} {} {} {} {median} {p99} {max}",
-            case.window.name,
-            case.block,
-            case.batches[0],
-            case.batches[ROUNDS / 2],
-            case.batches[ROUNDS - 1]
-        );
-    }
+    measure(&windows, PeakingEq::process, Window::check, |_, _, _| {});
 }
