@@ -331,6 +331,14 @@ Shape and threshold errors allowed retry. Invalid gain automation after a commit
 
 All-feature release DSP/runtime tests (362) and all-feature workspace tests (547) passed. Formatting and warning-denied all-target runtime Clippy passed on Rust 1.98.0 and stable.
 
+### Delayed mixed path
+
+At `3cd59eb`, macOS arm64, Rust 1.98.0, reran the [mixed example commands](#mixed-stereo-path) with `--test compensation` added to the regression command. Six example tests and 81 focused regressions passed. All-feature release DSP/runtime tests (365), all-feature workspace tests (550), formatting and warning-denied runtime Clippy passed; formatting and Clippy also passed on stable.
+
+The [delayed reference](../../crates/chassis-runtime/examples/support/delayed_mix.rs) places direct samples and echoes by absolute frame index. Both lanes matched bit for bit in offline and realtime modes for block limits 1, 5, 12, 17 and 64, with a three-frame pure delay and a five-frame delay plus a three-frame echo. The final source impulse at frame 116 drained through frame 119 or 124 respectively, followed by one silent guard frame. Threshold and gain edits remained at source frames 41 and 53.
+
+Reset discarded both pending branches. After retrying a shape error, an invalid wet gain event left caller audio and all five queued dry frames intact. The path refused reset and retry. Heap probes observed no allocation or deallocation in the exercised calls, including reset, tail queries and rejection. No live deadline or general routing claim follows.
+
 ## Realtime allocation and performance
 
 The [test allocator](../../crates/test-support/heap.rs) counts Rust allocations and frees on the measured thread, including zeroed allocation and reallocation. It does not measure host or OS allocations, other threads, locks, work bounds or deadlines. Keep setup, state decoding and teardown outside the measured callback. Check rejection and first use, not just steady state.

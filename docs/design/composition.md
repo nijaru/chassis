@@ -24,7 +24,13 @@ The [mixed path example](../../crates/chassis-runtime/examples/mixed_path.rs) ru
 
 Unlike `SerialChain`, this path needs no stage list, per-stage context array or second stereo buffer. In return the caller checks the block, orders reset, tracks failure and commits audio. Shape and threshold rejection permit correction. Once compression runs, even rejected gain automation invalidates the path. Stop processing, deactivate and drop off the audio thread, then prepare fresh processors and replay from a known starting point. Reset is for a healthy path and preserves completed settings.
 
-Keep this as [example code](validation.md#mixed-stereo-path). A single fixed ordering with no delay does not justify widening the sealed stage interface. The common work is protecting output and managing failure across stages, not giving every kernel a component lifecycle.
+Keep this as [example code](validation.md#mixed-stereo-path). These fixed orderings do not justify widening the sealed stage interface. The common work is protecting output and managing failure across stages, not giving every kernel a component lifecycle.
+
+### Delayed dry/wet mix
+
+The [delayed variant](../../crates/chassis-runtime/examples/support/delayed_mix.rs) follows the compressor with the managed delay instead of gain. The path prepares a dry compensation ring from the reported wet latency. The delay owns its own lines, including space for an optional echo. Both rings are prepared and retired off audio. The same wet scratch serves both examples. Once wet processing succeeds, advance dry once per source frame, average the aligned samples into scratch and commit. A healthy reset clears both rings and the detector.
+
+As in [parallel stereo merge](#parallel-stereo-merge), the drain bound is the larger of the completed wet tail and the compensated dry tail. The delay already counts latency. Keep edits on the input timeline and feed silence through both branches to drain. The [trial](validation.md#delayed-mixed-path) uses a fixed 50/50 mix; the SDK merge sums its branches. Reuse `StereoCompensation` for ring ownership and timing. Keep the mix law and failure policy local: here a rejected wet event can follow compressor advancement, unlike rejection before a single wet instance runs.
 
 ## Fixed stereo compensation
 

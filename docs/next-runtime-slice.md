@@ -1,9 +1,9 @@
-# Current task — align a delayed mixed path
+# Current task — route one edit stream through a mixed path
 
-[Milestone](roadmap.md#active-milestone--mixed-audio-execution) · [First trial](design/composition.md#caller-owned-mixed-path) · [Compensation](design/composition.md#fixed-stereo-compensation)
+[Milestone](roadmap.md#active-milestone--mixed-audio-execution) · [Mixed path](design/composition.md#caller-owned-mixed-path) · [Threshold edits](design/dynamics.md#threshold-changes)
 
-The first mixed path has no latency or output tail. Test a dry/wet application where the wet branch combines standalone compression with the existing [managed delay](../crates/chassis-runtime/examples/support/stereo.rs). Keep the experiment local to examples and tests.
+The [delayed trial](design/validation.md#delayed-mixed-path) schedules one threshold and one gain edit separately. Check whether a caller can route a single bounded, ordered stream of source-frame steps to both processors without serializing the compressor as a component.
 
-1. Use the delay's reported latency and `StereoCompensation` to align dry audio. Compare the mix with a direct frame reference across uneven realtime-mode and offline partitions, including an impulse near the end and enough silence to drain. Check the complete tail without counting latency twice.
-2. Keep source edits on source frames. Verify reset clears delayed audio, block rejection is retryable, and wet failure neither publishes output nor advances dry history. Preserve the first trial's rule against retry after wet history advances. Probe heap activity and identify the owner of each buffer and its teardown.
-3. Compare the caller's work with [parallel stereo merge](design/composition.md#parallel-stereo-merge). Identify any repeated behavior worth sharing before changing public interfaces. Run focused release, compensation, serial and parallel regressions and record the result.
+1. Use the existing mixed example. Exercise repeated and coincident threshold and gain steps, including at the first and last frames of a block. Preserve source order within each destination. Compare both lanes and completed settings with a direct reference under uneven offline and realtime-mode partitions.
+2. Keep gain events relative to their actual processing block. Test capacity and ordering rejection before advancing either processor. Do not publish a partial caller block if a later edit fails. Preserve the distinction between correctable preflight errors and failure after history advances. Check heap traffic and bound work by frames and edits.
+3. Compare with existing managed routing. Record which parts of admission, scheduling and recovery the caller had to implement. Keep this experiment local to examples and tests; do not introduce a timeline, graph or public control trait. Run focused release, routing and composition regressions.
