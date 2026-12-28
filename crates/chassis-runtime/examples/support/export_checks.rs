@@ -59,7 +59,7 @@ const EXPECTED: [[f64; 13]; 2] = [
 // Output alone cannot distinguish an offset-zero step from a restored value,
 // or expose an edit mistakenly consumed during silent drain.
 #[test]
-fn only_input_consumes_gain_steps() {
+fn only_input_projects_gain_steps() {
     let mut instance = activate(A.effect());
     let steps = GainSteps::prepare(&[(1, 0.25), (4, 0.5), (4, 0.75), (5, 0.0)]).unwrap();
     let mut cursor = steps.resume(&mut instance, 4);
@@ -77,7 +77,11 @@ fn only_input_consumes_gain_steps() {
     assert_eq!(cursor.events(&block), &[expected]);
     block.input = 5..5;
     assert_eq!(cursor.events(&block), []);
-    assert_eq!(cursor.pending.len(), 1);
+    block.input = 4..5;
+    assert_eq!(cursor.events(&block), &[expected]);
+    block.input = 5..6;
+    let next = ParameterEvent::set(0, cursor.index, ParameterEventValue::Float(0.0));
+    assert_eq!(cursor.events(&block), &[next]);
     instance.deactivate().unwrap();
 }
 

@@ -22,6 +22,7 @@ use chassis_runtime::{
     automation::{ParameterEvent, ParameterEventValue, ParameterEvents},
     parameters::{FloatParameter, FloatSpec, ParameterStore},
     process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
+    render::FloatSteps,
     runtime::{
         BoundComponent, Component, LatencySamples, Process, ProcessError, Processor, TailLength,
     },
@@ -194,24 +195,15 @@ where
     let expected = direct(&left, &right, sample);
     let bits = |x: S| x.into().to_bits();
 
+    let steps = FloatSteps::new(&CHANGES).unwrap();
+    let mut scratch =
+        [ParameterEvent::set(0, index, ParameterEventValue::Float(0.)); CHANGES.len()];
     for start in (0..LENGTH).step_by(chunk) {
         let end = (start + chunk).min(LENGTH);
         #[cfg(test)]
         let probe = heap::HeapProbe::start();
-        let mut events =
-            [ParameterEvent::set(0, index, ParameterEventValue::Float(0.)); CHANGES.len()];
-        let mut count = 0;
-        for (at, value) in CHANGES {
-            if (start..end).contains(&at) {
-                events[count] = ParameterEvent::set(
-                    u32::try_from(at - start).unwrap(),
-                    index,
-                    ParameterEventValue::Float(value),
-                );
-                count += 1;
-            }
-        }
-        let ctx = context(u32::try_from(end - start).unwrap(), &events[..count]);
+        let events = steps.project(start..end, index, &mut scratch).unwrap();
+        let ctx = context(u32::try_from(end - start).unwrap(), events);
         runtime
             .process_stereo_in_place(ctx, &mut [&mut left[start..end], &mut right[start..end]])
             .unwrap();

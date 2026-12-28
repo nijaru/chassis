@@ -10,6 +10,8 @@ use core::{
     ops::{Range, RangeInclusive},
 };
 
+use std::borrow::Cow;
+
 use crate::{
     automation::{ParameterEvent, ParameterEventValue},
     parameters::ParameterIndex,
@@ -42,6 +44,99 @@ pub struct RenderBlock {
     pub skip: usize,
     /// Valid destination frames, excluding discarded latency and padding.
     pub output: Range<usize>,
+}
+
+/// Ordered absolute plain sets for one float parameter. Preparation checks time
+/// order only; the caller resolves the parameter and admits its values separately.
+#[derive(Debug)]
+pub struct FloatSteps<'a>(Cow<'a, [(usize, f64)]>);
+
+/// Failure preparing or projecting [`FloatSteps`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepError {
+    /// Index of the first point earlier than its predecessor.
+    OutOfOrder(usize),
+    /// The input range exceeds the runtime's `u32` frame count.
+    BlockTooLong,
+    /// Scratch is too short for all points, including coincident sets.
+    InsufficientSpace {
+        /// Number of events required for this range.
+        required: usize,
+    },
+}
+
+impl core::fmt::Display for StepError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::OutOfOrder(i) => write!(f, "step {i} precedes the previous step"),
+            Self::BlockTooLong => f.write_str("step window exceeds u32 frames"),
+            Self::InsufficientSpace { required } => {
+                write!(f, "step window needs {required} events")
+            }
+        }
+    }
+}
+
+impl std::error::Error for StepError {}
+
+impl<'a> FloatSteps<'a> {
+    /// No edits.
+    pub const EMPTY: Self = Self(Cow::Borrowed(&[]));
+
+    /// Borrow a slice or take ownership of a prepared vector without copying it.
+    /// Keep owned storage alive through processing and release it off audio.
+    ///
+    /// # Errors
+    /// Returns [`StepError::OutOfOrder`] for decreasing frame positions.
+    pub fn new(points: impl Into<Cow<'a, [(usize, f64)]>>) -> Result<Self, StepError> {
+        let points = points.into();
+        if let Some(i) = points.windows(2).position(|w| w[0].0 > w[1].0) {
+            return Err(StepError::OutOfOrder(i + 1));
+        }
+        Ok(Self(points))
+    }
+
+    /// Last set strictly before `frame`, excluding any offset-zero edits there.
+    #[must_use]
+    pub fn before(&self, frame: usize) -> Option<f64> {
+        let end = self.0.partition_point(|&(at, _)| at < frame);
+        self.0[..end].last().map(|&(_, value)| value)
+    }
+
+    /// Project half-open absolute input (such as [`RenderBlock::input`]) into
+    /// the written prefix of `scratch`. Empty input, including drain, emits nothing.
+    /// Two binary searches select the window; only emitted points are visited
+    /// afterward. Equal-time sets retain source order. No points are consumed.
+    ///
+    /// # Errors
+    /// An oversized block or insufficient scratch leaves all storage unchanged.
+    /// Narrow the block or supply more space and project again before processing.
+    pub fn project<'s>(
+        &self,
+        input: Range<usize>,
+        parameter: ParameterIndex,
+        scratch: &'s mut [ParameterEvent],
+    ) -> Result<&'s [ParameterEvent], StepError> {
+        if input.is_empty() {
+            return Ok(&[]);
+        }
+        u32::try_from(input.len()).map_err(|_| StepError::BlockTooLong)?;
+        let start = self.0.partition_point(|&(at, _)| at < input.start);
+        let end = self.0.partition_point(|&(at, _)| at < input.end);
+        let points = &self.0[start..end];
+        let events = scratch
+            .get_mut(..points.len())
+            .ok_or(StepError::InsufficientSpace {
+                required: points.len(),
+            })?;
+        for (event, &(at, value)) in events.iter_mut().zip(points) {
+            // Both searches constrain this difference to 0..input.len(), checked above.
+            #[allow(clippy::cast_possible_truncation)]
+            let offset = (at - input.start) as u32;
+            *event = ParameterEvent::set(offset, parameter, ParameterEventValue::Float(value));
+        }
+        Ok(events)
+    }
 }
 
 /// Interpolation domain of a source segment.

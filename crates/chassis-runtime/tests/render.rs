@@ -3,10 +3,80 @@
 use chassis_runtime::{
     automation::{ParameterEvent, ParameterEventValue},
     parameters::ParameterIndex,
-    render::{Ramp, RenderPlan, RenderReport, RenderStatus},
+    render::{FloatSteps, Ramp, RenderPlan, RenderReport, RenderStatus, StepError},
     runtime::{LatencySamples, TailLength},
 };
 use std::num::NonZeroU32;
+
+#[path = "../../test-support/heap.rs"]
+mod heap;
+
+#[test]
+fn steps_preserve_coincident_order_across_retries_and_seeks() {
+    assert_eq!(
+        FloatSteps::new(&[(3, 1.), (3, 2.), (2, 0.)]).unwrap_err(),
+        StepError::OutOfOrder(2)
+    );
+    let steps = FloatSteps::new(vec![(8, 1.), (10, 2.), (10, 3.), (12, 4.), (13, 5.)]).unwrap();
+    let index = ParameterIndex::new(2);
+    let set = |offset, value| ParameterEvent::set(offset, index, ParameterEventValue::Float(value));
+    let untouched = set(99, -1.);
+    let mut scratch = [untouched; 4];
+    let probe = heap::HeapProbe::start();
+    assert_eq!(steps.before(8), None);
+    assert_eq!(steps.before(10), Some(1.));
+    assert_eq!(steps.before(11), Some(3.));
+    assert_eq!(
+        steps.project(10..13, index, &mut scratch[..2]),
+        Err(StepError::InsufficientSpace { required: 3 })
+    );
+    assert_eq!(scratch, [untouched; 4]);
+    for capacity in [3, 4] {
+        assert_eq!(
+            steps
+                .project(10..13, index, &mut scratch[..capacity])
+                .unwrap(),
+            &[set(0, 2.), set(0, 3.), set(2, 4.)]
+        );
+        assert_eq!(scratch[3], untouched);
+        assert_eq!(steps.project(13..13, index, &mut []).unwrap(), []);
+        assert_eq!(
+            steps.project(13..14, index, &mut scratch).unwrap(),
+            &[set(0, 5.)]
+        );
+        assert_eq!(
+            steps.project(8..10, index, &mut scratch).unwrap(),
+            &[set(0, 1.)]
+        );
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn step_windows_do_not_wrap_at_the_end_of_the_timeline() {
+    let points = [(usize::MAX - 1, 2.), (usize::MAX, 3.)];
+    let steps = FloatSteps::new(&points).unwrap();
+    let index = ParameterIndex::new(0);
+    let event = ParameterEvent::set(1, index, ParameterEventValue::Float(2.));
+    let mut scratch = [event];
+    let probe = heap::HeapProbe::start();
+    assert_eq!(
+        steps
+            .project(usize::MAX - 2..usize::MAX, index, &mut scratch)
+            .unwrap(),
+        &[event]
+    );
+    assert_eq!(steps.before(usize::MAX), Some(2.));
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert_eq!(
+            steps.project(0..usize::MAX, index, &mut scratch),
+            Err(StepError::BlockTooLong)
+        );
+        assert_eq!(scratch, [event]);
+    }
+    probe.assert_empty();
+}
 
 fn plan() -> RenderPlan {
     RenderPlan {

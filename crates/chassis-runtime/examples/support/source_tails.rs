@@ -15,7 +15,7 @@ use chassis_runtime::{
     composition::StereoCompensation,
     parameters::{ParameterIndex, ParameterValue},
     process::{ProcessConfig, ProcessMode},
-    render::{RenderBlock, RenderPlan, RenderReport, RenderStatus},
+    render::{FloatSteps, RenderBlock, RenderPlan, RenderReport, RenderStatus},
     runtime::{BoundComponent, InstanceRuntime, TailLength},
 };
 use std::{
@@ -40,7 +40,7 @@ pub(super) fn activate(delay: Delay) -> InstanceRuntime<DelayProcessor> {
 
 // Prepare once, outside rendering. Only the final plain set at a frame can
 // affect this gain. Never discard a malformed edit by coalescing it first.
-pub(super) struct GainSteps(Vec<(usize, f64)>);
+pub(super) struct GainSteps(FloatSteps<'static>);
 
 impl GainSteps {
     pub(super) fn prepare(steps: &[(usize, f64)]) -> Result<Self, Failure> {
@@ -49,62 +49,50 @@ impl GainSteps {
             if !(0.0..=1.0).contains(&value) {
                 return Err(Failure::InvalidGain);
             }
-            if let Some((previous, held)) = ordered.last_mut() {
-                if frame < *previous {
-                    return Err(Failure::InvalidGain);
-                }
-                if frame == *previous {
-                    *held = value;
-                    continue;
-                }
+            if let Some((previous, held)) = ordered.last_mut()
+                && frame == *previous
+            {
+                *held = value;
+                continue;
             }
             ordered.push((frame, value));
         }
-        Ok(Self(ordered))
+        FloatSteps::new(ordered)
+            .map(Self)
+            .map_err(|_| Failure::InvalidGain)
     }
 
     fn resume(
         &self,
         instance: &mut InstanceRuntime<DelayProcessor>,
         origin: usize,
-    ) -> GainCursor<'_> {
-        let split = self.0.partition_point(|&(frame, _)| frame < origin);
-        let (past, pending) = self.0.split_at(split);
-        if let Some(&(_, gain)) = past.last() {
+    ) -> GainBlock<'_> {
+        if let Some(gain) = self.0.before(origin) {
             instance
                 .parameters_mut()
                 .set("gain", ParameterValue::Float(gain))
                 .unwrap();
         }
         let index = instance.schema().parameter_index("gain").unwrap();
-        GainCursor {
+        GainBlock {
             index,
-            pending,
+            steps: &self.0,
             events: [ParameterEvent::set(0, index, ParameterEventValue::Float(1.0)); MAX],
         }
     }
 }
 
-struct GainCursor<'a> {
+struct GainBlock<'a> {
     index: ParameterIndex,
-    pending: &'a [(usize, f64)],
+    steps: &'a FloatSteps<'static>,
     events: [ParameterEvent; MAX],
 }
 
-impl GainCursor<'_> {
+impl GainBlock<'_> {
     fn events(&mut self, block: &RenderBlock) -> &[ParameterEvent] {
-        // Half-open absolute input excludes zero calls and the entire drain.
-        let mut count = 0;
-        while let Some(&(frame, value)) = self.pending.first() {
-            let Some(offset) = block.offset(frame) else {
-                break;
-            };
-            self.events[count] =
-                ParameterEvent::set(offset, self.index, ParameterEventValue::Float(value));
-            count += 1;
-            self.pending = &self.pending[1..];
-        }
-        &self.events[..count]
+        self.steps
+            .project(block.input.clone(), self.index, &mut self.events)
+            .expect("at most one effective gain per frame in a MAX-frame block")
     }
 }
 
@@ -127,14 +115,14 @@ pub(super) const B_AUDIO: [[f64; 2]; 7] = [
     [32., 0.],
 ];
 pub(super) const A: Clip = Clip {
-    gain: GainSteps(Vec::new()),
+    gain: GainSteps(FloatSteps::EMPTY),
     start: 1,
     frames: A_AUDIO.len(),
     latency: 1,
     echo_after: 7,
 };
 pub(super) const B: Clip = Clip {
-    gain: GainSteps(Vec::new()),
+    gain: GainSteps(FloatSteps::EMPTY),
     start: 3,
     frames: B_AUDIO.len(),
     latency: 3,
