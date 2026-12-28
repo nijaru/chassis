@@ -1,10 +1,10 @@
-# Current task — separate the offline export walkthrough from its checks
+# Current task — run the offline application outside the workspace
 
-[Milestone](roadmap.md#active-milestone--a-readable-offline-export-example) · [Export contract](design/composition.md#metered-stereo-export) · [File publication](design/validation.md#staged-file-export)
+[Milestone](roadmap.md#active-milestone--an-independent-offline-application) · [Walkthrough](design/validation.md#offline-export-walkthrough) · [Isolated consumers](design/validation.md#isolated-core-consumers)
 
-The aligned example now spans more than 2,000 lines including fixtures, reference calculations and failure cases. Make one ordinary render easy to follow without giving up that coverage.
+Verify that an application can combine standalone DSP with runtime rendering without workspace-only dependencies or test support.
 
-1. Trace the minimal caller path from two placed inputs through a metered export to one checkpoint-backed selection. Keep the runnable example focused on that path. Reuse the existing processor and renderer rather than maintaining a second implementation.
-2. Move verification-only machinery out of the normal run. Keep independently named regression checks for origin versus seek, held controls, stateful replay, staged publication, failure handling and heap bounds. Verify Cargo still discovers them in both workspace configurations.
-3. Update reader-facing commands and source links. Distinguish what the example runs from what requires tests. Confirm identical samples, measurements and processing counts against the current reference cases.
-4. Keep this within the examples and tests. No public facade, new dependency or new file format is needed.
+1. Extend `.github/scripts/check-external-core.py` with a separate temporary Cargo application. Copy the committed `aligned_inputs.rs` and only its normal support modules, preserving their relative paths. Keep the two existing single-dependency consumers.
+2. Pin both packages to the same selected commit. Check the resolved package names and sources without relying on metadata order. Require the locked release run to reproduce the checkpoint-backed selection.
+3. Verify from a clean shallow checkout and exercise a failing consumer. Check temporary directory cleanup on both paths. Keep this headless; no adapters, publication or new package dependencies.
+4. Document the minimal files and commands for an independent caller. Record what the check proves separately from workspace tests and deployment qualification.

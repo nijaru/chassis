@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — a readable offline export example
+## Active milestone — an independent offline application
 
-The [streamed export](design/validation.md#streamed-placed-sources) now covers [checkpoint capture](design/validation.md#checkpoint-capture-during-export) and [file publication](design/validation.md#staged-file-export). Its runnable path also drives extensive verification fixtures. [Next](next-runtime-slice.md), separate the code an application author needs to read from the regression checks without duplicating the renderer.
+The [offline export walkthrough](design/validation.md#offline-export-walkthrough) now runs separately from the regression fixtures. [Next](next-runtime-slice.md), build and run it outside the workspace with only DSP and runtime at the same revision. Keep the [single-package consumers](design/validation.md#isolated-core-consumers) as independent checks.
 
 ### Foundation review
 

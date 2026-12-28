@@ -108,7 +108,7 @@ Reuse ordinary processing for input and silent drain. Report consumed input, pre
 
 For mixed-rate sources, the caller supplies converted PCM and accounts for converter delay once before applying processor timing. The runtime does not change sample rates.
 
-The [aligned inputs example](../../crates/chassis-runtime/examples/aligned_inputs.rs) places two PCM sources on a common frame clock. A one-frame processor followed by two frames of compensation aligns with a three-frame processor. Gain changes apply before delay. The same adapter runs under `RenderPlan` and three-frame streaming calls, including a call crossing the source end. Only the caller knows placement, summing and the preview selection. This proves fixed-delay alignment, not a policy for arbitrary tails or changing latencies.
+The [aligned inputs example](../../crates/chassis-runtime/examples/aligned_inputs.rs) places two PCM sources on a common frame clock. A one-frame processor followed by two frames of compensation aligns with a three-frame processor. Gain changes apply before delay. A separate [streaming test](../../crates/chassis-runtime/examples/support/aligned_stream.rs) compares pure delays under `RenderPlan` and three-frame streaming calls, including a call crossing the source end. Only the caller knows placement, summing and the preview selection. This proves fixed-delay alignment, not a policy for arbitrary tails or changing latencies.
 
 The [embedded processor fixture](../../crates/chassis-runtime/tests/support/linked_composition/live_latency.rs) owns a fixed `StereoMergePlan` inside a runtime activation. It forwards the plan’s completed tail rather than inferring it from latency and forwards stereo blocks and reset without using the renderer or replacement endpoints.
 
@@ -121,6 +121,8 @@ For these **fixed** finite paths, add each aligned tail (including latency) to t
 `cargo test --release --locked -p chassis-runtime --example aligned_inputs` checks the full mix, overlap and tail-only crops against hand-placed impulses and separately drained inserts. The [metered export checks](validation.md#metered-stereo-export) also cover empty selections, cancellation, cutoff and output failures.
 
 ### Metered stereo export
+
+Run `cargo run --locked -p chassis-runtime --example aligned_inputs` for the [caller walkthrough](../../crates/chassis-runtime/examples/aligned_inputs.rs). It exports the 13-frame mix to memory with a linked compressor and gain steps on A. It captures the detector before input 4, reuses both readers and verifies presentation frames [11,13) against the export. The [regression suite](validation.md#offline-export-walkthrough) runs separately.
 
 The [offline export](../../crates/chassis-runtime/examples/support/source_tails.rs) borrows two sequential readers at their clip origins. Both clips have declared lengths on the same frame clock. For each reader, intersect its placed interval with `block.input`, read exactly that many interleaved little-endian f64 stereo frames and place them at the overlap's offset in a zeroed planar block. Empty intersections, including drain, consume no bytes. A short read can split a sample; premature EOF is an error, not silence. Both inputs are read before processing either path. An error may already have advanced both readers, so retry from fresh readers and processors, not from the failed block.
 
@@ -164,7 +166,7 @@ The prepared lists use storage proportional to the supplied edits. Each path has
 
 ### Compressor before automated echoes
 
-The [stateful selection example](../../crates/chassis-runtime/examples/support/compressor_seek.rs) adds a standalone linked stereo compressor before A’s gain. The seven-frame echo window bounds how far back the **compressor output** is needed, not how much raw input determines that output. A transient on the left can still attenuate the right after it has left the delay.
+The [stateful selection walkthrough](../../crates/chassis-runtime/examples/aligned_inputs.rs) adds a standalone linked stereo compressor before A’s gain. The seven-frame echo window bounds how far back the **compressor output** is needed, not how much raw input determines that output. A transient on the left can still attenuate the right after it has left the delay.
 
 A checkpoint at c holds a compressor clone after processing [0,c). For a nonempty selection starting at s, use the saved state only if c ≤ max(0, s−7) and the prefix is still valid. Otherwise start with a fresh compressor at zero. Position both readers and restore both gains at the chosen origin. Rebuild delays and compensation from empty; discard their output up to s. Only input frames advance the compressor. It produces no tail of its own.
 

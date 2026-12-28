@@ -541,6 +541,14 @@ The previous and proposed renders differed in PCM, channel readings and linked d
 
 The [publication policy](composition.md#staged-file-export) was tested with generated input and real local output files. No other platform, storage durability or callback deadline is qualified. Focused release tests passed (62 default, 68 all features), as did workspace tests (535/559), formatting and warning-denied workspace Clippy (1.98.0 and stable).
 
+### Offline export walkthrough
+
+At `ef36980` on macOS arm64, Rust 1.98.0, the [metered export commands](#metered-stereo-export) exercise two paths. Running the [example](../../crates/chassis-runtime/examples/aligned_inputs.rs) printed measurements for 13 stereo frames (208 bytes). With compression and gain steps on A, left and right sample peaks were 32 and 0.875. The checkpoint at input 4 reproduced [11,13) byte for byte with six input and six drain frames. The normal run does not execute the long fixture or touch the filesystem for audio.
+
+Testing the same example ran 15 named cases. The [reference checks](../../crates/chassis-runtime/examples/support/export_checks.rs) still compare the uncompressed mix with hand-placed samples and separately rendered inserts. All 420 selection comparisons retained byte, reading and work-count checks. Other cases cover [heap-free streaming](../../crates/chassis-runtime/examples/support/aligned_stream.rs), [fragmented input and gain history](../../crates/chassis-runtime/examples/support/pcm_inputs.rs), [stateful replay and invalidation](../../crates/chassis-runtime/examples/support/compressor_seek.rs), cancellation and [staged file replacement](#staged-file-export).
+
+The same 15 test names ran in default and all-feature workspace tests (547/571 passed) and focused release runs with compensation, render and realtime allocation tests (74/80 passed). The higher counts reflect separately discovered checks, not additional platform coverage. Formatting and warning-denied workspace Clippy passed on 1.98.0 and stable.
+
 ### Delayed mixed path
 
 At `3cd59eb`, macOS arm64, Rust 1.98.0, reran the [mixed example commands](#mixed-stereo-path) with `--test compensation` added to the regression command. Six example tests and 81 focused regressions passed. All-feature release DSP/runtime tests (365), all-feature workspace tests (550), formatting and warning-denied runtime Clippy passed; formatting and Clippy also passed on stable.
