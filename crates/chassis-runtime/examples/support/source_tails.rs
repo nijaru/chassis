@@ -270,7 +270,7 @@ fn check_failures(expected: &[u8]) {
     let mut calls = 0;
     bytes.fill(0xff);
     let mut sink = bytes.as_mut_slice();
-    let Err(Failure::Incomplete(cancelled)) = export(&mut sink, &[8, 2, 2, 4], 0..13, 32, || {
+    let Err(Failure::Incomplete(cancelled)) = export(&mut sink, &[8, 2, 2, 4], 3..13, 32, || {
         calls += 1;
         calls == 4
     }) else {
@@ -280,8 +280,9 @@ fn check_failures(expected: &[u8]) {
         (cancelled.status, cancelled.drained, cancelled.written),
         (RenderStatus::Cancelled, 2, 9)
     );
-    assert_eq!(sink.len(), 4 * 16);
-    assert_eq!(&bytes[..9 * 16], &expected[..9 * 16]);
+    // Nine presentation frames reached the driver; only six belong to this crop.
+    assert_eq!(sink.len(), 7 * 16);
+    assert_eq!(&bytes[..6 * 16], &expected[3 * 16..9 * 16]);
 
     // A short destination accepts the left sample of the last frame, then fails.
     bytes.fill(0xff);
@@ -290,7 +291,7 @@ fn check_failures(expected: &[u8]) {
         panic!("expected a short write");
     };
     assert_eq!(error.kind(), io::ErrorKind::WriteZero);
-    assert!(sink.is_empty());
+    assert_eq!(sink.len(), 0);
     assert_eq!(&bytes[..12 * 16 + 8], &expected[..12 * 16 + 8]);
 
     bytes.fill(0xff);
