@@ -118,7 +118,15 @@ The [finite echo fixture](../../crates/chassis-runtime/examples/support/source_t
 
 For these **fixed** finite paths, add each aligned tail (including latency) to that branch's exclusive input end. Take the latest such end and subtract the common input end: `max(6 + 10, 10 + 5) − 10 = 6` drain frames. A has already processed four frames of silence. The global pass consumes 10 frames, drains 6 and trims the common 3-frame latency once, leaving 13 presentation frames. A's first echo coincides with B's direct sound at frame 8; A's last echo at frame 12 outlasts B. The calculation depends on known placement and unchanged tap settings. It is not a rule for subtracting elapsed time from arbitrary dynamic tail snapshots.
 
-`cargo test --release --locked -p chassis-runtime --example aligned_inputs` checks the full mix, overlap and tail-only crops against hand-placed impulses and separately drained inserts. Three schedules include single-frame calls and a block spanning A's end. A five-frame drain limit yields `Cutoff` after 12 written frames; cancellation during drain yields `Cancelled` after 9. The caller declines both incomplete results. This offline example allocates output storage; only the original fixed-delay streaming path has a callback heap probe.
+`cargo test --release --locked -p chassis-runtime --example aligned_inputs` checks the full mix, overlap and tail-only crops against hand-placed impulses and separately drained inserts. The [metered export checks](validation.md#metered-stereo-export) also cover empty selections, cancellation, cutoff and output failures.
+
+### Metered stereo export
+
+The caller selects frames in presentation coordinates. Pair `block.output` with the valid scratch indices `block.skip..block.frames`. Sum both channels once per selected frame and use those same values for the per-channel meters and interleaved little-endian f64 bytes. Trimming, silence used to drain the effects and padding used to finish the [inter-sample estimate](measurement.md#inter-sample-peak-estimate) have different meanings. Meter only selected output, including selected tails. Finish the estimator once at the selection boundary, so readings describe the exported signal with zero edges, not its surrounding context.
+
+`RenderReport::written` counts the full presentation prefix, not the selected frames or accepted bytes. Only publish readings after `Complete` and a successful sink flush. A write failure may leave part of a frame; a flush failure may leave every byte. The caller owns staging, disposal and retry. A successful flush alone does not imply atomic replacement or durable storage.
+
+Keep this offline policy local. The driver already supplies valid spans, latency trim and completion status; the caller chooses the crop, encoding and destination. The bounded scratch and heap checks do not make arbitrary `Write` implementations safe for a realtime callback.
 
 ### Stateful preview checkpoints
 

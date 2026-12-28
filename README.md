@@ -57,7 +57,7 @@ For a stateful stereo insert, run `cargo run --locked -p chassis-runtime --examp
 
 To run standalone DSP before a managed component, try `cargo run --locked -p chassis-runtime --example mixed_path`. The [example](crates/chassis-runtime/examples/mixed_path.rs) changes the compressor threshold during release and schedules a gain edit without giving the compressor a component schema. A [single ordered stream](crates/chassis-runtime/examples/support/mixed_steps.rs) can drive both processors inside one block. Its [parallel mix](crates/chassis-runtime/examples/support/delayed_mix.rs) aligns dry audio with a delayed wet branch and drains the final echo.
 
-For two independently placed sources, run `cargo run --locked -p chassis-runtime --example aligned_inputs`. The [example](crates/chassis-runtime/examples/aligned_inputs.rs) compares an offline mix, a streaming loop and a preview against the same expected samples.
+For two independently placed sources, run `cargo run --locked -p chassis-runtime --example aligned_inputs`. The [example](crates/chassis-runtime/examples/aligned_inputs.rs) compares an offline mix, a streaming loop and a preview against the same expected samples. Its [metered export](crates/chassis-runtime/examples/support/source_tails.rs) writes raw stereo PCM to a bounded in-memory sink and returns per-channel sample peak, RMS and estimated true peak only after a complete render and successful flush.
 
 For a [multi-block offline edit](examples/clap-conformance/dsp/examples/offline_edit.rs), restore a preset and render the same trim ramp with four different block schedules. The example checks every stereo sample and the final state without loading a plug-in:
 

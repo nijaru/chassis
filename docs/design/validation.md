@@ -448,6 +448,24 @@ Shape and threshold errors allowed retry. Invalid gain automation after a commit
 
 All-feature release DSP/runtime tests (362) and all-feature workspace tests (547) passed. Formatting and warning-denied all-target runtime Clippy passed on Rust 1.98.0 and stable.
 
+### Metered stereo export
+
+At `3774b1d` on macOS arm64, Rust 1.98.0:
+
+```sh
+cargo +1.98.0 run --release --locked -p chassis-runtime --example aligned_inputs
+cargo +1.98.0 test --release --locked -p chassis-runtime --example aligned_inputs
+cargo +1.98.0 test --release --locked -p chassis-runtime --all-features --example aligned_inputs
+```
+
+The [offline example](../../crates/chassis-runtime/examples/support/source_tails.rs) consumed ten frames, drained six and trimmed three. Four schedules (including single-frame, uneven and explicit zero-frame calls) each exported the full 13 frames, overlap [3,9), tail [10,13) and empty [13,13). All 16 byte streams matched separately rendered, placed and summed inserts checked against hand-placed samples. Channel readings matched whole-slice sample peak, RMS and completed true peak on each crop. The full right channel peaked at 0.5 before finalization and an estimated 0.645384 afterward.
+
+A five-frame drain limit left 12 frames. Cancelling after two drain frames left nine presentation frames, six in the requested [3,13) crop. A 200-byte destination accepted 12 stereo frames and half of the last one before `WriteZero`. A second writer accepted all 208 bytes but failed on flush. Each prefix matched the reference and no failure returned measurements. Fresh attempts used new activations, meters and storage.
+
+The [export loop](composition.md#metered-stereo-export) uses two eight-frame stereo f64 buffers, 128 bytes of PCM staging and fixed meter state. The thread-local probe observed no allocation or release inside `RenderPlan::run` with the bounded writers. Setup, teardown, flush, meter finalization and the whole-buffer reference are outside this probe. Input clips are resident. No codec, filesystem, durability or callback deadline was tested.
+
+At `97af2a3` the default and all-feature workspace suites passed (533/557), as did 65 release render, compensation and realtime allocation tests and 16 release meter tests. After refining the cancellation check, the release example passed with default and all features; formatting and warning-denied workspace Clippy passed on 1.98.0 and stable.
+
 ### Delayed mixed path
 
 At `3cd59eb`, macOS arm64, Rust 1.98.0, reran the [mixed example commands](#mixed-stereo-path) with `--test compensation` added to the regression command. Six example tests and 81 focused regressions passed. All-feature release DSP/runtime tests (365), all-feature workspace tests (550), formatting and warning-denied runtime Clippy passed; formatting and Clippy also passed on stable.

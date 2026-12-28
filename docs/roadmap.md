@@ -2,14 +2,14 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — measure completed exports
+## Active milestone — stream placed sources
 
-[Next](next-runtime-slice.md), demonstrate an application rendering and metering a delayed mix without keeping the full output in memory. The export and its measurements must cover exactly the same presentation frames. Reject partial results on cancellation, cutoff or error.
+The [metered export](design/validation.md#metered-stereo-export) writes a delayed mix with fixed scratch, but both clips are resident. [Next](next-runtime-slice.md), exercise bounded input from independently paced readers without confusing short reads with silence or a completed source.
 
 ### Foundation review
 
 - **Standalone use:** [isolated Cargo projects](design/validation.md#isolated-core-consumers) exercise DSP and runtime independently. Keep them separate. Further kernel optimization needs a measured workload.
-- **Application execution:** [aligned sources](design/composition.md#independent-source-tails) already cover trim, overlap and drain. The [completed stream check](design/measurement.md#completed-stream-check) measures a whole signal but does not test the render driver's valid output bounds. Connect those paths before introducing a graph or another rendering abstraction.
+- **Application execution:** [aligned sources](design/composition.md#independent-source-tails) already cover trim, overlap and drain. The [export example](design/composition.md#metered-stereo-export) uses driver-provided valid spans for both metering and output. Keep selection and publication policy with the application; no new sink abstraction or graph is needed.
 - **Deployment and presentation:** retain the format consumers and [independent presentation schedules](design/media-execution.md#independent-schedules) as regression checks. A display can skip observations; an export cannot skip samples. Neither a new adapter nor a live device is needed to test that distinction.
 - **Release readiness:** the [core stability gates](design/sdk-baseline.md#core-stability-gates) still require explicit compatibility and platform decisions. Successful headless examples do not qualify live deadlines or host sessions.
 
