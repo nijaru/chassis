@@ -14,7 +14,7 @@ For each frame, take the absolute mono input or the larger of the two stereo mag
 target = max(0, 20 log10(peak) − threshold_db) × (1 − 1/ratio)
 ```
 
-Silence targets zero. The knee is hard. A 4:1 ratio leaves 3 dB above threshold for a steady input 12 dB above it. A 1:1 ratio bypasses compression. Use attack when target reduction exceeds current reduction and release otherwise. A zero time reaches the target immediately; for a constant target the remaining distance in dB decays as `exp(−elapsed/time)`. Release to zero clears residual reduction below machine epsilon. Apply `10^(−reduction/20)` **after** updating, identically to both stereo samples. This preserves balance even when only one side triggers compression.
+Silence targets zero. The knee is hard. A 4:1 ratio leaves 3 dB above threshold for a steady input 12 dB above it. A 1:1 ratio targets zero even on loud input. Use attack when target reduction exceeds current reduction and release otherwise. A zero time reaches the target immediately; for a constant target the remaining distance in dB decays as `exp(−elapsed/time)`. Release to zero clears residual reduction below machine epsilon. Apply `10^(−reduction/20)` **after** updating, identically to both stereo samples. This preserves balance even when only one side triggers compression.
 
 [JUCE's compressor](https://docs.juce.com/master/classjuce_1_1dsp_1_1Compressor.html) exposes the same four controls. [FFmpeg's acompressor](https://ffmpeg.org/ffmpeg-filters.html#acompressor) also offers RMS detection and average linking. Here peak detection, maximum linking and dB smoothing are fixed; equal knob settings do not imply matching other processors. The implementation uses no external code or dependency.
 
@@ -28,15 +28,21 @@ Self-detection uses the same steps internally. Switch sources at frame boundarie
 
 ## Gain reduction
 
-`gain_reduction_db()` reads the nonnegative smoothed reduction from the most recent detector update, whether self-detected or externally keyed. After a block this is the last frame’s value, not a maximum. It starts at zero, stays zero at 1:1 and returns to zero on reset. Reading copies one scalar without advancing history. Empty blocks and threshold edits leave it unchanged. Clones initially agree and then evolve independently.
+`gain_reduction_db()` reads the nonnegative smoothed reduction from the most recent detector update, whether self-detected or externally keyed. After a block this is the last frame’s value, not a maximum. It starts at zero and returns to zero on reset. At 1:1 it can still show release from an earlier ratio. Reading copies one scalar without advancing history. Empty blocks, threshold edits and ratio edits leave it unchanged. Clones initially agree and then evolve independently.
 
 The reading describes the compressor before any wet/dry mix. It follows release through processed silence even though both output samples are zero. The [standalone example](../../crates/chassis-dsp/examples/linked_compressor.rs) checks the reading against nonzero audio, then follows it through silence.
 
 ## Threshold changes
 
-Call `set_threshold_db(db)` immediately before the affected detector step. For a block, split the slices at the edit and process the two parts with the same instance. The setter checks the same inclusive −120 to +24 dBFS range as construction, then writes one scalar. Invalid or non-finite edits return `CompressorError::Threshold` without changing settings or history. The last accepted edit before processing wins. Rate, ratio and time constants remain fixed.
+Call `set_threshold_db(db)` immediately before the affected detector step. For a block, split the slices at the edit and process the two parts with the same instance. The setter checks the same inclusive −120 to +24 dBFS range as construction, then writes one scalar. Invalid or non-finite edits return `CompressorError::Threshold` without changing settings or history. The last accepted edit before processing wins. Rate and time constants remain fixed.
 
-Changing threshold preserves the current reduction in dB. The next frame computes a new target and applies the usual attack or release before returning or applying the multiplier. There is no threshold interpolation or click-free guarantee: zero attack or release can make gain step. A unity ratio still bypasses compression. Clones carry their own settings and history; reset clears reduction but keeps the edited threshold. Reconstructing the compressor instead would discard the release from earlier peaks.
+Changing threshold preserves the current reduction in dB. The next frame computes a new target and applies the usual attack or release before returning or applying the multiplier. There is no threshold interpolation or click-free guarantee: zero attack or release can make gain step. Clones carry their own settings and history; reset clears reduction but keeps the edited threshold. Reconstructing the compressor instead would discard the release from earlier peaks.
+
+## Ratio changes
+
+Call `set_ratio(ratio)` before the next detector frame. Construction and edits accept finite ratios from 1 through 100 inclusive. Invalid edits return `CompressorError::Ratio` without changing the active ratio or detector history. Threshold and ratio edits can be made in either order before the frame. Each setter changes only its own setting. Reset clears the reduction but keeps both settings.
+
+Changing ratio preserves the current reduction. At 1:1 no input causes new compression, but existing reduction releases toward zero on each processed frame. Zero release reaches unity on the next frame. A fresh or fully released detector at 1:1 returns exactly unity. If the ratio changes again during release, attack or release starts from the [remaining reduction](validation.md#compressor-ratio-edits), not from silence or the value at the previous edit.
 
 ## Evidence
 
