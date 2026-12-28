@@ -116,6 +116,12 @@ Mismatched frames, excess parameter events and an invalid withheld value reached
 
 Rust 1.98.0 passed the five release suites (routing, native notes, MIDI, realtime allocation and automation: 85 default, 91 all features), workspace tests (564/591), warning-denied runtime rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on 1.98.0 and 1.101.0. All three [isolated consumers](#isolated-core-consumers) passed as regressions; they do not call the changed routing API.
 
+## Float step capacity
+
+At `380e537` on macOS arm64 with Rust 1.98.0, [render tests](../../crates/chassis-runtime/tests/render.rs) compared the setup maximum with exhaustive projections for all 243 five-frame timelines with zero, one or two sets per frame, for widths zero through six. A sparse borrowed timeline with 20,000 sets spaced in pairs every 100,000 frames needed two slots at width 100,000 and four at 100,001. Tests also covered the exclusive `usize::MAX` boundary and corrected short-buffer retries. Thread-local probes saw no heap activity in measured queries and projections.
+
+The [embedded insert](../../crates/chassis-runtime/examples/embedded_compressor.rs) checked three slots for four mix edits at a 64-frame ceiling. Both sample precisions matched standalone processing. Default and all-feature release builds each passed 36 checks across render, embedded compressor, aligned inputs and render doctests. Workspace tests passed (585 default, 625 all features), as did three isolated core consumer regressions, warning-denied runtime rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on 1.98.0 and 1.101.0. The setup scan is not callback deadline evidence.
+
 ## Bounded float step projection
 
 At `6b83a6b` on macOS arm64, [render tests](../../crates/chassis-runtime/tests/render.rs) checked decreasing positions, coincident sets, strict predecessor lookup, adjacent and repeated windows, empty input and positions near `usize::MAX`. Two slots for three points reported three required without writing. Exact and larger retries reproduced all three sets. An oversized frame range left scratch unchanged. Thread-local probes observed no heap activity during lookup, projection or rejection. This does not establish deadlines or a speedup over a forward cursor.

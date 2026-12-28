@@ -115,6 +115,14 @@ A point on the next block boundary belongs to that next block. For a crossing ra
 
 Reuse ordinary processing for input and silent drain. Report consumed input, presentation position and valid output frames separately, including on cancellation or cutoff. Buffer capacity and padding are not rendered duration. With the same history, source mapping, processing settings and events, a preview must match the corresponding crop of a latency-compensated full render. Trimming discards initial delayed frames from presentation; it does not shift input automation or add latency to the tail. No driver may infer rollback from unchanged output after a stage failure.
 
+### Float step capacity
+
+At setup, use `steps.max_events(max_frames)` to find the largest number of slots that [projection](#block-delivery) can require for **one parameter** in any block of up to that width. The block can start anywhere. Tied sets count separately. Zero width and empty timelines return zero. No representable half-open input range includes a point at `usize::MAX`, so it never counts.
+
+The query makes a linear pass over the ordered points using constant extra space. For each possible last point it drops earlier points whose distance is at least the block width. Each point enters and leaves the window at most once. No scan over empty frames or per-block query is necessary.
+
+The [embedded compressor](../../crates/chassis-runtime/examples/embedded_compressor.rs) checks three scratch slots and a four-event activation limit before processing. Its four mix edits cannot all land in one 64-frame block. A combined budget must also cover other streams admitted against that limit. Summing per-parameter maxima is conservative when their busiest blocks differ. The query does not validate values, coalesce sets or change admission rules. See [capacity checks](validation.md#float-step-capacity).
+
 ## Independent callers
 
 For mixed-rate sources, the caller maps [clip boundaries and edits](media-execution.md#mixed-rate-clip-boundaries), supplies converted PCM and accounts for converter delay once before applying processor timing. The runtime does not change sample rates.

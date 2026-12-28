@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — size float automation scratch before rendering
+## Active milestone — deliver a projected ramp as a slice
 
-The [embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) reserves one event per edit in the entire timeline. [Next task](next-runtime-slice.md): determine the maximum number of sets in any allowed block before activation, including coincident edits.
+The [range renderer](../crates/chassis-runtime/examples/support/range_render.rs) and [compressor ramp](../crates/chassis-runtime/examples/support/compressor_ramp.rs) each initialize dummy events and count writes to pass one projected ramp to the runtime. [Next task](next-runtime-slice.md): let callers borrow the zero, one or two projected events directly.
+
+## Completed — size float automation scratch before rendering
+
+[Float step capacity](design/composition.md#float-step-capacity) bounds scratch over arbitrary block alignments. [Exhaustive checks](design/validation.md#float-step-capacity) include ties and empty windows.
 
 ## Completed — process linked stereo slices directly
 
