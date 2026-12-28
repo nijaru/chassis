@@ -323,6 +323,30 @@ fn wildcard_voice_end_debt_survives_blocks_until_the_matching_retrigger_finishes
     plugin.deactivate(processor.stop_processing());
 }
 
+#[test]
+fn identified_completion_does_not_wait_for_an_unidentified_retrigger() {
+    let mut plugin = plugin();
+    let mut processor = activate(&mut plugin);
+    let mut events = EventBuffer::with_capacity(3);
+    let identified = target(0, 60, 42);
+    let no_id = Pckn::new(0_u16, 0_u16, 60_u16, Match::All);
+    events.push(&NoteOnEvent::new(0, identified, 1.0));
+    events.push(&NoteOffEvent::new(1, identified, 0.0));
+    events.push(&NoteOnEvent::new(3, no_id, 1.0));
+    let mut capture = Capture::new();
+    assert!(render_f64(&mut processor, &events.as_input(), &mut capture).0);
+    assert_eq!(capture.events.len(), 1);
+    assert_eq!(capture.events[0].as_raw().note_id, 42);
+
+    events.clear();
+    events.push(&NoteOffEvent::new(0, no_id, 0.0));
+    let mut capture = Capture::new();
+    assert!(render_f64(&mut processor, &events.as_input(), &mut capture).0);
+    assert_eq!(capture.events.len(), 1);
+    assert_eq!(capture.events[0].as_raw().note_id, -1);
+    plugin.deactivate(processor.stop_processing());
+}
+
 struct RawNotes<'a>(&'a [clap_sys::events::clap_event_note]);
 impl InputEventBuffer for RawNotes<'_> {
     fn len(&self) -> u32 {

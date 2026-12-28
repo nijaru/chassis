@@ -347,6 +347,22 @@ impl NoteAddress {
         }
     }
 
+    /// Whether this target covers every voice addressed by `other`.
+    ///
+    /// Each unspecified field in `self` is a wildcard. A specified field
+    /// requires the same explicit value in `other`. For example, a target
+    /// without a note ID covers an otherwise identical identified voice,
+    /// but the identified address does not cover the broader target.
+    #[must_use]
+    pub fn covers(self, other: Self) -> bool {
+        self.port.is_none_or(|port| other.port == Some(port))
+            && self.note_id.is_none_or(|id| other.note_id == Some(id))
+            && self
+                .channel
+                .is_none_or(|channel| other.channel == Some(channel))
+            && self.key.is_none_or(|key| other.key == Some(key))
+    }
+
     /// Return the activation-local event port when explicitly targeted.
     #[must_use]
     pub const fn port(self) -> Option<EventPortIndex> {
@@ -890,6 +906,51 @@ mod tests {
 
     fn velocity(value: f64) -> NormalizedValue {
         NormalizedValue::new(value).expect("test velocity is normalized")
+    }
+
+    #[test]
+    fn note_coverage_requires_every_specified_field_in_the_candidate() {
+        // Each bit selects one concrete field. Coverage is subset inclusion
+        // of the required fields, not just a nonempty intersection of voices.
+        let target = |mask: u8| {
+            NoteAddress::with_optional_port(
+                (mask & 1 != 0).then_some(EventPortIndex::new(0)),
+                (mask & 2 != 0).then_some(NoteId::new(42)),
+                (mask & 4 != 0).then(|| NoteChannel::new(1).unwrap()),
+                (mask & 8 != 0).then(|| NoteKey::new(60).unwrap()),
+            )
+        };
+        for required in 0..16 {
+            for present in 0..16 {
+                assert_eq!(
+                    target(required).covers(target(present)),
+                    required & present == required
+                );
+            }
+        }
+
+        let voice = address();
+        for other in [
+            NoteAddress {
+                port: Some(EventPortIndex::new(1)),
+                ..voice
+            },
+            NoteAddress {
+                note_id: Some(NoteId::new(43)),
+                ..voice
+            },
+            NoteAddress {
+                channel: NoteChannel::new(2),
+                ..voice
+            },
+            NoteAddress {
+                key: NoteKey::new(61),
+                ..voice
+            },
+        ] {
+            assert!(!voice.covers(other));
+            assert!(!other.covers(voice));
+        }
     }
 
     #[test]

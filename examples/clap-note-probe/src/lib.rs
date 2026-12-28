@@ -187,26 +187,15 @@ pub struct NoteProbeProcessor {
     voice: Option<Voice>,
 }
 
-fn matches(target: NoteAddress, voice: NoteAddress) -> bool {
-    target.port().is_none_or(|v| voice.port() == Some(v))
-        && target.channel().is_none_or(|v| voice.channel() == Some(v))
-        && target.key().is_none_or(|v| voice.key() == Some(v))
-        && target.note_id().is_none_or(|v| voice.note_id() == Some(v))
-}
-
 impl NoteProbeProcessor {
     fn end_voice(&mut self) -> Result<(), ProcessError> {
         if let Some(voice) = self.voice.take() {
             // Keep the broadest original tuple: a no-ID completion also
             // covers ended ID-specific voices at the same port/channel/key.
-            if self
-                .ended
-                .iter()
-                .any(|target| matches(*target, voice.address))
-            {
+            if self.ended.iter().any(|target| target.covers(voice.address)) {
                 return Ok(());
             }
-            self.ended.retain(|target| !matches(voice.address, *target));
+            self.ended.retain(|target| !voice.address.covers(*target));
             if self.ended.len() == self.ended.capacity() {
                 return Err(ProcessError::Message(
                     "Note probe voice-end capacity exceeded",
@@ -245,7 +234,7 @@ impl NoteProbeProcessor {
                 // CLAP requires expressions at the onset sample to affect all
                 // generated samples, including expressions preceding the onset.
                 for &(target, expression) in &self.boundary_expressions {
-                    if matches(target, address) {
+                    if target.covers(address) {
                         voice.expression(expression);
                     }
                 }
@@ -257,7 +246,7 @@ impl NoteProbeProcessor {
                 if self
                     .voice
                     .as_ref()
-                    .is_some_and(|voice| matches(address, voice.address))
+                    .is_some_and(|voice| address.covers(voice.address))
                 {
                     self.end_voice()?;
                 }
@@ -273,7 +262,7 @@ impl NoteProbeProcessor {
                 }
                 self.boundary_expressions.push((address, expression));
                 if let Some(voice) = &mut self.voice
-                    && matches(address, voice.address)
+                    && address.covers(voice.address)
                 {
                     voice.expression(expression);
                 }
@@ -293,7 +282,7 @@ impl NoteProbeProcessor {
             if self
                 .voice
                 .as_ref()
-                .is_some_and(|voice| matches(address, voice.address))
+                .is_some_and(|voice| address.covers(voice.address))
             {
                 self.ended[pending] = address;
                 pending += 1;
