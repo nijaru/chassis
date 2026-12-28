@@ -476,6 +476,14 @@ At `8c46aab` on macOS arm64, Rust 1.98.0, reran the [metered export commands](#m
 
 On 1.98.0, focused release example, render, compensation and realtime allocation checks passed (60 default, 66 all features), as did workspace tests (533/557). Formatting and warning-denied workspace Clippy passed on 1.98.0 and stable.
 
+### Bounded presentation selections
+
+At `35b3b45` on macOS arm64 with Rust 1.98.0, reran the [metered export commands](#metered-stereo-export). The [aligned example](../../crates/chassis-runtime/examples/support/source_tails.rs) checked all 105 valid half-open ranges of the 13-frame presentation, including 14 empty ranges, under four schedules. All 420 selections matched the reference bytes and per-channel sample peak, RMS and completed inter-sample peak. Reader positions matched each clip's overlap with the consumed input. Valid empty selections consumed nothing; reversed and out-of-bounds ranges failed before processing.
+
+The [reader fault check](../../crates/chassis-runtime/examples/support/pcm_inputs.rs) requested eight-frame blocks and failed B immediately after its second stereo frame. Selecting [1,2) consumed five timeline frames (four A, two B) with no drain and succeeded. Extending to [1,3) or making a full-project pass with crop [1,2) reached the error. Selecting [0,12) succeeded after five drain steps, whereas limiting the project drain to five returned an incomplete result. Drain cancellation, partial-frame writes and failed flushes withheld measurements in both modes.
+
+The bounded-writer heap probe saw no allocation or release in the render loop. The existing 16 project crops and generated 65,533-frame export still passed. Focused release example, render, compensation and realtime allocation tests passed (60 default, 66 all features), as did workspace tests (533/557). Formatting and warning-denied workspace Clippy passed on Rust 1.98.0 and stable. This checks [early stopping](composition.md#bounded-presentation-selections), not seek performance or random access.
+
 ### Delayed mixed path
 
 At `3cd59eb`, macOS arm64, Rust 1.98.0, reran the [mixed example commands](#mixed-stereo-path) with `--test compensation` added to the regression command. Six example tests and 81 focused regressions passed. All-feature release DSP/runtime tests (365), all-feature workspace tests (550), formatting and warning-denied runtime Clippy passed; formatting and Clippy also passed on stable.

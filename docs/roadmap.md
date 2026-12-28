@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — bounded selection rendering
+## Active milestone — finite-history selection starts
 
-The [streamed export](design/validation.md#streamed-placed-sources) uses fixed input and output storage, but a short crop still processes the full project. [Next](next-runtime-slice.md), stop a selection render once its last presentation frame is available. Preserve earlier history and keep complete-project export semantics intact.
+The [streamed export](design/validation.md#streamed-placed-sources) bounds storage and [selection mode](design/validation.md#bounded-presentation-selections) stops at the requested end. Late selections still replay from zero. [Next](next-runtime-slice.md), test whether seekable inputs can skip earlier work for paths with a known finite history. Keep origin replay for other processors.
 
 ### Foundation review
 

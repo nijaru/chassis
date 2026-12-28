@@ -1,10 +1,10 @@
-# Current task — stop after a requested presentation range
+# Current task — bound preroll for known finite echo paths
 
-[Milestone](roadmap.md#active-milestone--bounded-selection-rendering) · [Block delivery](design/composition.md#block-delivery) · [Streamed sources](design/validation.md#streamed-placed-sources)
+[Milestone](roadmap.md#active-milestone--finite-history-selection-starts) · [Selection contract](design/composition.md#bounded-presentation-selections) · [Prior checks](design/validation.md#bounded-presentation-selections)
 
-The metered export can crop its output but still reads and processes the full source. Demonstrate a distinct selection-only operation for these fixed-latency paths. Preserve the existing complete-project export and its failure rules.
+For a short selection late in the generated stream, avoid replaying the entire prefix when the caller can prove an exact history bound. Keep the existing sequential-reader and full-project paths.
 
-1. Replay from the common origin for history, then stop at the exact processing boundary needed for the requested presentation end. Keep input, trim and drain counts distinct. Do not read later blocks just to fill a partition. Handle empty ranges and requests beyond the known presentation end explicitly.
-2. Compare bytes and per-channel measurements with crops of the full reference. Test early selections, overlap and tail-only ranges under uneven schedules. Use reader positions and an injected failure just past the required input to prove that a short selection avoids unrelated work.
-3. Require every requested frame and a successful flush before publishing a selection. Preserve cancellation, read errors, sink failures and bounded storage. A completed selection must not masquerade as a completed full drain.
-4. Start with caller-owned scheduling. Record any duplicated timing logic or missing driver capability before proposing an SDK contract change. Leave random access, checkpointing, codecs and changing latency outside this step.
+1. Use the fixed delays, compensation and echo taps in the aligned example to identify the earliest contributing source frame. Do not infer a general history bound from reported latency or tail. Retain origin replay for unknown histories.
+2. Start fresh processors and position seekable PCM sources at the necessary clip-relative offsets. Keep presentation positions absolute across preroll, trim and silent drain. Reuse the existing early stop, metering and publication rules.
+3. Compare selected audio and readings with origin replay, including the first possible echo, late overlap and tail-only crops. Verify actual read and processing counts on a long input. Demonstrate a case where one frame less history changes the output. Reject failed seeks and incomplete reads without publishing measurements.
+4. Record the evidence and any duplicated timing logic before proposing a shared helper. No codec, general checkpoint protocol, new SDK interface or live device is needed.

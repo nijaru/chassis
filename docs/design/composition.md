@@ -126,9 +126,17 @@ The [offline export](../../crates/chassis-runtime/examples/support/source_tails.
 
 The caller selects frames in presentation coordinates. Pair `block.output` with the valid scratch indices `block.skip..block.frames`. Sum both channels once per selected frame and use those same values for the per-channel meters and interleaved little-endian f64 bytes. Trimming, silence used to drain the effects and padding used to finish the [inter-sample estimate](measurement.md#inter-sample-peak-estimate) have different meanings. Meter only selected output, including selected tails. Finish the estimator once at the selection boundary, so readings describe the exported signal with zero edges, not its surrounding context.
 
-`RenderReport::written` counts the full presentation prefix, not the selected frames or accepted bytes. Only publish readings after `Complete` and a successful sink flush. A write failure may leave part of a frame; a flush failure may leave every byte. The caller owns staging, disposal and retry. A successful flush alone does not imply atomic replacement or durable storage.
+`RenderReport::written` counts the full presentation prefix, not the selected frames or accepted bytes. In project mode, only publish readings after `Complete` and a successful sink flush. A write failure may leave part of a frame; a flush failure may leave every byte. The caller owns staging, disposal and retry. A successful flush alone does not imply atomic replacement or durable storage.
 
-Keep this offline policy local. The driver already supplies valid spans, latency trim and completion status; the caller chooses the crop, encoding and destination. The [bounded reader and writer checks](validation.md#streamed-placed-sources) do not make arbitrary I/O safe for a realtime callback. Selection currently filters the output only: the entire input and finite drain still run.
+Keep this offline policy local. The driver already supplies valid spans, latency trim and completion status; the caller chooses the crop, encoding and destination. The [bounded reader and writer checks](validation.md#streamed-placed-sources) do not make arbitrary I/O safe for a realtime callback. Project mode filters the output only: the entire input and finite drain still run.
+
+### Bounded presentation selections
+
+For the same two fixed echo paths, a separate caller request exports exactly [start, end). Reject reversed ranges and ends beyond the known presentation length before reading. A valid empty selection processes nothing and still requires a successful flush. Otherwise replay from zero to preserve history. With common latency L and input length N, stop after end + L steps: consume min(N, end + L) input frames, then drain max(0, end + L − N) silent frames. Bound the driver’s source interval and drain limit, not the reader’s preferred chunk size. Clip ends used to compute the remaining echo bound cannot extend past the input actually supplied.
+
+An intentional stop can yield `RenderStatus::Cutoff`. Accept it only for selection mode when consumed input, silent drain and selected frame count all match the request. Reject cancellation, processing errors and I/O failures. Flush before returning a selection result, which reports input and drain counts without claiming project completion. The same drain limit in project mode can be an incomplete export.
+
+The [range checks](validation.md#bounded-presentation-selections) reuse the driver's partition clipping, trim and output spans. Only the fixed-path horizon and the decision to stop early belong to this caller. No second scheduling loop or public driver change was necessary. This does not establish a history bound for arbitrary processors.
 
 ### Stateful preview checkpoints
 
