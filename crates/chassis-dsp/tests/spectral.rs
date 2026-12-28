@@ -5,7 +5,7 @@
 mod heap;
 
 use chassis_dsp::spectral::{
-    Analyzer, ChannelAnalyzer, Complex64, Spectrum, Transform, WindowTiming,
+    Analyzer, ChannelAnalyzer, Complex64, Preview, Spectrum, Transform, WindowTiming,
 };
 
 #[test]
@@ -33,10 +33,89 @@ fn window_support_and_edit_positions_include_partial_and_final_hops() {
         for (j, t) in frames.into_iter().enumerate() {
             let center = j as u64 * 4;
             assert_eq!(t.center(), center);
+            assert_eq!(t.frame_index(), j as u64);
             assert_eq!(t.window(), i128::from(center) - 4..i128::from(center) + 4);
             assert_eq!(t.input(), center.saturating_sub(4)..len.min(center + 4));
             assert_eq!(t.requires_finish(), center + 4 > len);
         }
+    }
+}
+
+#[test]
+fn preview_bounds_use_the_prepared_grid_without_disturbing_history() {
+    let mut plan = Transform::new(8).unwrap();
+    let probe = heap::HeapProbe::start();
+    plan.push(
+        &[1., 2., 3.],
+        |_, _| panic!("early frame"),
+        |_| panic!("early hop"),
+    );
+    for (selection, input, crop, first_frame) in [
+        (0..0, 0..0, 0..0, 0),
+        (0..1, 0..8, 0..1, 0),
+        (7..9, 0..16, 7..9, 0),
+        (8..12, 4..16, 4..8, 1),
+        (12..13, 8..19, 4..5, 2),
+        (18..19, 12..19, 6..7, 3),
+        (19..19, 19..19, 0..0, 4),
+    ] {
+        assert_eq!(
+            plan.preview(selection, 19),
+            Some(Preview {
+                input,
+                crop,
+                first_frame
+            })
+        );
+    }
+    assert!(plan.preview(0..0, 0).unwrap().input.is_empty());
+    assert!(plan.preview(20..20, 19).is_none());
+    assert!(plan.preview(0..20, 19).is_none());
+    assert!(
+        plan.preview(std::ops::Range { start: 2, end: 1 }, 19)
+            .is_none()
+    );
+    let mut frames = [0, 4].into_iter();
+    let mut output = [0.; 3];
+    plan.finish(
+        |t, _| assert_eq!(frames.next(), Some(t.center())),
+        |hop| output.copy_from_slice(hop),
+    );
+    assert!(frames.next().is_none());
+    for (actual, expected) in output.into_iter().zip([1., 2., 3.]) {
+        assert!((actual - expected).abs() < 1e-12);
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn preview_near_the_position_limit_uses_a_local_clock() {
+    let end = usize::MAX;
+    for hop in [1, 4, 32_768] {
+        let mut plan = Transform::new(2 * hop).unwrap();
+        let probe = heap::HeapProbe::start();
+        let tail = plan.preview(end - 1..end, end).unwrap();
+        assert_eq!(tail.input.end, end);
+        assert_eq!(tail.input.start % hop, 0);
+        assert_eq!(tail.crop, tail.input.len() - 1..tail.input.len());
+        assert!(tail.input.len() <= 2 * hop);
+        assert_eq!(tail.first_frame, (end.div_ceil(hop) - 2) as u64);
+        #[cfg(target_pointer_width = "64")]
+        {
+            let limit = (end / hop - 1) * hop;
+            assert!(plan.preview(0..limit, limit).is_some());
+            assert!(plan.preview(0..limit + 1, limit + 1).is_none());
+        }
+        if hop == 1 {
+            let mut absolute = [end as u64 - 2, end as u64 - 1, end as u64].into_iter();
+            let mut edit = |time: WindowTiming, _: &mut [Complex64]| {
+                assert_eq!(absolute.next(), Some(tail.first_frame + time.frame_index()));
+            };
+            plan.push(&[0.5, 1.], &mut edit, |_| {});
+            plan.finish(edit, |_| {});
+            assert!(absolute.next().is_none());
+        }
+        probe.assert_empty();
     }
 }
 

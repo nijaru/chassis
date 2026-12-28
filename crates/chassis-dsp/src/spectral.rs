@@ -23,7 +23,7 @@
 //! assert_eq!(output.len(), input.len());
 //! ```
 
-use std::{convert::Infallible, f64::consts::PI, sync::Arc};
+use std::{convert::Infallible, f64::consts::PI, ops::Range, sync::Arc};
 
 pub use rustfft::num_complex::Complex64;
 use rustfft::{Fft, FftPlanner};
@@ -42,6 +42,12 @@ impl WindowTiming {
     #[must_use]
     pub const fn center(self) -> u64 {
         self.center
+    }
+
+    /// Zero-based frame number since the start of this stream, including padding.
+    #[must_use]
+    pub const fn frame_index(self) -> u64 {
+        self.center / self.hop as u64
     }
 
     /// Half-open logical window including zero padding.
@@ -452,6 +458,17 @@ impl History {
     }
 }
 
+/// Source and output coordinates for a frame-local [`Transform::preview`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preview {
+    /// Absolute sample range to feed to a fresh or reset transform.
+    pub input: Range<usize>,
+    /// Sample range to keep in the reconstructed output, relative to `input.start`.
+    pub crop: Range<usize>,
+    /// Add this to [`WindowTiming::frame_index`] to recover the source frame number.
+    pub first_frame: u64,
+}
+
 /// Analysis plus synthesis for one mono stream. Each edit sees the same bins
 /// as [`Spectrum::bins`]. Imaginary DC and Nyquist edits are discarded.
 pub struct Transform {
@@ -480,6 +497,54 @@ impl Transform {
         Some(Self {
             analysis,
             synthesis,
+        })
+    }
+
+    /// Plan a half-open sample selection on this transform's grid without
+    /// changing its history. An empty selection needs no input. Otherwise read
+    /// at most one extra hop on each side of the intersected output hops.
+    ///
+    /// Start a clean stream, feed exactly [`Preview::input`], finish it and keep
+    /// [`Preview::crop`]. Edits must depend only on each spectrum and its source
+    /// coordinates, not on previous edits or the preview's artificial edges.
+    /// Stateful edits or upstream filters may require additional replay.
+    ///
+    /// Returns `None` for reversed or out-of-source ranges, or if finishing the
+    /// local stream would overflow the `u64` hop clock.
+    ///
+    /// ```
+    /// use chassis_dsp::spectral::Transform;
+    /// let transform = Transform::new(64).unwrap();
+    /// let preview = transform.preview(391..478, 1031).unwrap();
+    /// assert_eq!(preview.input, 352..512);
+    /// assert_eq!(preview.first_frame, 11);
+    /// assert_eq!(preview.crop, 39..126);
+    /// ```
+    #[must_use]
+    pub fn preview(&self, selection: Range<usize>, source_len: usize) -> Option<Preview> {
+        if selection.start > selection.end || selection.end > source_len {
+            return None;
+        }
+        let hop = self.synthesis.overlap.len();
+        let input = if selection.is_empty() {
+            selection.clone()
+        } else {
+            // Output hop k combines frames k and k+1, spanning hops k-1..=k+1.
+            let start = (selection.start / hop).saturating_sub(1) * hop;
+            let end = selection
+                .end
+                .div_ceil(hop)
+                .saturating_add(1)
+                .saturating_mul(hop);
+            start..end.min(source_len)
+        };
+        // Even the final padded frame advances the local clock by one hop.
+        let hops = input.len().div_ceil(hop) as u64;
+        hops.checked_add(1)?.checked_mul(hop as u64)?;
+        Some(Preview {
+            first_frame: (input.start / hop) as u64,
+            crop: selection.start - input.start..selection.end - input.start,
+            input,
         })
     }
 

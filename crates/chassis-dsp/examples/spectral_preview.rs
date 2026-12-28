@@ -7,27 +7,13 @@ use std::ops::Range;
 const SIZE: usize = 64;
 const HOP: usize = SIZE / 2;
 
-// Output hop k combines frames k and k+1. Their combined input spans hops
-// k-1 through k+1. Only true source boundaries may truncate those reads.
-fn context(selection: &Range<usize>, length: usize) -> Range<usize> {
-    assert!(selection.start <= selection.end && selection.end <= length);
-    if selection.is_empty() {
-        return selection.clone();
-    }
-    let first = selection.start / HOP;
-    let last = (selection.end - 1) / HOP;
-    let start = first.saturating_sub(1) * HOP;
-    let end = (last + 2).saturating_mul(HOP).min(length);
-    start..end
-}
-
-fn render(plan: &mut Transform, input: &[f64], first_frame: usize, chunk: usize) -> Vec<f64> {
+fn render(plan: &mut Transform, input: &[f64], first_frame: u64, chunk: usize) -> Vec<f64> {
     let mut output = Vec::with_capacity(input.len());
     let mut collect = |samples: &[f64]| output.extend_from_slice(samples);
     let mut attenuate = |timing: WindowTiming, bins: &mut [Complex64]| {
-        let frame = first_frame + usize::try_from(timing.center()).unwrap() / HOP;
+        let frame = first_frame + timing.frame_index();
         // The gain depends only on absolute frame identity, not earlier edits.
-        let gain = [0.1, 0.35, 0.7, 0.2, 0.55][frame % 5];
+        let gain = [0.1, 0.35, 0.7, 0.2, 0.55][usize::try_from(frame % 5).unwrap()];
         for bin in &mut bins[2..=8] {
             *bin *= gain;
         }
@@ -46,13 +32,9 @@ fn preview(
     selection: &Range<usize>,
     chunk: usize,
 ) -> Vec<f64> {
-    let span = context(selection, source.len());
-    if span.is_empty() {
-        return Vec::new();
-    }
-    let start = selection.start - span.start;
-    let audio = render(plan, &source[span.clone()], span.start / HOP, chunk);
-    audio[start..start + selection.len()].to_vec()
+    let preview = plan.preview(selection.clone(), source.len()).unwrap();
+    let audio = render(plan, &source[preview.input], preview.first_frame, chunk);
+    audio[preview.crop].to_vec()
 }
 
 fn verify() {
@@ -85,10 +67,9 @@ fn verify() {
     let expected = &full[selection.clone()];
     let cold = render(&mut plan, &source[selection.clone()], 0, 17);
     assert_ne!(cold, expected);
-    let span = context(&selection, source.len());
-    let renumbered = render(&mut plan, &source[span.clone()], 0, 17);
-    let offset = selection.start - span.start;
-    assert_ne!(&renumbered[offset..offset + selection.len()], expected);
+    let original = plan.preview(selection.clone(), source.len()).unwrap();
+    let renumbered = render(&mut plan, &source[original.input.clone()], 0, 17);
+    assert_ne!(&renumbered[original.crop.clone()], expected);
     for index in [selection.start - 1, selection.end] {
         let mut missing = source.clone();
         missing[index] = 0.;
@@ -98,7 +79,13 @@ fn verify() {
     // absolute frame offset. The number of samples fed to the FFT stays fixed.
     for shift in [0, 10_000 * HOP, 1_000_000 * HOP] {
         let moved = selection.start + shift..selection.end + shift;
-        assert_eq!(context(&moved, source.len() + shift).len(), span.len());
+        let shifted = plan.preview(moved, source.len() + shift).unwrap();
+        assert_eq!(shifted.input.len(), original.input.len());
+        assert_eq!(shifted.crop, original.crop);
+        assert_eq!(
+            shifted.first_frame,
+            original.first_frame + (shift / HOP) as u64
+        );
     }
 }
 
