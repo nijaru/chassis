@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — wildcard note targeting
+## Active milestone — fallible spectral analysis
 
-The [instrument probe](../examples/clap-note-probe/src/lib.rs) compares four address fields for expression, termination and deferred completion. [Next task](next-runtime-slice.md): make the direction of wildcard matching explicit without moving voice management into the runtime.
+An offline feature writer can fill its destination partway through a block. Unlike [synthesis](design/spectral.md#fallible-output), the analyzers cannot stop at the first rejected frame. [Next task](next-runtime-slice.md): let callers propagate visitor errors without abandoning other channels.
+
+## Completed — wildcard note targeting
+
+[`NoteAddress::covers`](design/events-transport.md#semantic-note-events) distinguishes a broad target from a specific voice. [Retrigger checks](design/validation.md#wildcard-note-targeting) cover both directions and the packaged instrument.
 
 ## Completed — semantic note port edits
 

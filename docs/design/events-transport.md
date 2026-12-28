@@ -92,7 +92,9 @@ NoteAddress
 └── optional key
 ```
 
-Wildcard/unspecified targeting must use typed semantics rather than raw sentinel integers in product code.
+Use [`target.covers(candidate)`](../../crates/chassis-runtime/src/events.rs) for directional wildcard matching. Each specified port, note ID, channel and key on the target requires the same explicit value on the candidate. Unspecified target fields impose no constraint. A target without an ID covers a voice with ID 42 at the same port, channel and key. The reverse is false. Two targets can overlap without either covering the other.
+
+The [instrument probe](../../examples/clap-note-probe/src/lib.rs) uses coverage for expression, release and pending voice completions. A broad completion waits while it would end a matching retrigger. A completion for ID 42 need not wait for a retrigger without an ID. [Both cases are tested](validation.md#wildcard-note-targeting). Source legality, voice allocation and feedback timing remain caller decisions.
 
 Use [`event.with_port(destination)`](../../crates/chassis-runtime/src/events.rs) to forward a semantic note to a concrete port. It replaces the port even when the source port is unspecified. Offset, operation, velocity or expression, note ID, channel and key remain unchanged, including unspecified fields. The edit does not check the schema or select a route. For output, ordinary notes need a compatible output port, but `End` reports completion on the original input port. [Direction checks](validation.md#semantic-note-port-edits) still apply after an edit.
 

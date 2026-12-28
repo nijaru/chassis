@@ -68,6 +68,14 @@ At `7932723` on macOS arm64 with Rust 1.98.0, `cargo test --release --locked -p 
 
 Workspace tests passed (551 default, 575 all features), as did formatting and warning-denied workspace Clippy on 1.98.0 and stable. These checks qualify timing only, not resampling or synchronization.
 
+## Wildcard note targeting
+
+At `9821465` on macOS arm64, [runtime tests](../../crates/chassis-runtime/src/events.rs) checked all 256 pairs of field-presence masks for port, ID, channel and key with matching concrete values, then one conflict per field in both directions. The [exported instrument](../../crates/chassis-clap/tests/exported_notes.rs) deferred an unnumbered completion across blocks while ID 42 was active. In the reverse case it reported ID 42 immediately and the unnumbered completion only after release. The same suite covered expression before onset, mixed ordering, callback heap activity and rejected feedback.
+
+Rust 1.98.0 passed focused release tests (159 default, 167 all features, including ten exported note checks each), workspace tests (567/594), warning-denied runtime rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on 1.98.0 and 1.101.0. The three isolated core consumers passed as regressions.
+
+The [pinned validator](../../.github/workflows/clap-conformance.yml) was rebuilt with the repository patches and passed its three tests. The rebuilt note package passed 37 checks with seven skipped, no failures or warnings, and bounded fuzz (`-j2 -d5s`). This result covers that package, not a live host or callback deadline.
+
 ## Semantic note port edits
 
 At `159bbe2` on macOS arm64, [event tests](../../crates/chassis-runtime/src/events.rs) compared all five note operations against independently constructed events at the same offset, with concrete and wildcard addresses. The [routed instrument](../../crates/chassis-runtime/tests/routing.rs) forwarded onset, expression and release to its output and returned `End` at the release offset on its input. The [output checks](../../crates/chassis-runtime/tests/native_notes.rs) rejected `End` retargeted to an output. Thread-local probes observed no allocation or release during routed processing and [mixed event echo](../../crates/chassis-runtime/tests/realtime_alloc.rs).

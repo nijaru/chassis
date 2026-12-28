@@ -1,9 +1,9 @@
-# Current task — match wildcard note targets to voices
+# Current task — stop spectral analysis on a visitor error
 
-[Milestone](roadmap.md#active-milestone--wildcard-note-targeting) · [Semantic notes](design/events-transport.md#semantic-note-events) · [Expression](design/events-transport.md#note-expression)
+[Milestone](roadmap.md#active-milestone--fallible-spectral-analysis) · [Spectral design](design/spectral.md) · [Fallible output](design/spectral.md#fallible-output)
 
-The [instrument probe](../examples/clap-note-probe/src/lib.rs) uses a local four-field predicate for both voice targeting and deciding whether one pending completion covers another. A missing ID on a target covers an identified voice; the reverse does not hold. Equality and symmetric overlap cannot replace this operation.
+The [offline feature history](../crates/chassis-dsp/examples/audio_visual.rs) collects every completed window. A bounded destination or fallible writer cannot currently stop [Analyzer or ChannelAnalyzer](../crates/chassis-dsp/src/spectral.rs) at the first rejected window. Recording an error in the closure still computes the rest of the block. Live latest-value selection is a different policy and must keep advancing audio.
 
-1. Trace each comparison, including deferred completions across retriggers. Define a directional operation on [NoteAddress](../crates/chassis-runtime/src/events.rs) if the same semantics apply. Keep source legality, voice selection, expression timing and completion policy outside the operation.
-2. Check concrete, wildcard and conflicting port, channel, key and ID combinations in both directions. Migrate the probe without changing its bounded storage or feedback policy. Verify the [exported note checks](../crates/chassis-clap/tests/exported_notes.rs), including expressions preceding onset, no-ID completions and retriggers.
-3. Run focused release and workspace gates. If the probe changes, rebuild and qualify its package with the pinned validator and bounded fuzz per the CLAP workflow. Record runtime and format evidence separately.
+1. Trace the shared history and transform failure paths. Give mono and sequential multichannel analysis a fallible visitor without adding storage or duplicating framing. Preserve existing infallible calls and keep the failure local to the affected history.
+2. Exercise a bounded feature destination and inject failures during normal input, partial finalization and trailing overlap. Check error identity, no later visits, clean reuse at zero, unaffected interleaved channels, heap activity, and successful timing and bin equivalence across partitions. Specify caller side effects and replay limits.
+3. Run release [spectral checks](../crates/chassis-dsp/tests/spectral.rs) with portable and SIMD features, doctests, relevant example and benchmark correctness checks, then workspace gates. Update contracts and evidence without making timing claims.
