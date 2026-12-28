@@ -1,9 +1,9 @@
-# Current task — stop spectral analysis on a visitor error
+# Current task — plan bounded spectral previews on the original grid
 
-[Milestone](roadmap.md#active-milestone--fallible-spectral-analysis) · [Spectral design](design/spectral.md) · [Fallible output](design/spectral.md#fallible-output)
+[Milestone](roadmap.md#active-milestone--bounded-spectral-previews) · [Bounded previews](design/spectral.md#bounded-previews) · [Window positions](design/spectral.md#window-positions)
 
-The [offline feature history](../crates/chassis-dsp/examples/audio_visual.rs) collects every completed window. A bounded destination or fallible writer cannot currently stop [Analyzer or ChannelAnalyzer](../crates/chassis-dsp/src/spectral.rs) at the first rejected window. Recording an error in the closure still computes the rest of the block. Live latest-value selection is a different policy and must keep advancing audio.
+The [preview example](../crates/chassis-dsp/examples/spectral_preview.rs) duplicates the transform’s hop size and calculates the input range, frame origin and local crop separately. Restarting the frame count or omitting either neighboring transient changes the result.
 
-1. Trace the shared history and transform failure paths. Give mono and sequential multichannel analysis a fallible visitor without adding storage or duplicating framing. Preserve existing infallible calls and keep the failure local to the affected history.
-2. Exercise a bounded feature destination and inject failures during normal input, partial finalization and trailing overlap. Check error identity, no later visits, clean reuse at zero, unaffected interleaved channels, heap activity, and successful timing and bin equivalence across partitions. Specify caller side effects and replay limits.
-3. Run release [spectral checks](../crates/chassis-dsp/tests/spectral.rs) with portable and SIMD features, doctests, relevant example and benchmark correctness checks, then workspace gates. Update contracts and evidence without making timing claims.
+1. Add a small checked planning operation to [standalone spectral DSP](../crates/chassis-dsp/src/spectral.rs) for frame-local edits. Derive the grid from the prepared transform, keep planning independent of mutable history, and let callers own input, output and edit policy. Do not imply that a stateful edit can skip replay.
+2. Reject reversed and out-of-source ranges. Cover empty selections, both edges, partial hops, FFT size two, and arithmetic near the frame-index limit. Check bounded work and storage without allocating a long source.
+3. Migrate the example and retain its independent full-render comparisons, negative controls and short-source coverage. Verify portable and SIMD release tests, examples, doctests and benchmark correctness checks, then workspace gates. Record the contract and limits.

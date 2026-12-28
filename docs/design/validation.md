@@ -68,6 +68,12 @@ At `7932723` on macOS arm64 with Rust 1.98.0, `cargo test --release --locked -p 
 
 Workspace tests passed (551 default, 575 all features), as did formatting and warning-denied workspace Clippy on 1.98.0 and stable. These checks qualify timing only, not resampling or synchronization.
 
+## Fallible spectral analysis
+
+At `bdb29b1` on macOS arm64 with Rust 1.98.0, the [spectral tests](../../crates/chassis-dsp/tests/spectral.rs) filled a bounded feature destination at each of six windows for 19 samples and an eight-point FFT. Four windows completed during input; finalization supplied a partial hop and the trailing overlap. Both analyzers returned the same borrowed error, made no later visits and immediately accepted silence from center zero. A second channel with six samples already supplied retained its complete hop and partial input. Its window timings and complex bin bits matched independent analysis. Successful visits also matched across four input partitions. Thread-local probes observed no allocation or release during the measured visits, rejection and reuse.
+
+Both `spectral` and `spectral-simd` passed 11 release spectral tests, three example tests, four spectral doctests and eight [benchmark preflights](../../crates/chassis-dsp/benches/spectral.rs) each. No timing comparison was run. Workspace tests passed (567 default, 597 all features), along with warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on 1.98.0 and 1.101.0. The three isolated core consumers passed as default-feature regressions.
+
 ## Wildcard note targeting
 
 At `9821465` on macOS arm64, [runtime tests](../../crates/chassis-runtime/src/events.rs) checked all 256 pairs of field-presence masks for port, ID, channel and key with matching concrete values, then one conflict per field in both directions. The [exported instrument](../../crates/chassis-clap/tests/exported_notes.rs) deferred an unnumbered completion across blocks while ID 42 was active. In the reverse case it reported ID 42 immediately and the unnumbered completion only after release. The same suite covered expression before onset, mixed ordering, callback heap activity and rejected feedback.

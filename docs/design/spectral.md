@@ -12,6 +12,14 @@ Choose a power-of-two length `N` from 2 through 65,536 and let `H = N/2`. Frame 
 
 `push` accepts arbitrary partitions. Call `finish` with the same visitor or edit to include a partial hop and the final overlap. It then resets the plan. `reset` alone abandons pending work. A zero-padded selection is not a preview of a larger transform: cropping the latter requires the same frame grid and surrounding signal.
 
+## Fallible analysis
+
+Use [`Analyzer::try_push(input, visit)` and `try_finish(visit)`](../../crates/chassis-dsp/src/spectral.rs) when the visitor returns `Result<(), E>`. For `ChannelAnalyzer`, pass the channel index first. For example, a feature writer can reject the first frame that does not fit its destination instead of computing the rest of the block. The ordinary `push` and `finish` calls use the same framing with an infallible visitor.
+
+The first error stops analysis immediately and returns the visitor’s error. The analyzer clears that channel’s history in work proportional to the FFT size. The next input starts at sample zero. Successful finalization also resets that channel. [Other channels](validation.md#fallible-spectral-analysis) keep their histories, including pending partial hops. A failed call does not roll back visitor writes or supply a resume offset. To reproduce a selection, restore caller state and replay from the appropriate origin. Reset or discard the stream after an unwind.
+
+For a live display that may skip updates, keep consuming audio and replace stale measurements as in [audio_visual](../../crates/chassis-dsp/examples/audio_visual.rs). Returning an error abandons the stream, not just one update.
+
 ## Fallible output
 
 Use `Transform::try_push(input, edit, output)` and `try_finish(edit, output)` when the sink returns `Result<(), E>`. The edit remains infallible. Successful delivery has the same timing, hop sizes and samples as `push` and `finish`. Both interfaces use the same history and synthesis path.

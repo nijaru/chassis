@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — fallible spectral analysis
+## Active milestone — bounded spectral previews
 
-An offline feature writer can fill its destination partway through a block. Unlike [synthesis](design/spectral.md#fallible-output), the analyzers cannot stop at the first rejected frame. [Next task](next-runtime-slice.md): let callers propagate visitor errors without abandoning other channels.
+The [preview caller](../crates/chassis-dsp/examples/spectral_preview.rs) calculates neighboring input hops, absolute frame numbers and crop offsets by hand. [Next task](next-runtime-slice.md): expose these calculations for frame-local edits on an existing transform’s grid.
+
+## Completed — fallible spectral analysis
+
+[Fallible visitors](design/spectral.md#fallible-analysis) stop mono or serial multichannel analysis at the first error. [Bounded feature storage checks](design/validation.md#fallible-spectral-analysis) cover finalization, reuse and isolation of the other channel.
 
 ## Completed — wildcard note targeting
 
