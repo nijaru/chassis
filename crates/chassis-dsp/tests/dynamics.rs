@@ -235,6 +235,85 @@ fn mono_partitions_preserve_release_through_silence() {
 }
 
 #[test]
+fn external_keys_share_history_across_silence_edits_and_self_detection() {
+    let mut c = Compressor::new(48_000., -20., 2., 0., 10.).unwrap();
+    let mut bypass = Compressor::new(48_000., -120., 1., 5., 10.).unwrap();
+    let probe = HeapProbe::start();
+    // No program audio yet. A negative mono key still primes the detector.
+    close(c.next_gain(-1.), 10_f64.powf(-0.5));
+    close(c.gain_reduction_db(), 10.);
+    c.set_threshold_db(-30.).unwrap();
+    close(c.gain_reduction_db(), 10.);
+    // Switching to a right-only key uses the edited threshold immediately.
+    let gain = c.next_stereo_gain([0., -1.]);
+    close(c.gain_reduction_db(), 15.);
+    let program = [2., -0.5];
+    for sample in program {
+        close(sample * gain, sample * 10_f64.powf(-0.75));
+    }
+    for i in 1..=240 {
+        let reduction = 15. * (-f64::from(i) / 480.).exp();
+        let gain = c.next_gain(0.);
+        close(c.gain_reduction_db(), reduction);
+        close(program[0] * gain, 2. * 10_f64.powf(-reduction / 20.));
+    }
+    // Self-detection resumes release rather than starting a new envelope.
+    let reduction = 15. * (-241_f64 / 480.).exp();
+    close(c.process_sample(0.01), 0.01 * 10_f64.powf(-reduction / 20.));
+    close(c.gain_reduction_db(), reduction);
+    close(
+        c.next_stereo_gain([0., 0.]),
+        10_f64.powf(-15. * (-242_f64 / 480.).exp() / 20.),
+    );
+    c.reset();
+    close(c.next_gain(0.), 1.);
+    close(c.next_stereo_gain([-1., 0.]), 10_f64.powf(-0.75));
+    assert_eq!(bypass.next_gain(-1.).to_bits(), 1_f64.to_bits());
+    assert_eq!(
+        bypass.next_stereo_gain([0., f64::MAX]).to_bits(),
+        1_f64.to_bits()
+    );
+    probe.assert_empty();
+}
+
+#[test]
+fn matching_keys_reproduce_self_detection_across_partitions() {
+    let mut input = [[0.05, -0.025]; 257];
+    input[0] = [-1., 0.];
+    input[72] = [0.125, -2.];
+    input[90..110].fill([0.; 2]);
+    let start = Compressor::new(48_000., -24., 4., 2., 10.).unwrap();
+    let mut keyed = start.clone();
+    let mut mono = start.clone();
+    let mut self_mono = start.clone();
+    let expected = input.map(|frame| {
+        let [l, r]: [f64; 2] = frame;
+        let key = if l.abs() > r.abs() { l } else { r };
+        let gain = keyed.next_stereo_gain(frame);
+        assert_eq!(gain.to_bits(), mono.next_gain(key).to_bits());
+        assert_eq!(
+            (key * gain).to_bits(),
+            self_mono.process_sample(key).to_bits()
+        );
+        frame.map(|sample| sample * gain)
+    });
+    for chunk in [1, 17, 64, 257] {
+        let mut linked = start.clone();
+        let mut actual = input;
+        for block in actual.chunks_mut(chunk) {
+            linked.process_stereo_block(block);
+        }
+        for (wet, reference) in actual.iter().zip(expected) {
+            assert_eq!(wet.map(f64::to_bits), reference.map(f64::to_bits));
+        }
+        assert_eq!(
+            keyed.gain_reduction_db().to_bits(),
+            linked.gain_reduction_db().to_bits()
+        );
+    }
+}
+
+#[test]
 fn stereo_links_once_per_frame_and_preserves_balance() {
     let mut stereo = Compressor::new(48000., -18., 3., 2., 50.).unwrap();
     let mut mono = stereo.clone();

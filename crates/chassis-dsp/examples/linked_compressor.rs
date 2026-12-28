@@ -51,5 +51,21 @@ fn main() -> Result<(), CompressorError> {
     let released_db = compressor.gain_reduction_db();
     assert!((released_db - expected_db * (-0.5_f64).exp()).abs() < 1e-11);
     println!("After 5 ms of silence: {released_db:.6} dB.");
+    // Duck a separate stereo signal. The sidechain alone drives the detector.
+    let mut duck = Compressor::new(48_000., -20., 2., 0., 10.)?;
+    let mut program = [[0.5, -0.25]; 241];
+    let mut key = [[0.; 2]; 241];
+    key[0][1] = -1.;
+    for (frame, sidechain) in program.iter_mut().zip(key) {
+        let gain = duck.next_stereo_gain(sidechain);
+        *frame = frame.map(|sample| sample * gain);
+    }
+    let expected_gain = 10_f64.powf(-10. * (-0.5_f64).exp() / 20.);
+    assert!((program[240][0] - 0.5 * expected_gain).abs() < 1e-11);
+    assert!((program[240][1] + 0.25 * expected_gain).abs() < 1e-11);
+    println!(
+        "After 5 ms of silent key: {:.6} dB.",
+        duck.gain_reduction_db()
+    );
     Ok(())
 }

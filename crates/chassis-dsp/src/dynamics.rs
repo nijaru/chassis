@@ -33,8 +33,10 @@ impl core::error::Error for CompressorError {}
 
 /// Feed-forward, hard-knee peak compressor with no lookahead or makeup gain.
 ///
-/// Use one instance per mono stream or linked stereo pair. Cloning copies the
-/// current gain history. Feed finite PCM; this is not a peak limiter.
+/// Use one instance per independent detector. For an external key, use
+/// [`next_gain`](Self::next_gain) or [`next_stereo_gain`](Self::next_stereo_gain)
+/// instead of processing the program directly. Cloning copies the current
+/// gain history. Feed finite PCM; this is not a peak limiter.
 ///
 /// ```
 /// use chassis_dsp::dynamics::Compressor;
@@ -103,7 +105,7 @@ impl Compressor {
         }
     }
 
-    /// Change the threshold in dBFS for the next mono sample or linked frame.
+    /// Change the threshold in dBFS for the next detector frame.
     ///
     /// Existing reduction in dB is preserved. Attack and release govern the
     /// response to the new target; zero times can produce a gain step. A 1:1
@@ -129,11 +131,11 @@ impl Compressor {
         Ok(())
     }
 
-    /// Nonnegative, smoothed gain reduction in dB applied to the last mono
-    /// sample or linked stereo frame, before any caller-provided wet/dry mix.
+    /// Nonnegative, smoothed gain reduction in dB from the last detector
+    /// frame, before any caller-provided wet/dry mix.
     ///
     /// Starts at zero and returns to zero on [reset](Self::reset). Processing
-    /// silence advances release; reads, empty blocks and threshold edits leave
+    /// a silent key advances release; reads, empty blocks and threshold edits leave
     /// the value unchanged. This is neither the target nor a block maximum.
     #[must_use]
     pub const fn gain_reduction_db(&self) -> f64 {
@@ -172,17 +174,47 @@ impl Compressor {
         10.0_f64.powf(-self.reduction_db / 20.0)
     }
 
+    /// Advance the detector by one finite mono key sample and return the
+    /// smoothed linear gain for this frame. Key polarity does not matter.
+    ///
+    /// Call once per frame, even when the program is silent. Apply the result
+    /// to every linked program channel. All processing methods share history:
+    /// calling [`process_sample`](Self::process_sample) would advance it again.
+    ///
+    /// ```
+    /// use chassis_dsp::dynamics::Compressor;
+    /// let mut duck = Compressor::new(48_000., -20., 2., 0., 10.)?;
+    /// let gain = duck.next_gain(-1.); // 10 dB reduction from a mono key
+    /// let output = [0.5, -0.25].map(|sample| sample * gain);
+    /// assert!((output[0] - 0.5 * 10_f64.powf(-0.5)).abs() < 1e-12);
+    /// # Ok::<(), chassis_dsp::dynamics::CompressorError>(())
+    /// ```
+    #[must_use]
+    #[inline]
+    pub fn next_gain(&mut self, key: f64) -> f64 {
+        self.gain(key.abs())
+    }
+
+    /// Like [`next_gain`](Self::next_gain), but advance once using the larger
+    /// absolute sample of a finite stereo key. Returns one linear multiplier,
+    /// regardless of how many program channels share it.
+    #[must_use]
+    #[inline]
+    pub fn next_stereo_gain(&mut self, [left, right]: [f64; 2]) -> f64 {
+        self.gain(left.abs().max(right.abs()))
+    }
+
     /// Advance one mono sample, applying the updated gain immediately.
     #[inline]
     pub fn process_sample(&mut self, sample: f64) -> f64 {
-        sample * self.gain(sample.abs())
+        sample * self.next_gain(sample)
     }
 
     /// Advance one stereo frame, linking both gains to the larger magnitude.
     #[inline]
-    pub fn process_stereo(&mut self, [left, right]: [f64; 2]) -> [f64; 2] {
-        let gain = self.gain(left.abs().max(right.abs()));
-        [left * gain, right * gain]
+    pub fn process_stereo(&mut self, frame: [f64; 2]) -> [f64; 2] {
+        let gain = self.next_stereo_gain(frame);
+        frame.map(|sample| sample * gain)
     }
 
     /// Process a mono block in place. Empty input leaves history unchanged.
