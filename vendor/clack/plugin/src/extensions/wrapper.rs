@@ -224,9 +224,9 @@ impl<'a, P: Plugin> PluginWrapper<'a, P> {
         }
     }
 
-    /// Handles a process callback without synchronous error reporting.
+    /// Handles start_processing or process without synchronous error reporting.
     ///
-    /// The ABI callback returns `CLAP_PROCESS_ERROR` on failure. Reporting here
+    /// The ABI returns false or `CLAP_PROCESS_ERROR` respectively. Reporting
     /// would allocate/format or write stderr on the audio thread. Panics remain
     /// contained, but panic hooks and arbitrary error destructors are not
     /// guaranteed realtime-safe.

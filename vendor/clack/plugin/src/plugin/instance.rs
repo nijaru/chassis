@@ -289,7 +289,7 @@ impl<'a, P: Plugin> PluginBoxInner<'a, P> {
 
     #[allow(clippy::missing_safety_doc)]
     unsafe extern "C" fn start_processing(plugin: *const clap_plugin) -> bool {
-        PluginWrapper::<P>::handle(plugin, |p| {
+        PluginWrapper::<P>::handle_process(plugin, |p| {
             Ok(p.audio_processor()?.as_mut().start_processing()?)
         })
         .is_some()

@@ -1013,6 +1013,7 @@ mod tests {
             render: Arc::new(RenderState::default()),
             tail: AtomicU32::new(0),
             tail_notification_pending: AtomicBool::new(false),
+            failure_restart_sent: AtomicBool::new(false),
             outbox: Some(Arc::new(ControlOutbox::new(3, 3).unwrap())),
         };
         shared.report_audio_publication_fault(host);

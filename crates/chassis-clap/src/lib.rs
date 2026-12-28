@@ -329,6 +329,9 @@ struct ChassisShared {
     // A completed scalar only: relaxed loads publish no associated payload.
     tail: AtomicU32,
     tail_notification_pending: AtomicBool,
+    // Never rearm on activation: a persistent DSP failure must not drive a
+    // host that honors every request into a restart loop.
+    failure_restart_sent: AtomicBool,
     outbox: Option<Arc<ControlOutbox>>,
 }
 
@@ -536,6 +539,7 @@ where
         render: Arc::new(RenderState::default()),
         tail: AtomicU32::new(0),
         tail_notification_pending: AtomicBool::new(false),
+        failure_restart_sent: AtomicBool::new(false),
         outbox,
     })
 }
@@ -1009,6 +1013,10 @@ where
     fn start_processing(&mut self) -> Result<(), PluginError> {
         self.start_runtime_processing()
     }
+
+    fn stop_processing(&mut self) {
+        self.report_failed_run();
+    }
 }
 
 impl<'a, E, P, D> PluginAudioProcessor<'a, ChassisShared, ChassisMainThread<'a, E, D>>
@@ -1052,6 +1060,10 @@ where
     fn start_processing(&mut self) -> Result<(), PluginError> {
         self.start_runtime_processing()
     }
+
+    fn stop_processing(&mut self) {
+        self.report_failed_run();
+    }
 }
 
 impl<P, M> PluginAudioProcessorParams for ChassisAudioProcessor<'_, P, M>
@@ -1088,8 +1100,29 @@ where
     fn reset_runtime(&mut self) {
         // The runtime records a failed run before a reset panic reaches Clack.
         // CLAP reset cannot report failure, and a failed run has no new tail.
-        if self.shared.parameters.check_healthy().is_ok() && self.runtime.reset().is_ok() {
-            self.publish_tail();
+        if self.shared.parameters.check_healthy().is_ok() {
+            if self.runtime.reset().is_ok() {
+                self.publish_tail();
+            } else {
+                self.report_failed_run();
+            }
+        }
+    }
+
+    // A returned DSP error reaches here immediately. Clack catches panics
+    // outside this adapter, so observe those on a later callback, never in Drop.
+    fn report_failed_run(&mut self) {
+        if self.restart_sent || self.runtime.check_processing().is_ok() {
+            return;
+        }
+        self.restart_sent = true;
+        // Only the request budget is shared, not processor state or payload.
+        if !self
+            .shared
+            .failure_restart_sent
+            .swap(true, Ordering::Relaxed)
+        {
+            self.host.as_shared().request_restart();
         }
     }
 
@@ -1129,6 +1162,7 @@ where
     {
         let result = self.process_block_inner::<S>(process, audio, events);
         if result.is_err() {
+            self.report_failed_run();
             self.shared
                 .report_audio_publication_fault(*self.host.as_shared());
         }
@@ -1137,6 +1171,7 @@ where
 
     fn start_runtime_processing(&mut self) -> Result<(), PluginError> {
         if let Err(error) = self.ensure_processing_usable() {
+            self.report_failed_run();
             self.shared
                 .report_audio_publication_fault(*self.host.as_shared());
             return Err(error);

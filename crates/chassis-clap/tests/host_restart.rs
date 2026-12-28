@@ -105,6 +105,12 @@ impl Process<f32> for DelayedProcessor {
         &mut self,
         block: &mut ProcessBlock<'_, f32>,
     ) -> Result<(), chassis_runtime::runtime::ProcessError> {
+        // A single-frame call injects a terminal error after a latency request.
+        if block.frame_count() == 1 {
+            return Err(chassis_runtime::runtime::ProcessError::Message(
+                "injected failure",
+            ));
+        }
         let desired = if block.parameters().get("phase") == Some(&ParameterValue::Float(1.0)) {
             128
         } else {
@@ -197,7 +203,7 @@ impl HostHandlers for TestHostHandlers {
 fn process_impulse(
     processor: &mut StartedPluginAudioProcessor<TestHostHandlers>,
     frame_count: usize,
-) -> [Vec<f32>; 2] {
+) -> Result<[Vec<f32>; 2], clack_host::plugin::PluginInstanceError> {
     let mut main_inputs = [vec![0.0_f32; frame_count], vec![0.0_f32; frame_count]];
     for channel in &mut main_inputs {
         channel[0] = 1.0;
@@ -235,18 +241,16 @@ fn process_impulse(
             1.0,
         ));
         let mut output_events = EventBuffer::with_capacity(0);
-        processor
-            .process(
-                &input_audio,
-                &mut output_audio,
-                &input_events.as_input(),
-                &mut output_events.as_output(),
-                None,
-                None,
-            )
-            .expect("delayed impulse callback succeeds");
+        processor.process(
+            &input_audio,
+            &mut output_audio,
+            &input_events.as_input(),
+            &mut output_events.as_output(),
+            None,
+            None,
+        )?;
     }
-    outputs
+    Ok(outputs)
 }
 
 #[test]
@@ -287,7 +291,7 @@ fn restart_is_bounded_and_reactivation_uses_published_parameters() {
     assert_eq!(latency, 64);
 
     let mut processor = processor.start_processing().expect("processing starts");
-    let outputs = process_impulse(&mut processor, 128);
+    let outputs = process_impulse(&mut processor, 128).unwrap();
     for channel in outputs {
         assert!(
             channel[..64]
@@ -302,8 +306,11 @@ fn restart_is_bounded_and_reactivation_uses_published_parameters() {
         );
     }
 
-    process_impulse(&mut processor, 128);
-    process_impulse(&mut processor, 128);
+    process_impulse(&mut processor, 128).unwrap();
+    process_impulse(&mut processor, 128).unwrap();
+    assert_eq!(requests.load(Ordering::Relaxed), 1);
+    // A restart is already outstanding. Failure must not request a second one.
+    assert!(process_impulse(&mut processor, 1).is_err());
     assert_eq!(requests.load(Ordering::Relaxed), 1);
     assert_eq!(latency, 64);
     let handle = plugin.plugin_handle();
@@ -334,7 +341,7 @@ fn restart_is_bounded_and_reactivation_uses_published_parameters() {
         128
     );
     let mut processor = processor.start_processing().unwrap();
-    process_impulse(&mut processor, 128);
+    process_impulse(&mut processor, 128).unwrap();
     assert_eq!(requests.load(Ordering::Relaxed), 1);
     plugin.deactivate(processor.stop_processing());
 }

@@ -1,4 +1,4 @@
-//! In-process CLAP proof that product panics are contained at the Clack FFI boundary.
+//! In-process CLAP checks for contained panics and terminal DSP errors.
 
 #[path = "support/inputs.rs"]
 mod inputs;
@@ -15,13 +15,40 @@ use chassis_runtime::{
 };
 use clack_host::{factory::plugin::PluginFactory, prelude::*};
 
-struct TestHostShared;
+#[path = "../../test-support/heap.rs"]
+mod heap;
+use clack_extensions::log::{HostLog, HostLogImpl, LogSeverity};
+use heap::HeapProbe;
+
+#[derive(Default)]
+struct TestHostShared {
+    requests: AtomicU32,
+    realtime_logs: AtomicU32,
+}
+
+impl HostLogImpl for TestHostShared {
+    fn log(&self, _: LogSeverity, _: &str) {
+        if HeapProbe::active() {
+            self.realtime_logs.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+fn requests(plugin: &PluginInstance<TestHostHandlers>) -> u32 {
+    plugin.access_shared_handler(|host| {
+        assert_eq!(host.realtime_logs.load(Ordering::Relaxed), 0);
+        host.requests.load(Ordering::Relaxed)
+    })
+}
+
 struct TestHostMainThread;
 struct TestHostAudioProcessor;
 struct TestHostHandlers;
 
 impl SharedHandler<'_> for TestHostShared {
-    fn request_restart(&self) {}
+    fn request_restart(&self) {
+        self.requests.fetch_add(1, Ordering::Relaxed);
+    }
     fn request_process(&self) {}
     fn request_callback(&self) {}
 }
@@ -33,6 +60,10 @@ impl HostHandlers for TestHostHandlers {
     type Shared<'a> = TestHostShared;
     type MainThread<'a> = TestHostMainThread;
     type AudioProcessor<'a> = TestHostAudioProcessor;
+
+    fn declare_extensions(builder: &mut HostExtensions<Self>, _: &Self::Shared<'_>) {
+        builder.register::<HostLog>();
+    }
 }
 
 fn host_info() -> HostInfo {
@@ -46,7 +77,7 @@ fn instance(entry: &PluginEntry) -> PluginInstance<TestHostHandlers> {
         .plugin_descriptor(0)
         .unwrap();
     PluginInstance::new(
-        |()| TestHostShared,
+        |()| TestHostShared::default(),
         |_| TestHostMainThread,
         entry,
         descriptor.id().unwrap(),
@@ -315,10 +346,10 @@ fn assert_activation_failure(entry: &PluginEntry, constructed: bool) {
 }
 
 #[derive(Default)]
-struct ProcessPanicProbe;
+struct ProcessFaultProbe<const PANIC: bool>;
 
-impl Component for ProcessPanicProbe {
-    type Processor = ProcessPanicProcessor;
+impl<const PANIC: bool> Component for ProcessFaultProbe<PANIC> {
+    type Processor = ProcessFaultProcessor<PANIC>;
     type ActivationError = Infallible;
 
     fn schema(
@@ -341,11 +372,11 @@ impl Component for ProcessPanicProbe {
         _parameters: &chassis_runtime::parameters::ParameterStore,
         _custom_state: &[chassis_runtime::state::StateEntry],
     ) -> Result<Self::Processor, Self::ActivationError> {
-        Ok(ProcessPanicProcessor)
+        Ok(ProcessFaultProcessor { calls: 0 })
     }
 }
 
-impl ClapExport for ProcessPanicProbe {
+impl<const PANIC: bool> ClapExport for ProcessFaultProbe<PANIC> {
     type Component = Self;
 
     fn create_component() -> Self {
@@ -362,36 +393,79 @@ impl ClapExport for ProcessPanicProbe {
     };
 }
 
-struct ProcessPanicProcessor;
+struct ProcessFaultProcessor<const PANIC: bool> {
+    calls: u32,
+}
 
-impl Processor for ProcessPanicProcessor {}
+static PROCESS_CALLS: AtomicU32 = AtomicU32::new(0);
+static PROCESS_DROPS: AtomicU32 = AtomicU32::new(0);
 
-impl Process<f32> for ProcessPanicProcessor {
+impl<const PANIC: bool> Processor for ProcessFaultProcessor<PANIC> {}
+
+impl<const PANIC: bool> Drop for ProcessFaultProcessor<PANIC> {
+    fn drop(&mut self) {
+        PROCESS_DROPS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl<S, const PANIC: bool> Process<S> for ProcessFaultProcessor<PANIC> {
     fn process(
         &mut self,
-        _block: &mut ProcessBlock<'_, f32>,
+        _: &mut ProcessBlock<'_, S>,
     ) -> Result<(), chassis_runtime::runtime::ProcessError> {
-        panic!("intentional process panic");
+        PROCESS_CALLS.fetch_add(1, Ordering::Relaxed);
+        self.calls += 1;
+        if self.calls == 1 {
+            return Ok(());
+        }
+        assert!(!PANIC, "intentional process panic");
+        Err(chassis_runtime::runtime::ProcessError::Message(
+            "intentional process failure",
+        ))
     }
 }
 
 #[test]
-fn process_panic_becomes_host_processing_failure_and_deactivates_cleanly() {
-    let entry = PluginEntry::load_from_clack::<SingleComponentEntry<ProcessPanicProbe>>(c"")
-        .expect("static process panic entry loads");
-    let mut plugin = instance(&entry);
-    let processor = plugin
-        .activate(
-            |_, _| TestHostAudioProcessor,
-            PluginAudioConfiguration {
-                sample_rate: 48_000.0,
-                min_frames_count: 1,
-                max_frames_count: 64,
-            },
-        )
-        .expect("process panic probe activates");
-    let mut processor = processor.start_processing().expect("processing starts");
+fn terminal_process_failure_requests_one_restart_even_across_reactivation() {
+    for (entry, panics) in [
+        (
+            PluginEntry::load_from_clack::<SingleComponentEntry<ProcessFaultProbe<false>>>(c"")
+                .unwrap(),
+            false,
+        ),
+        (
+            PluginEntry::load_from_clack::<SingleComponentEntry<ProcessFaultProbe<true>>>(c"")
+                .unwrap(),
+            true,
+        ),
+        (
+            PluginEntry::load_from_clack::<
+                SingleComponentEntry<ProcessFaultProbe<false>, chassis_clap::F32AndF64>,
+            >(c"")
+            .unwrap(),
+            false,
+        ),
+        (
+            PluginEntry::load_from_clack::<
+                SingleComponentEntry<ProcessFaultProbe<true>, chassis_clap::F32AndF64>,
+            >(c"")
+            .unwrap(),
+            true,
+        ),
+    ] {
+        check_process_failure(&entry, panics);
+    }
+}
 
+fn check_process_failure(entry: &PluginEntry, panics: bool) {
+    PROCESS_CALLS.store(0, Ordering::Relaxed);
+    PROCESS_DROPS.store(0, Ordering::Relaxed);
+    let mut plugin = instance(entry);
+    let config = PluginAudioConfiguration {
+        sample_rate: 48_000.0,
+        min_frames_count: 1,
+        max_frames_count: 64,
+    };
     let mut main_inputs = [vec![0.0_f32; 64], vec![0.0_f32; 64]];
     let mut sidechain_inputs = [vec![0.0_f32; 64], vec![0.0_f32; 64]];
     let mut outputs = [vec![0.0_f32; 64], vec![0.0_f32; 64]];
@@ -418,9 +492,14 @@ fn process_panic_becomes_host_processing_failure_and_deactivates_cleanly() {
     let input_events = EventBuffer::with_capacity(0);
     let mut output_events = EventBuffer::with_capacity(0);
 
-    assert!(
-        processor
-            .process(
+    for run in 0..2 {
+        let mut processor = plugin
+            .activate(|_, _| TestHostAudioProcessor, config)
+            .unwrap()
+            .start_processing()
+            .unwrap();
+        let mut process = |p: &mut StartedPluginAudioProcessor<TestHostHandlers>| {
+            p.process(
                 &input_audio,
                 &mut output_audio,
                 &input_events.as_input(),
@@ -428,15 +507,43 @@ fn process_panic_becomes_host_processing_failure_and_deactivates_cleanly() {
                 None,
                 None,
             )
-            .is_err()
-    );
-
-    let failure = processor
-        .stop_processing()
-        .start_processing()
-        .err()
-        .expect("a process panic must prevent starting the same activation again");
-    plugin.deactivate(failure.into_stopped_processor());
+        };
+        let heap = HeapProbe::start();
+        // Missing required stereo ports: reject before DSP, then accept corrected input.
+        assert_eq!(
+            process_without_audio(&mut processor),
+            clap_sys::process::CLAP_PROCESS_ERROR
+        );
+        assert!(process(&mut processor).is_ok());
+        heap.assert_empty();
+        assert_eq!(requests(&plugin), run);
+        let heap = (!panics).then(HeapProbe::start);
+        assert!(process(&mut processor).is_err());
+        if let Some(heap) = heap {
+            heap.assert_empty();
+        }
+        // Clack catches unwinds outside the adapter. Stop may be the next callback.
+        assert_eq!(requests(&plugin), if panics { run } else { 1 });
+        let heap = HeapProbe::start();
+        if !panics || run == 1 {
+            assert!(process(&mut processor).is_err());
+            processor.reset();
+        }
+        let stopped = processor.stop_processing();
+        heap.assert_empty();
+        assert_eq!(requests(&plugin), 1);
+        let heap = HeapProbe::start();
+        let failure = stopped
+            .start_processing()
+            .err()
+            .expect("failed run cannot restart");
+        assert_eq!(requests(&plugin), 1);
+        heap.assert_empty();
+        assert_eq!(PROCESS_CALLS.load(Ordering::Relaxed), 2 * (run + 1));
+        assert_eq!(PROCESS_DROPS.load(Ordering::Relaxed), run);
+        plugin.deactivate(failure.into_stopped_processor());
+        assert_eq!(PROCESS_DROPS.load(Ordering::Relaxed), run + 1);
+    }
 }
 
 static RESET_CALLS: AtomicU32 = AtomicU32::new(0);
@@ -561,7 +668,7 @@ fn process_without_audio(processor: &mut StartedPluginAudioProcessor<TestHostHan
     let handle = processor.plugin_handle();
     let raw = handle.as_raw();
     // SAFETY: this thread exclusively owns the started processor. There are no
-    // audio ports, and both event lists remain live for this synchronous call.
+    // audio buffers supplied; both event lists remain live for this synchronous call.
     unsafe { raw.process.unwrap()(raw, &raw const process) }
 }
 
@@ -600,11 +707,13 @@ fn reset_panics_disable_dsp_and_restart_until_fresh_activation_in_both_wrappers(
             .unwrap();
         assert_eq!(tail.get(&processor.plugin_handle()), TailLength::Finite(7));
         processor.reset();
+        assert_eq!(requests(&plugin), 0);
         assert_eq!(tail.get(&processor.plugin_handle()), TailLength::Finite(7));
         assert_eq!(
             process_without_audio(&mut processor),
             clap_sys::process::CLAP_PROCESS_ERROR
         );
+        assert_eq!(requests(&plugin), 1);
         assert_eq!(RESET_DSP_CALLS.load(Ordering::Relaxed), 0);
         processor.reset();
         assert_eq!(
@@ -640,7 +749,23 @@ fn reset_panics_disable_dsp_and_restart_until_fresh_activation_in_both_wrappers(
             clap_sys::process::CLAP_PROCESS_CONTINUE
         );
         assert_eq!(RESET_DSP_CALLS.load(Ordering::Relaxed), 2);
+        assert_eq!(requests(&plugin), 1);
         plugin.deactivate(fresh.stop_processing());
         assert_eq!(RESET_DROPS.load(Ordering::Relaxed), 2);
+
+        // Reset is legal before start. There may be no process or stop callback
+        // to report the failure, and the new instance has its own request budget.
+        let mut plugin = instance(&entry);
+        let mut stopped = plugin
+            .activate(|_, _| TestHostAudioProcessor, config)
+            .unwrap();
+        stopped.reset();
+        assert_eq!(requests(&plugin), 0);
+        let heap = HeapProbe::start();
+        let failure = stopped.start_processing().err().expect("reset failed");
+        heap.assert_empty();
+        assert_eq!(requests(&plugin), 1);
+        plugin.deactivate(failure.into_stopped_processor());
+        assert_eq!(RESET_DROPS.load(Ordering::Relaxed), 3);
     }
 }
