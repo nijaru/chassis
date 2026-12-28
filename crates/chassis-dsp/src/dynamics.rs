@@ -58,7 +58,7 @@ pub struct Compressor {
 
 impl Compressor {
     /// Prepare the compressor. Threshold is relative to unit amplitude. A ratio
-    /// of 1 bypasses processing. Attack and release are time constants for gain
+    /// of 1 starts at unity gain. Attack and release are time constants for gain
     /// reduction in dB: one time constant closes 1 − 1/e of the remaining gap.
     /// Zero means immediate. Fractional sample rates are accepted from 1,000
     /// through 768,000 Hz inclusive.
@@ -76,9 +76,7 @@ impl Compressor {
             return Err(CompressorError::SampleRate);
         }
         Self::validate_threshold(threshold_db)?;
-        if !(1.0..=100.0).contains(&ratio) {
-            return Err(CompressorError::Ratio);
-        }
+        let slope = Self::slope_for_ratio(ratio)?;
         let step = |ms: f64| {
             if !(0.0..=60_000.0).contains(&ms) {
                 return None;
@@ -91,11 +89,18 @@ impl Compressor {
         };
         Ok(Self {
             threshold_db,
-            slope: 1.0 - ratio.recip(),
+            slope,
             attack: step(attack_ms).ok_or(CompressorError::Attack)?,
             release: step(release_ms).ok_or(CompressorError::Release)?,
             reduction_db: 0.0,
         })
+    }
+
+    fn slope_for_ratio(ratio: f64) -> Result<f64, CompressorError> {
+        if !(1.0..=100.0).contains(&ratio) {
+            return Err(CompressorError::Ratio);
+        }
+        Ok(1.0 - ratio.recip())
     }
 
     fn validate_threshold(db: f64) -> Result<(), CompressorError> {
@@ -109,8 +114,8 @@ impl Compressor {
     /// Change the threshold in dBFS for the next detector frame.
     ///
     /// Existing reduction in dB is preserved. Attack and release govern the
-    /// response to the new target; zero times can produce a gain step. A 1:1
-    /// ratio still bypasses compression. [Reset](Self::reset) keeps the edit.
+    /// response to the new target; zero times can produce a gain step.
+    /// [Reset](Self::reset) keeps the edit.
     ///
     /// # Errors
     /// Returns [`CompressorError::Threshold`] without changing settings or history
@@ -132,11 +137,33 @@ impl Compressor {
         Ok(())
     }
 
+    /// Change the compression ratio for the next detector frame without
+    /// changing the current reduction. At 1:1, existing reduction releases
+    /// toward zero even on loud input. [Reset](Self::reset) keeps the ratio.
+    ///
+    /// # Errors
+    /// Returns [`CompressorError::Ratio`] without changing settings or history
+    /// for non-finite values or ratios outside 1 through 100 inclusive.
+    ///
+    /// ```
+    /// use chassis_dsp::dynamics::Compressor;
+    /// let mut c = Compressor::new(48_000., -20., 2., 0., 10.)?;
+    /// let compressed = c.next_gain(1.);
+    /// c.set_ratio(1.)?;
+    /// let releasing = c.next_gain(1.);
+    /// assert!(compressed < releasing && releasing < 1.);
+    /// # Ok::<(), chassis_dsp::dynamics::CompressorError>(())
+    /// ```
+    pub fn set_ratio(&mut self, ratio: f64) -> Result<(), CompressorError> {
+        self.slope = Self::slope_for_ratio(ratio)?;
+        Ok(())
+    }
+
     /// Nonnegative, smoothed gain reduction in dB from the last detector
     /// frame, before any caller-provided wet/dry mix.
     ///
     /// Starts at zero and returns to zero on [reset](Self::reset). Processing
-    /// a silent key advances release; reads, empty blocks and threshold edits leave
+    /// a silent key advances release; reads, empty blocks and setting edits leave
     /// the value unchanged. This is neither the target nor a block maximum.
     #[must_use]
     pub const fn gain_reduction_db(&self) -> f64 {
@@ -149,10 +176,10 @@ impl Compressor {
     }
 
     fn gain(&mut self, peak: f64) -> f64 {
-        if self.slope == 0.0 {
-            return 1.0;
-        }
-        let target = if peak == 0.0 {
+        let target = if self.slope == 0.0 || peak == 0.0 {
+            if self.reduction_db == 0.0 {
+                return 1.0;
+            }
             0.0
         } else {
             (amplitude_to_db(peak) - self.threshold_db).max(0.0) * self.slope

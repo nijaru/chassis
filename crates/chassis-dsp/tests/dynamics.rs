@@ -159,6 +159,102 @@ fn threshold_edit_changes_the_next_target_without_restarting_release() {
 }
 
 #[test]
+fn ratio_edits_release_on_loud_frames_then_attack_from_remaining_reduction() {
+    // At 1 kHz the attack and release constants are four and eight frames.
+    // The input stays at 0 dBFS throughout, including the 1:1 interval.
+    for chunk in [1, 3, 8] {
+        let mut stereo = Compressor::new(1000., -20., 2., 4., 8.).unwrap();
+        let mut keyed = stereo.clone();
+        let mut reduction = 0.;
+        let probe = HeapProbe::start();
+        for (ratio, threshold, frames, target, time) in [
+            (2., -20., 4, 10., 4.),
+            (1., -16., 8, 0., 8.),
+            (4., -16., 4, 12., 4.),
+            (2., -8., 8, 4., 8.),
+        ] {
+            for detector in [&mut stereo, &mut keyed] {
+                let before = detector.gain_reduction_db().to_bits();
+                detector.set_ratio(ratio).unwrap();
+                detector.set_threshold_db(threshold).unwrap();
+                detector.process_stereo_block(&mut []);
+                assert_eq!(detector.gain_reduction_db().to_bits(), before);
+            }
+            let mut audio = [[0.25, -1.]; 8];
+            for block in audio[..frames].chunks_mut(chunk) {
+                stereo.process_stereo_block(block);
+            }
+            let initial = reduction;
+            for (n, &[left, right]) in (1..).zip(&audio[..frames]) {
+                reduction = target + (initial - target) * (-f64::from(n) / time).exp();
+                let gain = keyed.next_stereo_gain([0., -1.]);
+                close(keyed.gain_reduction_db(), reduction);
+                close(-20. * gain.log10(), reduction);
+                assert_eq!(left.to_bits(), (0.25 * gain).to_bits());
+                assert_eq!(right.to_bits(), (-gain).to_bits());
+            }
+            close(stereo.gain_reduction_db(), reduction);
+        }
+        probe.assert_empty();
+    }
+}
+
+#[test]
+fn unity_release_finishes_and_reset_keeps_the_edited_ratio() {
+    for release in [0., 8.] {
+        let mut mono = Compressor::new(1000., -20., 2., 0., release).unwrap();
+        close(-20. * mono.next_gain(-1.).log10(), 10.);
+        let mut original = mono.clone();
+        mono.set_ratio(1.).unwrap();
+        close(-20. * original.next_gain(-1.).log10(), 10.);
+        let mut audio = [-1.; 400];
+        mono.process(&mut audio);
+        if release == 0. {
+            assert_eq!(audio[0].to_bits(), (-1_f64).to_bits());
+        } else {
+            close(-20. * (-audio[0]).log10(), 10. * (-1_f64 / release).exp());
+        }
+        assert_eq!(mono.gain_reduction_db().to_bits(), 0);
+        assert_eq!(mono.next_gain(f64::MAX).to_bits(), 1_f64.to_bits());
+        mono.set_ratio(100.).unwrap();
+        assert_eq!(mono.next_gain(0.).to_bits(), 1_f64.to_bits());
+        close(-20. * mono.next_gain(1.).log10(), 19.8);
+        mono.reset();
+        assert_eq!(mono.gain_reduction_db().to_bits(), 0);
+        close(-20. * mono.next_gain(1.).log10(), 19.8);
+    }
+}
+
+#[test]
+fn rejected_ratio_preserves_settings_and_history() {
+    let mut detector = Compressor::new(48_000., -20., 2., 1., 10.).unwrap();
+    detector.process_sample(1.);
+    detector.set_ratio(3.5).unwrap();
+    let mut reference = detector.clone();
+    let probe = HeapProbe::start();
+    for bad in [
+        1_f64.next_down(),
+        100_f64.next_up(),
+        f64::NAN,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+    ] {
+        assert_eq!(detector.set_ratio(bad), Err(CompressorError::Ratio));
+        assert_eq!(
+            detector.gain_reduction_db().to_bits(),
+            reference.gain_reduction_db().to_bits()
+        );
+        for key in [0., 1.] {
+            assert_eq!(
+                detector.next_gain(key).to_bits(),
+                reference.next_gain(key).to_bits()
+            );
+        }
+    }
+    probe.assert_empty();
+}
+
+#[test]
 fn rejected_threshold_preserves_settings_and_history() {
     let mut c = Compressor::new(48_000., -18., 4., 5., 100.).unwrap();
     c.process_sample(1.);
