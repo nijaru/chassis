@@ -242,7 +242,7 @@ impl<'a> ProcessContext<'a> {
     #[must_use]
     #[expect(
         clippy::missing_panics_doc,
-        reason = "private order is validated at construction; family streams cannot change"
+        reason = "private order is validated at construction; port routing preserves indices"
     )]
     pub fn ordered_events(self) -> Option<impl Iterator<Item = InputEventRef<'a>> + use<'a>> {
         let order = self.input_order?;
@@ -290,6 +290,19 @@ impl<'a> ProcessContext<'a> {
         } else {
             ParameterEvents::empty_for_block(self.parameter_events.frame_count())
         }
+    }
+
+    // Port translation is one-to-one and cannot invalidate a checked mixed order.
+    pub(crate) fn with_routed_notes(mut self, notes: NoteEvents<'a>) -> Self {
+        debug_assert_eq!(self.note_events.frame_count(), notes.frame_count());
+        debug_assert!(
+            self.note_events
+                .iter()
+                .map(|event| event.offset())
+                .eq(notes.iter().map(|event| event.offset()))
+        );
+        self.note_events = notes;
+        self
     }
 
     /// Return the validated borrowed semantic note events.

@@ -3,17 +3,15 @@
 use core::fmt;
 
 use crate::{
-    automation::{ParameterEvent, ParameterEvents},
+    automation::ParameterEvent,
     buffer::ChannelBuffer,
     events::{
         EventDialect, EventPortDirection, EventPortIndex, EventSink, NoteAddress, NoteEvent,
         NoteEventKind, NoteEvents,
     },
-    midi::MidiEvents,
     parameters::ParameterIndex,
-    process::{ChannelBufferSlice, ProcessContext, ProcessMode},
+    process::{ChannelBufferSlice, ProcessContext},
     runtime::{InstanceLifecycleError, InstanceProcessError, InstanceRuntime, Process, Processor},
-    transport::TransportSnapshot,
 };
 
 /// One source parameter mapped to a target parameter on a serial stage.
@@ -332,6 +330,11 @@ impl std::error::Error for RouteError {
 }
 
 /// Borrowed active runtime with setup-prepared note port routing.
+///
+/// In both processing methods only semantic note ports are source addresses.
+/// Supply parameter and MIDI events in the destination's dense address space.
+/// Routing retains the context's mode, transport, parameter visibility and any
+/// explicit input order. Independent streams remain independent.
 pub struct RoutedInstance<'a, P: Processor> {
     runtime: &'a mut InstanceRuntime<P>,
     routes: Vec<NoteRoute>,
@@ -409,33 +412,13 @@ impl<'a, P: Processor> RoutedInstance<'a, P> {
     pub fn process<S>(
         &mut self,
         frame_count: u32,
-        mode: ProcessMode,
-        transport: &TransportSnapshot,
-        notes: NoteEvents<'_>,
+        context: ProcessContext<'_>,
         buffers: &mut [ChannelBuffer<'_, S>],
     ) -> Result<(), RouteError>
     where
         P: Process<S>,
     {
-        self.route_notes(frame_count, notes)?;
-        let Self {
-            runtime,
-            scratch,
-            max_events,
-            ..
-        } = self;
-        let routed = NoteEvents::new(scratch, frame_count, *max_events)
-            .expect("scratch capacity was checked before constructing routed notes");
-        let context = ProcessContext::with_events(
-            mode,
-            transport,
-            ParameterEvents::empty_for_block(frame_count),
-            routed,
-            MidiEvents::empty_for_block(frame_count),
-        );
-        runtime
-            .process(frame_count, context, buffers)
-            .map_err(RouteError::Runtime)
+        self.process_block(frame_count, context, buffers, None)
     }
 
     /// Route source notes and process one block through a caller output sink.
@@ -449,35 +432,41 @@ impl<'a, P: Processor> RoutedInstance<'a, P> {
     pub fn process_with_output<S>(
         &mut self,
         frame_count: u32,
-        mode: ProcessMode,
-        transport: &TransportSnapshot,
-        notes: NoteEvents<'_>,
+        context: ProcessContext<'_>,
         buffers: &mut [ChannelBuffer<'_, S>],
         sink: &mut dyn EventSink,
     ) -> Result<(), RouteError>
     where
         P: Process<S>,
     {
-        self.route_notes(frame_count, notes)?;
-        let Self {
-            runtime,
-            scratch,
-            max_events,
-            ..
-        } = self;
-        let routed = NoteEvents::new(scratch, frame_count, *max_events)
-            .expect("scratch capacity was checked before constructing routed notes");
-        let context = ProcessContext::with_events(
-            mode,
-            transport,
-            ParameterEvents::empty_for_block(frame_count),
-            routed,
-            MidiEvents::empty_for_block(frame_count),
-        );
+        self.process_block(frame_count, context, buffers, Some(sink))
+    }
+
+    fn process_block<S>(
+        &mut self,
+        frame_count: u32,
+        context: ProcessContext<'_>,
+        buffers: &mut [ChannelBuffer<'_, S>],
+        sink: Option<&mut dyn EventSink>,
+    ) -> Result<(), RouteError>
+    where
+        P: Process<S>,
+    {
+        self.route_notes(frame_count, context.note_events())?;
+        let notes = NoteEvents::new(&self.scratch, frame_count, self.max_events)
+            .expect("routed notes retain validated offsets and fit the route limit");
+        let context = context.with_routed_notes(notes);
         let mut source = ChannelBufferSlice::new(buffers);
-        runtime
-            .process_source_with_output(frame_count, context, &mut source, sink)
-            .map_err(RouteError::Runtime)
+        match sink {
+            Some(sink) => {
+                self.runtime
+                    .process_source_with_output(frame_count, context, &mut source, sink)
+            }
+            None => self
+                .runtime
+                .process_source(frame_count, context, &mut source),
+        }
+        .map_err(RouteError::Runtime)
     }
 
     fn route_notes(&mut self, frame_count: u32, notes: NoteEvents<'_>) -> Result<(), RouteError> {

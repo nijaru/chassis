@@ -22,17 +22,21 @@ use chassis_runtime::{
         EventPortKey, EventSink, NormalizedValue, NoteAddress, NoteEvent, NoteEventKind,
         NoteEvents, NoteExpression, NoteExpressionKind, NoteId, NoteKey, OutputEvent,
     },
+    midi::{MidiEvent, MidiEventLimits, MidiEvents, MidiMessage},
     parameters::{
         FloatParameter, ParameterDescriptor, ParameterIndex, ParameterStore, ParameterValue,
     },
-    process::{ActivationConfig, ProcessBlock, ProcessConfig, ProcessContext, ProcessMode},
+    process::{
+        ActivationConfig, ChannelBufferSlice, InputEventIndex, InputEventRef, ProcessBlock,
+        ProcessConfig, ProcessContext, ProcessMode,
+    },
     runtime::{
         BoundComponent, Component, InstanceLifecycleError, InstanceRuntime, Process, ProcessError,
         Processor, TailLength,
     },
     schema::{ComponentId, ComponentSchema, ComponentSchemaError, StateSchemaVersion},
     state::StateEntry,
-    transport::TransportSnapshot,
+    transport::{TransportSnapshot, TransportValues},
 };
 
 #[path = "../../test-support/heap.rs"]
@@ -208,12 +212,15 @@ static INSTRUMENT_AUDIO: [AudioPortDescriptor; 1] = [AudioPortDescriptor::new(
 static INSTRUMENT_CONFIG: [ConfiguredAudioPort; 1] =
     [ConfiguredAudioPort::new(MAIN_OUTPUT, ChannelLayout::Stereo)];
 
+thread_local! { static INSTRUMENT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 struct Instrument;
 struct InstrumentProcessor {
     input: EventPortIndex,
     output: EventPortIndex,
     audio: chassis_runtime::audio::AudioPortIndex,
     gate: bool,
+    gain: FloatParameter,
 }
 
 impl Component for Instrument {
@@ -227,14 +234,14 @@ impl Component for Instrument {
                 INSTRUMENT_CONFIG.to_vec(),
             )]),
             note_ports(),
-            Vec::new(),
+            vec![ParameterDescriptor::float("gain", "Gain", 0., 1., 1.).unwrap()],
         )
     }
 
     fn activate(
         &self,
         config: &ActivationConfig<'_>,
-        _: &ParameterStore,
+        parameters: &ParameterStore,
         _: &[StateEntry],
     ) -> Result<InstrumentProcessor, Infallible> {
         Ok(InstrumentProcessor {
@@ -248,7 +255,28 @@ impl Component for Instrument {
                 .unwrap(),
             audio: config.schema().audio_port_index(&MAIN_OUTPUT).unwrap(),
             gate: false,
+            gain: parameters.float_parameter("gain").unwrap(),
         })
+    }
+}
+
+impl InstrumentProcessor {
+    fn check_mixed_input(&self, block: &ProcessBlock<'_, f64>) {
+        assert_eq!(block.transport().values().playing, Some(true));
+        let mut ordered = block.ordered_events().unwrap();
+        let mut controls = block.parameter_events().iter();
+        if let Some(first) = controls.next() {
+            assert_eq!(ordered.next(), Some(InputEventRef::Parameter(first)));
+        }
+        let note = block.note_events().iter().next().unwrap();
+        assert_eq!(note.kind().address().port(), Some(self.input));
+        assert_eq!(ordered.next(), Some(InputEventRef::Note(note)));
+        assert_eq!(ordered.next(), Some(InputEventRef::Midi(mixed_midi())));
+        assert_eq!(
+            ordered.next(),
+            controls.next().map(InputEventRef::Parameter)
+        );
+        assert_eq!(ordered.next(), None);
     }
 }
 
@@ -266,8 +294,14 @@ impl Processor for InstrumentProcessor {
 }
 impl Process<f64> for InstrumentProcessor {
     fn process(&mut self, block: &mut ProcessBlock<'_, f64>) -> Result<(), ProcessError> {
-        let notes = block.note_events();
-        for event in notes.iter() {
+        INSTRUMENT_CALLS.set(INSTRUMENT_CALLS.get() + 1);
+        if block.mode() == ProcessMode::BufferedRealtime {
+            self.check_mixed_input(block);
+        } else {
+            assert!(block.ordered_events().is_none());
+        }
+        let mut gates = [self.gate; NOTE_FRAMES as usize];
+        for event in block.note_events().iter() {
             let kind = event.kind();
             if kind.address().port() != Some(self.input) {
                 continue;
@@ -281,6 +315,7 @@ impl Process<f64> for InstrumentProcessor {
                 }
                 NoteEventKind::Expression { .. } => {}
             }
+            gates[event.offset() as usize..].fill(self.gate);
             let address = kind.address();
             let out_address = NoteAddress::new(
                 self.output,
@@ -308,9 +343,12 @@ impl Process<f64> for InstrumentProcessor {
                     address: out_address,
                 },
             };
-            block.try_push_note_event(NoteEvent::new(event.offset(), mapped))?;
+            match block.try_push_note_event(NoteEvent::new(event.offset(), mapped)) {
+                Ok(()) | Err(EventOutputError::NoSink) => {}
+                Err(error) => return Err(error.into()),
+            }
         }
-        let gate = self.gate;
+        let gain = self.gain.cursor(block)?;
         block.for_each_channel(|mut channel| {
             if channel
                 .output_endpoint()
@@ -318,8 +356,13 @@ impl Process<f64> for InstrumentProcessor {
             {
                 return;
             }
-            for sample in channel.output_mut().unwrap() {
-                *sample = if gate { 0.5 } else { 0.0 };
+            let mut gain = gain.clone();
+            for (offset, sample) in (0..).zip(channel.output_mut().unwrap()) {
+                *sample = if gates[offset as usize] {
+                    0.5 * gain.value_at(offset).unwrap()
+                } else {
+                    0.0
+                };
             }
         });
         Ok(())
@@ -754,7 +797,8 @@ fn make_instrument() -> (
     runtime
         .activate(
             &component,
-            config(NOTE_FRAMES, 0)
+            config(NOTE_FRAMES, 2)
+                .with_midi_input_limits(MidiEventLimits::new(1, 0))
                 .with_max_note_events(8)
                 .with_max_output_note_events(8),
             AudioIoConfiguration::new(&INSTRUMENT_CONFIG),
@@ -769,6 +813,190 @@ fn make_instrument() -> (
         .event_port_index(&EventPortKey::new(NOTE_OUTPUT))
         .unwrap();
     (runtime, input, output)
+}
+
+#[test]
+#[allow(clippy::float_cmp, reason = "routed levels and silence are exact")]
+fn combined_route_matches_direct_delivery() {
+    for withheld in [false, true] {
+        for sink in [false, true] {
+            let direct = mixed_pass(false, sink, withheld);
+            assert_eq!(
+                direct.0,
+                if withheld {
+                    [0., 0.5, 0.5, 0.5]
+                } else {
+                    [0., 0.25, 0.25, 0.125]
+                }
+            );
+            assert_eq!(direct.1[0].is_some(), sink);
+            assert_eq!(direct, mixed_pass(true, sink, withheld));
+        }
+    }
+}
+
+#[test]
+fn rejected_combined_blocks_leave_dsp_and_controls_ready_for_retry() {
+    let (mut runtime, input, _) = make_instrument();
+    let audio = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
+    let gain = runtime.schema().parameter_index("gain").unwrap();
+    let source = EventPortIndex::new(7);
+    let routes = NoteRoutes::new([NoteRoute::new(Some(source), input)]).unwrap();
+    let mut route = RoutedInstance::new(&mut runtime, routes, 1).unwrap();
+    let notes = [source_note(
+        0,
+        NoteEventKind::On {
+            address: note_address(source, 42, 60),
+            velocity: NormalizedValue::new(0.75).unwrap(),
+        },
+    )];
+    let events = NoteEvents::new(&notes, 1, 1).unwrap();
+    let set = |value| ParameterEvent::set(0, gain, ParameterEventValue::Float(value));
+    let valid = [set(0.5)];
+    let invalid = [set(2.)];
+    let excess = [valid[0]; 3];
+    let controls = ParameterEvents::new(&valid, 1, 1).unwrap();
+    let context = |parameters, notes| {
+        ProcessContext::with_note_events(
+            ProcessMode::Realtime,
+            &TransportSnapshot::UNKNOWN,
+            parameters,
+            notes,
+        )
+    };
+    let mut sink = Capture::default();
+    let mut left = [0.];
+    let mut right = [0.];
+    let calls = INSTRUMENT_CALLS.get();
+    let probe = HeapProbe::start();
+    let mut buffers = [
+        ChannelBuffer::output_only(OutputEndpoint::new(audio, 0), &mut left, 1).unwrap(),
+        ChannelBuffer::output_only(OutputEndpoint::new(audio, 1), &mut right, 1).unwrap(),
+    ];
+    for rejected in [
+        context(controls, NoteEvents::empty_for_block(0)),
+        context(ParameterEvents::empty_for_block(0), events),
+        context(ParameterEvents::new(&excess, 1, 3).unwrap(), events),
+        context(ParameterEvents::new(&invalid, 1, 1).unwrap(), events).without_parameter_events(),
+    ] {
+        assert!(
+            route
+                .process_with_output(1, rejected, &mut buffers, &mut sink)
+                .is_err()
+        );
+        assert_eq!(sink.len, 0);
+        assert_eq!(INSTRUMENT_CALLS.get(), calls);
+        assert_eq!(
+            route.runtime().parameters().get("gain"),
+            Some(&ParameterValue::Float(1.))
+        );
+    }
+    route
+        .process_with_output(1, context(controls, events), &mut buffers, &mut sink)
+        .unwrap();
+    assert_eq!(sink.len, 1);
+    assert_eq!(left[0].to_bits(), 0.25_f64.to_bits());
+    assert_eq!(INSTRUMENT_CALLS.get(), calls + 1);
+    let mut empty = [
+        ChannelBuffer::output_only(OutputEndpoint::new(audio, 0), &mut [], 0).unwrap(),
+        ChannelBuffer::output_only(OutputEndpoint::new(audio, 1), &mut [], 0).unwrap(),
+    ];
+    route
+        .process(
+            0,
+            context(
+                ParameterEvents::empty_for_block(0),
+                NoteEvents::empty_for_block(0),
+            ),
+            &mut empty,
+        )
+        .unwrap();
+    assert_eq!(INSTRUMENT_CALLS.get(), calls + 2);
+    assert_eq!(
+        route.runtime().parameters().get("gain"),
+        Some(&ParameterValue::Float(0.5))
+    );
+    probe.assert_empty();
+}
+
+fn mixed_midi() -> MidiEvent<'static> {
+    MidiEvent::new(1, EventPortIndex::new(2), MidiMessage::Short([0xb0, 7, 90]))
+}
+
+fn mixed_pass(translate: bool, sink: bool, withheld: bool) -> ([f64; 4], [Option<NoteEvent>; 8]) {
+    use InputEventIndex::{Midi, Note, Parameter};
+    let (mut runtime, input, _) = make_instrument();
+    let audio = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
+    let gain = runtime.schema().parameter_index("gain").unwrap();
+    let source = EventPortIndex::new(7);
+    let notes = [source_note(
+        1,
+        NoteEventKind::On {
+            address: note_address(if translate { source } else { input }, 42, 60),
+            velocity: NormalizedValue::new(0.75).unwrap(),
+        },
+    )];
+    let controls = [
+        ParameterEvent::set(1, gain, ParameterEventValue::Float(0.5)),
+        ParameterEvent::set(3, gain, ParameterEventValue::Float(0.25)),
+    ];
+    let midi = [mixed_midi()];
+    let transport = TransportSnapshot::new(TransportValues {
+        playing: Some(true),
+        ..TransportValues::default()
+    })
+    .unwrap();
+    let mut context = ProcessContext::with_events(
+        ProcessMode::BufferedRealtime,
+        &transport,
+        ParameterEvents::new(&controls, 4, 2).unwrap(),
+        NoteEvents::new(&notes, 4, 1).unwrap(),
+        MidiEvents::new(&midi, 4, 1, 0).unwrap(),
+    )
+    .with_input_order(&[Parameter(0), Note(0), Midi(0), Parameter(1)])
+    .unwrap();
+    if withheld {
+        context = context.without_parameter_events();
+    }
+    let mut left = [0.; 4];
+    let mut right = [0.; 4];
+    let mut buffers = [
+        ChannelBuffer::output_only(OutputEndpoint::new(audio, 0), &mut left, 4).unwrap(),
+        ChannelBuffer::output_only(OutputEndpoint::new(audio, 1), &mut right, 4).unwrap(),
+    ];
+    let mut capture = Capture::default();
+    let calls = INSTRUMENT_CALLS.get();
+    if translate {
+        let routes = NoteRoutes::new([NoteRoute::new(Some(source), input)]).unwrap();
+        let mut route = RoutedInstance::new(&mut runtime, routes, 1).unwrap();
+        let probe = HeapProbe::start();
+        if sink {
+            route
+                .process_with_output(4, context, &mut buffers, &mut capture)
+                .unwrap();
+        } else {
+            route.process(4, context, &mut buffers).unwrap();
+        }
+        probe.assert_empty();
+    } else if sink {
+        runtime
+            .process_source_with_output(
+                4,
+                context,
+                &mut ChannelBufferSlice::new(&mut buffers),
+                &mut capture,
+            )
+            .unwrap();
+    } else {
+        runtime.process(4, context, &mut buffers).unwrap();
+    }
+    assert_eq!(INSTRUMENT_CALLS.get(), calls + 1);
+    assert_eq!(
+        runtime.parameters().get("gain"),
+        Some(&ParameterValue::Float(if withheld { 1. } else { 0.25 }))
+    );
+    assert_eq!(left.map(f64::to_bits), right.map(f64::to_bits));
+    (left, capture.events)
 }
 
 #[test]
@@ -800,9 +1028,12 @@ fn routed_reset_matches_a_fresh_pass_without_rebuilding_storage() {
             ];
             route.process_with_output(
                 1,
-                ProcessMode::Realtime,
-                &TransportSnapshot::UNKNOWN,
-                NoteEvents::new(events, 1, 8).unwrap(),
+                ProcessContext::with_note_events(
+                    ProcessMode::Realtime,
+                    &TransportSnapshot::UNKNOWN,
+                    ParameterEvents::empty_for_block(1),
+                    NoteEvents::new(events, 1, 8).unwrap(),
+                ),
                 &mut buffers,
                 sink,
             )?;
@@ -901,9 +1132,12 @@ fn note_route_preserves_identity_offsets_and_output_order() {
     route
         .process_with_output(
             NOTE_FRAMES,
-            ProcessMode::Realtime,
-            &TransportSnapshot::UNKNOWN,
-            notes,
+            ProcessContext::with_note_events(
+                ProcessMode::Realtime,
+                &TransportSnapshot::UNKNOWN,
+                ParameterEvents::empty_for_block(NOTE_FRAMES),
+                notes,
+            ),
             &mut buffers,
             &mut capture,
         )
@@ -920,8 +1154,8 @@ fn note_route_preserves_identity_offsets_and_output_order() {
         assert_eq!(event.kind().address().key(), Some(note_key(60)));
     }
     drop(route);
-    assert_eq!(left, [0.0; NOTE_FRAMES as usize]);
-    assert_eq!(right, [0.0; NOTE_FRAMES as usize]);
+    assert_eq!(left, [0., 0.5, 0.5, 0.5, 0.5, 0., 0., 0.]);
+    assert_eq!(right, left);
     runtime.deactivate().unwrap();
 }
 
@@ -975,9 +1209,12 @@ fn render_routes_boundary_notes_once_in_source_order() {
                 ];
                 route.process_with_output(
                     block.frames,
-                    ProcessMode::Offline,
-                    &TransportSnapshot::UNKNOWN,
-                    NoteEvents::new(&events, block.frames, 3).unwrap(),
+                    ProcessContext::with_note_events(
+                        ProcessMode::Offline,
+                        &TransportSnapshot::UNKNOWN,
+                        ParameterEvents::empty_for_block(block.frames),
+                        NoteEvents::new(&events, block.frames, 3).unwrap(),
+                    ),
                     &mut buffers,
                     &mut capture,
                 )?;
@@ -1046,9 +1283,12 @@ fn note_routes_reject_duplicates_targets_and_unrouted_events_before_processing()
     assert!(matches!(
         route.process(
             NOTE_FRAMES,
-            ProcessMode::Offline,
-            &TransportSnapshot::UNKNOWN,
-            notes,
+            ProcessContext::with_note_events(
+                ProcessMode::Offline,
+                &TransportSnapshot::UNKNOWN,
+                ParameterEvents::empty_for_block(NOTE_FRAMES),
+                notes
+            ),
             &mut buffers,
         ),
         Err(RouteError::UnroutedNotePort { .. })
@@ -1078,9 +1318,12 @@ fn note_routes_reject_duplicates_targets_and_unrouted_events_before_processing()
     assert!(matches!(
         capacity_route.process(
             NOTE_FRAMES,
-            ProcessMode::Offline,
-            &TransportSnapshot::UNKNOWN,
-            notes,
+            ProcessContext::with_note_events(
+                ProcessMode::Offline,
+                &TransportSnapshot::UNKNOWN,
+                ParameterEvents::empty_for_block(NOTE_FRAMES),
+                notes
+            ),
             &mut buffers,
         ),
         Err(RouteError::NoteCapacityExceeded {
@@ -1118,9 +1361,12 @@ fn wildcard_note_route_preserves_note_identity() {
     route
         .process_with_output(
             NOTE_FRAMES,
-            ProcessMode::Offline,
-            &TransportSnapshot::UNKNOWN,
-            notes,
+            ProcessContext::with_note_events(
+                ProcessMode::Offline,
+                &TransportSnapshot::UNKNOWN,
+                ParameterEvents::empty_for_block(NOTE_FRAMES),
+                notes,
+            ),
             &mut buffers,
             &mut capture,
         )
