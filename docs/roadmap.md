@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — CLAP failure recovery
+## Active milestone — fallible spectral output
 
-A rejected block and a terminal processor failure can both return a process error. Only the latter requires a fresh activation. The [panic tests](../crates/chassis-clap/tests/host_panic_containment.rs) exercise explicit reactivation, but reset cannot report an error and hosts may defer or ignore restart requests. [Next task](next-runtime-slice.md): decide and test how the adapter signals terminal failure without retrying damaged DSP or causing restart loops.
+A single [Transform](../crates/chassis-dsp/src/spectral.rs) call can deliver multiple hops. A sink that captures a write error can suppress later writes but cannot stop further edits and transforms. [Next task](next-runtime-slice.md): let the caller return the original error immediately during input or final overlap, with a defined way to discard the failed stream.
+
+## Completed — CLAP failure recovery
+
+The [adapter](design/runtime.md#clap-terminal-failure) can ask the host once per instance to rebuild a failed activation. Rejected input remains retryable. [Headless checks](design/validation.md#clap-terminal-failure) cover ignored requests, recurring failures and explicit reactivation; host cooperation is not guaranteed.
 
 ## Completed — observable dynamics
 
@@ -30,9 +34,8 @@ The [mixed-rate checks](design/validation.md#mixed-rate-clip-boundaries) establi
 
 Work on one outcome at a time. A reproduced correctness defect takes precedence. The priorities below are ordered by consequence and reuse; the implementation choices remain open.
 
-1. **Let spectral consumers stop on failure.** [Transform](../crates/chassis-dsp/src/spectral.rs) can emit multiple hops per call. Its output callback cannot propagate an encoder or sink error. A captured error flag can suppress writes but cannot stop the remaining work. Define a fallible path for normal input and final overlap, with explicit discard or recovery, no callback after the first error, bounded storage and identical successful output. Do not add file types to DSP.
-2. **Extend reusable dynamics beyond self-detection.** The runtime can [route a sidechain](../crates/chassis-runtime/tests/support/linked_composition.rs), but the standalone compressor derives its detector from the samples it changes. Assess a keyed compressor with independent program and detector signals. Require one detector update per frame, agreement with self-detection when inputs match, preserved stereo balance and a direct caller that needs no component. Keep routing outside DSP.
-3. **Reduce export setup mistakes without silently breaking consumers.** A [main-only declaration](design/authoring-api.md) can compile with the default sidechain mapping and fail at initialization. Compare explicit mapping against earlier validation. The [unchanged M4 consumer](design/validation.md#sdk-upgrade-rehearsal) relies on the default. Preserve it or make a deliberate compatibility decision; never change stable host IDs to infer a topology. Check main-only, sidechain, instrument and event-only exports.
+1. **Extend reusable dynamics beyond self-detection.** The runtime can [route a sidechain](../crates/chassis-runtime/tests/support/linked_composition.rs), but the standalone compressor derives its detector from the samples it changes. Assess a keyed compressor with independent program and detector signals. Require one detector update per frame, agreement with self-detection when inputs match, preserved stereo balance and a direct caller that needs no component. Keep routing outside DSP.
+2. **Reduce export setup mistakes without silently breaking consumers.** A [main-only declaration](design/authoring-api.md) can compile with the default sidechain mapping and fail at initialization. Compare explicit mapping against earlier validation. The [unchanged M4 consumer](design/validation.md#sdk-upgrade-rehearsal) relies on the default. Preserve it or make a deliberate compatibility decision; never change stable host IDs to infer a topology. Check main-only, sidechain, instrument and event-only exports.
 
 At each milestone, record what a caller can now do, what it costs and which failure cases remain. Re-rank the next outcome against actual callers. Do not turn every uncovered edge case into another example project.
 

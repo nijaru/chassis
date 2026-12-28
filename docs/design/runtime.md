@@ -238,7 +238,15 @@ The optional [prepared publisher](runtime-services.md#audio-owned-runtime-one-sh
 
 Core callers that catch a panic from active DSP, reset, or its tail hook must abandon that active processor; containment does not restore its history.
 
-CLAP's void reset callback cannot report failure directly. Its adapter marks the activation unusable before entering reset, clearing that mark only after reset and completed-tail publication succeed. A contained unwind leaves subsequent reset calls inert and start/process calls failing without product DSP entry. No processor is reclaimed on the callback; deactivation and fresh activation provide recovery. A reset or its tail hook panicking before completion retains the last published tail snapshot.
+### CLAP terminal failure
+
+The adapter uses the runtime’s failed activation state, not the CLAP process status, to decide whether to request reactivation. A rejected input block returns an error without a recovery request. A returned processor error ends the run and the adapter can request restart before returning the error.
+
+Clack catches panics outside the adapter. No restart is requested during unwinding. The next process call reaching the runtime check, start, reset or stop can report the failed run. Without such a callback there may be no request. A reset or post-reset tail panic leaves the previous tail snapshot visible. A failed run rejects start and process and cannot re-enter product code on reset.
+
+A processor restart already signaled by this activation (for example a latency change) covers the failure. Otherwise the adapter makes at most **one failure-triggered restart request per plug-in instance**, marking it before calling the host. Neither reactivation nor successful blocks rearm it: a processor that always fails on its second block must not cause an automatic restart loop. Later failures still end the run. This limit does not govern independent state-load, latency or publication-fault notifications. A terminal publication fault can prevent reactivation altogether.
+
+The host may delay or ignore the request. Only deactivation reclaims the failed processor off audio; fresh activation builds another processor. Restart does not roll back output or recover DSP history. See the [headless checks](validation.md#clap-terminal-failure).
 
 ## Extending the runtime
 
