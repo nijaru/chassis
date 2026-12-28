@@ -1,10 +1,10 @@
-# Current task — capture compressor history during export
+# Current task — stage a file-backed stereo export
 
-[Milestone](roadmap.md#active-milestone--capture-during-export) · [Replay contract](design/composition.md#compressor-before-automated-echoes) · [Work counts](design/validation.md#compressor-before-automated-echoes)
+[Milestone](roadmap.md#active-milestone--staged-file-export) · [Metered export](design/composition.md#metered-stereo-export) · [Checkpoint publication](design/composition.md#checkpoint-capture-during-export)
 
-The compressor example currently reconstructs one checkpoint in a separate pass through 65,517 input frames. Capture it while the same audio is already being processed for a full export.
+A failed write can leave part of a stereo frame. A failed flush can leave every byte. Exercise the caller’s publication boundary with real files in a disposable test directory.
 
-1. Request one absolute input boundary. Save the compressor state immediately before that frame, including when it falls inside a processing block. Keep the existing gain, delay, drain and output schedules intact.
-2. Publish the candidate with the successful export only. Cover cancellation and input, write or flush failure after capture. A failed attempt must not replace a previously valid checkpoint.
-3. Compare audio, readings, reader counts and subsequent seek results with the existing independent prefix pass. Check exact block boundaries, zero calls and the input end. Account for detector work and storage; retain the heap probe.
-4. Keep capture optional and caller-owned. Do not add a checkpoint cache, public runtime API or new dependency. Record whether the extra pass can be removed from the ordinary example path.
+1. Start with a known destination and a saved compressor checkpoint. Use the existing raw PCM render path with a newly created sibling staging file. Never truncate the destination to begin an attempt.
+2. Publish the completed output before replacing the caller’s readings and checkpoint. Distinguish render, flush and final file-operation failures. Keep filesystem setup, cleanup and publication outside the processing loop.
+3. Verify successful replacement byte for byte. Exercise cancellation after writing a prefix, a write or flush error and a failed final publication. Check that the old destination and saved result survive, no owned staging file leaks and a fresh retry succeeds.
+4. Document tested platform semantics and limits. Do not claim crash durability, cross-filesystem replacement or callback-safe I/O. Keep this a headless caller example without new dependencies, codec work or a public SDK sink API.

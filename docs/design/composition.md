@@ -160,7 +160,15 @@ The [stateful selection example](../../crates/chassis-runtime/examples/support/c
 
 A checkpoint at c holds a compressor clone after processing [0,c). For a nonempty selection starting at s, use the saved state only if c ≤ max(0, s−7) and the prefix is still valid. Otherwise start with a fresh compressor at zero. Position both readers and restore both gains at the chosen origin. Rebuild delays and compensation from empty; discard their output up to s. Only input frames advance the compressor. It produces no tail of its own.
 
-An edit to A before c invalidates this checkpoint. An edit at c runs next and needs no invalidation. This rule assumes fixed placement, sample rate and compressor settings. The checkpoint contains no downstream gains, delay lines or meter state. The [comparison](validation.md#compressor-before-automated-echoes) uses a separate pass over A to prepare one checkpoint. It needs neither managed processor snapshots nor a shared cache.
+An edit to A before c invalidates this checkpoint. An edit at c runs next and needs no invalidation. This rule assumes fixed placement, sample rate and compressor settings. The checkpoint contains no downstream gains, delay lines or meter state. The [original comparison](validation.md#compressor-before-automated-echoes) used a separate pass over A. The current example captures state during export without managed processor snapshots or a shared cache.
+
+### Checkpoint capture during export
+
+A full project render can request one absolute input boundary from zero through the input end. Reject a later boundary before reading. The [insert](../../crates/chassis-runtime/examples/support/source_tails.rs) advances its linked detector through the frames strictly before the requested boundary, clones the state and next frame number once, then processes the rest of the block. This splits only the compressor loop. Gains, delays, compensation and output still see the original blocks. Zero calls and silent drain never advance the detector.
+
+The candidate stays local until the driver completes and the destination flushes. Only a successful summary can replace a previously saved checkpoint. An incomplete render, read error, processing failure or destination error leaves the old checkpoint alone, even when the requested input frame has passed. This is an application publication rule, not a guarantee that output bytes can be rolled back.
+
+The [capture checks](validation.md#checkpoint-capture-during-export) keep the independent prefix pass in tests only. One requested checkpoint avoids repeating work when the project is already being rendered; it does not accelerate a first seek without a usable checkpoint.
 
 ### Stateful preview checkpoints
 

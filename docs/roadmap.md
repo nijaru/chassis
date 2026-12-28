@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — capture during export
+## Active milestone — staged file export
 
-The [streamed export](design/validation.md#streamed-placed-sources) combines [finite echo preroll](design/validation.md#finite-echo-preroll), [held gain](design/validation.md#held-gain-on-seek) and [compressor replay](design/validation.md#compressor-before-automated-echoes). Preparing the saved detector currently repeats a full prefix pass. [Next](next-runtime-slice.md), capture one requested checkpoint during an ordinary export and verify that failed attempts cannot publish it.
+The [streamed export](design/validation.md#streamed-placed-sources) can [capture compressor state](design/validation.md#checkpoint-capture-during-export) without a second pass. An unsuccessful render withholds its result but can still leave partial output. [Next](next-runtime-slice.md), stage a file-backed export and verify that the caller preserves the previous destination and checkpoint on failure.
 
 ### Foundation review
 

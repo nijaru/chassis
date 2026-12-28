@@ -521,6 +521,14 @@ One checkpoint including its frame number occupied 48 bytes on this target. Its 
 
 The [shared render loop](composition.md#compressor-before-automated-echoes) passed its heap probe. The [focused release checks](#metered-stereo-export) passed (61 default, 67 all features), as did workspace tests (534/558), formatting and warning-denied workspace Clippy (1.98.0 and stable).
 
+### Checkpoint capture during export
+
+At `b8380f3` on macOS arm64, Rust 1.98.0, the [aligned example](../../crates/chassis-runtime/examples/support/compressor_seek.rs) captured at input boundaries 0, 65,517, 65,520, 65,524, 65,525 and 65,530. Frame 65,517 was tested inside an eight-frame block and exactly at a block end. The schedules included zero calls. Each captured state matched a release probe on a separately processed prefix. Subsequent selections matched the sequential reference bytes and channel measurements under three schedules, including fallback from checkpoints later than the required audio.
+
+With and without capture at 65,517, the full project produced identical reports, both channels’ readings and all 1,048,528 bytes. Each pass read 16 A frames and 65,527 B frames. The detector cursor advanced once per input frame (65,530 steps) and never during the six drain frames. The [prior separate pass](#compressor-before-automated-echoes) added 65,517 detector steps and read seven additional A frames for that checkpoint. Inline capture kept one 48-byte candidate in addition to live state on this target. The full-output test preallocated its comparison destinations outside the heap probe. These are work and storage counts, not a wall-clock speedup.
+
+Requesting 65,531 failed before either read. With a candidate requested at 65,516, cancellation after 65,520 input frames, premature EOF, a short write and a failed flush all withheld the new result. The previously saved 65,517 state still reproduced the selection. The [capture path](composition.md#checkpoint-capture-during-export) passed the render-loop heap probe, [focused release checks](#metered-stereo-export) (61 default, 67 all features), workspace tests (534/558), formatting and warning-denied workspace Clippy (1.98.0 and stable).
+
 ### Delayed mixed path
 
 At `3cd59eb`, macOS arm64, Rust 1.98.0, reran the [mixed example commands](#mixed-stereo-path) with `--test compensation` added to the regression command. Six example tests and 81 focused regressions passed. All-feature release DSP/runtime tests (365), all-feature workspace tests (550), formatting and warning-denied runtime Clippy passed; formatting and Clippy also passed on stable.
