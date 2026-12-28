@@ -258,6 +258,28 @@ Six processes ran 12 rounds per case with all six orders twice. Each timed obser
 
 Stride alone did not consistently help. The full-row result warrants a separate production comparison, not a speed claim for the unchanged library or other targets. All seven estimator tests, 65 release all-feature DSP tests, both default and all-feature preflights, the normal timed harness, formatting and warning-denied workspace Clippy passed locally.
 
+### Production inter-sample peak kernel
+
+Compared `76ed959` and `0525eb4` on Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, default features and bench profile, no core pinning. Build the [ordinary benchmark](../../crates/chassis-dsp/benches/true_peak.rs) at each revision with `cargo +1.98.0 bench --locked -p chassis-dsp --bench true_peak --no-run`. Retain each executable separately. Run six pairs without arguments, reversing order each pair. Unlike [the layout trial](#inter-sample-peak-phase-layout-trial), this measures the public meter, not a copy of the loop.
+
+The [baseline protocol](#inter-sample-peak-baseline) uses nine batches of 65,536 samples per configuration and a separate completion pass on 256 primed meters. Values are medians of six run medians in ns/sample (last row ns/completion). Savings are median [range] of the six paired percentages.
+
+| Input / block | Before | After | Savings (%) |
+| --- | ---: | ---: | ---: |
+| f32 / 32 | 105.20 | 45.32 | 56.73 [56.44–57.87] |
+| f32 / 128 | 105.16 | 45.20 | 57.11 [56.20–58.60] |
+| f32 / 512 | 105.22 | 45.15 | 57.10 [56.15–57.79] |
+| f32 / 2,048 | 105.04 | 45.14 | 57.04 [56.64–57.74] |
+| f64 / 32 | 104.93 | 45.61 | 56.49 [56.07–57.02] |
+| f64 / 128 | 104.84 | 45.32 | 56.62 [54.73–57.82] |
+| f64 / 512 | 104.61 | 45.50 | 56.57 [55.49–56.86] |
+| f64 / 2,048 | 104.78 | 45.30 | 56.57 [56.25–57.33] |
+| Completion | 6,694 | 2,929 | 56.17 [55.14–56.70] |
+
+Keep the padded row. In the linked `TruePeakMeter::observe_sample`, `otool -tvV` showed four two-lane f64 multiplies and adds per tap instead of three pairs and a scalar remainder. First construction and reset had no consistent gain. The coefficient payload grew from 3,584 to 4,096 shared bytes; both meters occupied 536 bytes per channel on this target. No target-specific code or changed deployment requirements. Do not extrapolate timings to other CPUs, compiler versions or live deadlines.
+
+A disposable release application linked both local Git revisions. It compared running and completed peak bits over 65,536 deterministic samples in f64 and narrowed f32 with signed zeros, subnormals, infinities and NaNs. Blocks of 1, 31, 64, 257 and 2,048 samples included periodic completion and explicit reset. All comparisons matched. The retained preflight checks the zero column and compares the seven original phases against a narrow table. Default and all-feature preflights passed, as did seven release estimator tests (including heap, lookahead and independent accuracy checks), 65 release all-feature DSP tests, 533 default and 557 all-feature workspace tests, both isolated core consumers, formatting and warning-denied workspace Clippy.
+
 ### Standalone EQ baseline
 
 At `c82cf83`, Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, default features and Cargo bench profile, no core pinning:

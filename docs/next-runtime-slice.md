@@ -1,11 +1,10 @@
-# Current task — verify the production inter-sample peak kernel
+# Current task — meter a completed stereo export
 
-[Milestone](roadmap.md#active-milestone--verify-the-production-inter-sample-peak-kernel) · [Layout trial](design/validation.md#inter-sample-peak-phase-layout-trial) · [Estimator contract](design/measurement.md#inter-sample-peak-estimate)
+[Milestone](roadmap.md#active-milestone--measure-completed-exports) · [Independent source tails](design/composition.md#independent-source-tails) · [Measurement](design/measurement.md)
 
-Determine whether the full-row improvement survives in the public meter. Do not change the interpolation grid, coefficient values, arithmetic order, history, latency, API or standards claims.
+Show how a caller can write and measure the same stereo presentation stream with fixed scratch. Start from the [aligned source example](../crates/chassis-runtime/examples/support/source_tails.rs). Keep the sink and publication policy in the example; no codec, device or new runtime API is required.
 
-1. Test eight f64 slots per row in the production kernel. Generate only seven fractional phases; the last slot must stay zero and participate in the peak reduction. Keep the original seven-lane reference available for differential checks without exposing private weights. Update the benchmark's private table access in the same change.
-2. Verify bitwise equivalence, lookahead, non-finite handling, reset, completion, heap behavior and existing independent accuracy tests. Inspect the actual optimized production loop, not the phase trace.
-3. Interleave old and candidate production runs using the ordinary true_peak benchmark, not --layout. Compare both precisions and completion. Retain only with a repeatable benefit and unchanged behavior. Document storage and target limits.
-
-After the decision, review the SDK foundations against application needs rather than automatically selecting another micro-optimization.
+1. Send only valid latency-trimmed frames to a caller-owned sink and per-channel sample peak, RMS and inter-sample peak meters. Include the finite drain exactly once. Use asymmetric channels and a trailing crest that requires finalization. Never meter discarded preroll, unused scratch or the estimator's own padding as output.
+2. Check frame counts, audio and completed readings against a separately assembled whole-buffer reference across uneven partitions. Only the test reference may require memory proportional to duration. Verify the processing loop has no heap traffic with a bounded test sink.
+3. Return completed measurements only after a successful export. Exercise cancellation in drain, tail cutoff and sink failure. Distinguish a written prefix from a committed result; do not assume rollback. Verify a fresh attempt matches the reference.
+4. Record which responsibilities remained with the application, any duplicated validation or timing logic, and the checks run. Use that evidence to decide whether a shared helper is justified.

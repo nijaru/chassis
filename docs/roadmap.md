@@ -2,9 +2,16 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — verify the production inter-sample peak kernel
+## Active milestone — measure completed exports
 
-The [layout trial](design/validation.md#inter-sample-peak-phase-layout-trial) reduced observation time by about 57% on one arm64 machine only when the peak reduction consumed the zero lane. [Next](next-runtime-slice.md), test that change in the library. Then review foundation gaps against application needs before scheduling more kernel work.
+[Next](next-runtime-slice.md), demonstrate an application rendering and metering a delayed mix without keeping the full output in memory. The export and its measurements must cover exactly the same presentation frames. Reject partial results on cancellation, cutoff or error.
+
+### Foundation review
+
+- **Standalone use:** [isolated Cargo projects](design/validation.md#isolated-core-consumers) exercise DSP and runtime independently. Keep them separate. Further kernel optimization needs a measured workload.
+- **Application execution:** [aligned sources](design/composition.md#independent-source-tails) already cover trim, overlap and drain. The [completed stream check](design/measurement.md#completed-stream-check) measures a whole signal but does not test the render driver's valid output bounds. Connect those paths before introducing a graph or another rendering abstraction.
+- **Deployment and presentation:** retain the format consumers and [independent presentation schedules](design/media-execution.md#independent-schedules) as regression checks. A display can skip observations; an export cannot skip samples. Neither a new adapter nor a live device is needed to test that distinction.
+- **Release readiness:** the [core stability gates](design/sdk-baseline.md#core-stability-gates) still require explicit compatibility and platform decisions. Successful headless examples do not qualify live deadlines or host sessions.
 
 ## Mixed audio execution
 
@@ -16,7 +23,7 @@ The [cost comparison](design/validation.md#mixed-execution-cost-isolation) did n
 
 The [EQ](design/validation.md#standalone-eq-baseline), [linked compressor](design/validation.md#standalone-linked-compressor-baseline) and [streaming analyzer](design/validation.md#standalone-spectral-baseline) now have reproducible standalone correctness, resource and timing checks on macOS arm64. EQ showed no consistent late-decay penalty. Compressor history matters even during silence. FFT work depends on completed windows, so keep streaming analysis independent of in-place transforms.
 
-The [peak and RMS baseline](design/validation.md#sample-peak-and-rms-baseline) separates observation from reads. Rising maxima cost more than steady levels for RMS. Retain scaled, compensated accumulation. The [inter-sample peak baseline](design/validation.md#inter-sample-peak-baseline) found similar observation costs across block sizes and precisions. Finishing a short selection can cost more than observing it.
+The [peak and RMS baseline](design/validation.md#sample-peak-and-rms-baseline) separates observation from reads. Rising maxima cost more than steady levels for RMS. Retain scaled, compensated accumulation. The [inter-sample peak baseline](design/validation.md#inter-sample-peak-baseline) found similar observation costs across block sizes and precisions. Finishing a short selection can cost more than observing it. The [production comparison](design/validation.md#production-inter-sample-peak-kernel) retained the padded coefficient row: about 57% lower observation time on the tested M3 Max with unchanged peak results.
 
 The [planar stereo trial](design/validation.md#planar-stereo-chain) retained ordinary slices. The [dual-precision insert](design/validation.md#dual-precision-embedded-compressor) handles f32 and f64 through one detector and rounds only the completed mix. Neither required a new buffer abstraction. The [threshold edit](design/validation.md#compressor-threshold-edits) changes the next target without resetting release. Use the [qualification policy](design/validation.md#standalone-dsp-qualification) for further interface changes.
 
