@@ -94,6 +94,8 @@ NoteAddress
 
 Wildcard/unspecified targeting must use typed semantics rather than raw sentinel integers in product code.
 
+Use [`event.with_port(destination)`](../../crates/chassis-runtime/src/events.rs) to forward a semantic note to a concrete port. It replaces the port even when the source port is unspecified. Offset, operation, velocity or expression, note ID, channel and key remain unchanged, including unspecified fields. The edit does not check the schema or select a route. For output, ordinary notes need a compatible output port, but `End` reports completion on the original input port. [Direction checks](validation.md#semantic-note-port-edits) still apply after an edit.
+
 The native semantic families are:
 
 - note on/off;

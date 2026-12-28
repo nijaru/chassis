@@ -1,9 +1,9 @@
-# Current task — change a semantic note port without rebuilding the payload
+# Current task — match wildcard note targets to voices
 
-[Milestone](roadmap.md#active-milestone--preserve-note-payloads-when-changing-ports) · [Control, note and sidechain routes](design/composition.md#control-note-and-sidechain-routes) · [Events](design/events-transport.md)
+[Milestone](roadmap.md#active-milestone--wildcard-note-targeting) · [Semantic notes](design/events-transport.md#semantic-note-events) · [Expression](design/events-transport.md#note-expression)
 
-The [prepared route](../crates/chassis-runtime/src/composition/routing.rs) and [instrument processor](../crates/chassis-runtime/tests/routing.rs) reconstruct addresses and match every note kind just to replace a port. [MIDI](../crates/chassis-runtime/src/midi.rs) already offers `with_port`.
+The [instrument probe](../examples/clap-note-probe/src/lib.rs) uses a local four-field predicate for both voice targeting and deciding whether one pending completion covers another. A missing ID on a target covers an identified voice; the reverse does not hold. Equality and symmetric overlap cannot replace this operation.
 
-1. Add the smallest corresponding operation to [NoteEvent](../crates/chassis-runtime/src/events.rs). Preserve offset, kind, note ID, channel, key and all payloads. Keep route selection and schema/direction validation separate from changing an address.
-2. Replace the duplicated reconstruction. Check other callers, notably [realtime output](../crates/chassis-runtime/tests/realtime_alloc.rs). Distinguish forwarding an event from creating voice-lifetime feedback: `End` refers to an input, not an ordinary output port.
-3. Check all variants against independently constructed expected events, wildcard fields, equal offsets, output validation and allocation behavior. Retain direct versus routed checks. Run focused release and workspace gates and record the result.
+1. Trace each comparison, including deferred completions across retriggers. Define a directional operation on [NoteAddress](../crates/chassis-runtime/src/events.rs) if the same semantics apply. Keep source legality, voice selection, expression timing and completion policy outside the operation.
+2. Check concrete, wildcard and conflicting port, channel, key and ID combinations in both directions. Migrate the probe without changing its bounded storage or feedback policy. Verify the [exported note checks](../crates/chassis-clap/tests/exported_notes.rs), including expressions preceding onset, no-ID completions and retriggers.
+3. Run focused release and workspace gates. If the probe changes, rebuild and qualify its package with the pinned validator and bounded fuzz per the CLAP workflow. Record runtime and format evidence separately.

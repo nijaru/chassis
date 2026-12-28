@@ -68,6 +68,12 @@ At `7932723` on macOS arm64 with Rust 1.98.0, `cargo test --release --locked -p 
 
 Workspace tests passed (551 default, 575 all features), as did formatting and warning-denied workspace Clippy on 1.98.0 and stable. These checks qualify timing only, not resampling or synchronization.
 
+## Semantic note port edits
+
+At `159bbe2` on macOS arm64, [event tests](../../crates/chassis-runtime/src/events.rs) compared all five note operations against independently constructed events at the same offset, with concrete and wildcard addresses. The [routed instrument](../../crates/chassis-runtime/tests/routing.rs) forwarded onset, expression and release to its output and returned `End` at the release offset on its input. The [output checks](../../crates/chassis-runtime/tests/native_notes.rs) rejected `End` retargeted to an output. Thread-local probes observed no allocation or release during routed processing and [mixed event echo](../../crates/chassis-runtime/tests/realtime_alloc.rs).
+
+Rust 1.98.0 passed the runtime library and four focused release suites (149 default, 157 all features), workspace tests (565/592), warning-denied runtime rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on 1.98.0 and 1.101.0. The three isolated core consumers passed as regressions, not note-routing tests.
+
 ## Automation alongside routed notes
 
 At `46454fe` on macOS arm64, the [routing tests](../../crates/chassis-runtime/tests/routing.rs) compared direct delivery to translation from note port 7. The source ordered a gain set, note-on and MIDI message at offset 1, then a second set at 3. Both paths invoked DSP once, retained buffered realtime mode and playing transport, and produced stereo levels [0, 0.25, 0.25, 0.125] with held gain 0.25. Withheld controls yielded [0, 0.5, 0.5, 0.5] and retained unity gain. Captured note output matched; both paths also ran without a sink.

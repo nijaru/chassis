@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — preserve note payloads when changing ports
+## Active milestone — wildcard note targeting
 
-The [runtime route](../crates/chassis-runtime/src/composition/routing.rs) and [instrument](../crates/chassis-runtime/tests/routing.rs) both reconstruct every note kind to change one port. [Next task](next-runtime-slice.md): give authors a lossless note port edit analogous to `MidiEvent::with_port`.
+The [instrument probe](../examples/clap-note-probe/src/lib.rs) compares four address fields for expression, termination and deferred completion. [Next task](next-runtime-slice.md): make the direction of wildcard matching explicit without moving voice management into the runtime.
+
+## Completed — semantic note port edits
+
+[`NoteEvent::with_port`](design/events-transport.md#semantic-note-events) changes only the port. [Routing and output checks](design/validation.md#semantic-note-port-edits) distinguish forwarded notes from voice completion on the original input.
 
 ## Completed — automation alongside routed notes
 
