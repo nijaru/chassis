@@ -1,10 +1,9 @@
-# Current task — project absolute parameter steps into bounded blocks
+# Current task — deliver automation alongside routed notes
 
-[Milestone](roadmap.md#active-milestone--bounded-step-projection) · [Block delivery](design/composition.md#block-delivery) · [Ordered mixed steps](design/composition.md#ordered-mixed-steps)
+[Milestone](roadmap.md#active-milestone--automation-alongside-routed-notes) · [Block delivery](design/composition.md#block-delivery) · [Processing](design/runtime.md#processing)
 
-The [embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) scans all wet edits per block. The [export](../crates/chassis-runtime/examples/support/source_tails.rs) consumes prepared gain points and fills a fixed array. Both translate absolute frame positions into parameter sets. `RenderBlock::offset` handles one point and `Ramp::project` handles one segment; neither selects an ordered batch or checks destination capacity.
+Both [RoutedInstance entry points](../crates/chassis-runtime/src/composition/routing.rs) build a context with empty parameter and MIDI streams. A caller with destination-local automation cannot use the prepared note route and deliver that automation in one block. Processing twice would advance history twice.
 
-1. Trace both callers and identify the smallest reusable operation for ordered plain sets in `chassis-runtime`. Compare a borrowed window of prepared points with a consuming cursor. Avoid repeatedly scanning the whole timeline and avoid callback allocation. Preserve source order at equal offsets. Keep seek restoration, coalescing, parameter semantics and routing with callers.
-2. Cover half-open boundaries, nonzero origins, adjacent blocks, empty input and drains, position overflow and insufficient scratch. Specify what changes on rejection and how to retry without losing or duplicating points. Do not assume downstream DSP failure can be retried.
-3. Migrate both callers if the shared operation simplifies them. Check rendered samples, held values, partition independence and heap behavior, including rejection. Keep existing ramp and mixed-destination ordering contracts. If the callers need incompatible semantics, document the evidence rather than imposing a scheduler.
-4. Run focused release tests, the isolated offline consumer and workspace gates. Record the user-visible result and remaining limits before advancing the task.
+1. Trace [routing callers](../crates/chassis-runtime/tests/routing.rs) and compare accepting an existing process context with separate stream arguments. Keep one shared note translation path, with and without an output sink. Preserve transport, mode and destination-local controls. Make the handling of other streams explicit; do not invent MIDI remapping or a total order across streams.
+2. Compare routed delivery against a single direct runtime call with manually translated notes and timed parameter sets. Check equal offsets, held endpoints, output, zero frames and one DSP invocation. Preserve existing note-only capabilities.
+3. Verify frame mismatch, invalid controls, unrouted notes and capacity rejection before DSP, corrected retry, terminal processor errors and heap behavior. Run focused release and workspace gates, migrate callers and record evidence.

@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — bounded step projection
+## Active milestone — automation alongside routed notes
 
-The [embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) scans absolute wet controls for each block. The [export](../crates/chassis-runtime/examples/support/source_tails.rs) advances a prepared gain cursor and fills fixed scratch. Both need ordered, block-local sets, but only the export coalesces edits and restores a held value after seeking. [Next task](next-runtime-slice.md): isolate the shared projection and capacity checks without taking over those application decisions.
+[`RoutedInstance`](../crates/chassis-runtime/src/composition/routing.rs) currently constructs empty parameter streams even though the runtime accepts notes and automation together. [Next task](next-runtime-slice.md): deliver both in one processing call, with or without an output sink.
+
+## Completed — bounded step projection
+
+[FloatSteps](design/composition.md#block-delivery) projects ordered sets into caller storage without consuming points. The [two migrated callers](design/validation.md#bounded-float-step-projection) share capacity and offset checks while retaining separate seek and coalescing policies.
 
 ## Completed — CLAP audio port declarations
 
@@ -38,7 +42,7 @@ The [mixed-rate checks](design/validation.md#mixed-rate-clip-boundaries) establi
 | --- | --- |
 | Standalone DSP and analysis | [EQ](design/equalization.md), [dynamics](design/dynamics.md), [meters](design/measurement.md) and optional [spectral processing](design/spectral.md) have distinct state and delivery rules. Keep direct slice and frame calls. A mandatory processor trait would make whole-program measurement and variable-output transforms imitate an insert. Require a concrete caller for new operations. |
 | Runtime and composition | [Admission and failure](design/runtime.md#processing) distinguish retryable input from damaged DSP. [Prepared resources](design/runtime-services.md) have separate publication and reclamation rules. Keep one owner of active history. An export checkpoint of a known kernel does not justify serializing live components or moving timeline and file policy into the runtime. |
-| Authoring | [Typed controls and stereo traversal](design/validation.md#linked-stereo-transform) reduce repeated validation and lane handling. Absolute event windows still require caller code in the [embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) and [export](../crates/chassis-runtime/examples/support/source_tails.rs). The latter coalesces plain sets; the [mixed router](design/composition.md#ordered-mixed-steps) preserves destination order. Share offset calculation only where ordering, overflow and retry semantics agree. |
+| Authoring | [Typed controls and stereo traversal](design/validation.md#linked-stereo-transform) reduce repeated validation and lane handling. Plain float sets now share window selection in the [embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) and [export](../crates/chassis-runtime/examples/support/source_tails.rs). The latter coalesces plain sets; the [mixed router](design/composition.md#ordered-mixed-steps) preserves destination order. Share offset calculation only where ordering, overflow and retry semantics agree. |
 | Realtime and performance | Heap probes and [useful-DSP benchmarks](design/validation.md#realtime-allocation-and-performance) cover specific workloads. They do not establish worst-case deadlines. The [layout trial](design/validation.md#planar-stereo-chain) and [routing measurements](design/validation.md#mixed-execution-cost-isolation) do not justify a new buffer model or scheduler. Profile a failing workload before changing either. |
 | Media and devices | [Independent schedules](design/media-execution.md#independent-schedules) demonstrate why skipping a display update must not skip audio. Keep time conversion independent of transport and device clocks. These simulations do not qualify a live device, graphics backend or host. |
 

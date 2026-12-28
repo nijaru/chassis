@@ -68,6 +68,14 @@ At `7932723` on macOS arm64 with Rust 1.98.0, `cargo test --release --locked -p 
 
 Workspace tests passed (551 default, 575 all features), as did formatting and warning-denied workspace Clippy on 1.98.0 and stable. These checks qualify timing only, not resampling or synchronization.
 
+## Bounded float step projection
+
+At `6b83a6b` on macOS arm64, [render tests](../../crates/chassis-runtime/tests/render.rs) checked decreasing positions, coincident sets, strict predecessor lookup, adjacent and repeated windows, empty input and positions near `usize::MAX`. Two slots for three points reported three required without writing. Exact and larger retries reproduced all three sets. An oversized frame range left scratch unchanged. Thread-local probes observed no heap activity during lookup, projection or rejection. This does not establish deadlines or a speedup over a forward cursor.
+
+The [embedded compressor](../../crates/chassis-runtime/examples/embedded_compressor.rs) retained bitwise sample and held-value checks in both precisions. The [export](../../crates/chassis-runtime/examples/support/export_checks.rs) repeated an origin block after a drain and recovered the same coalesced offset-zero edit. The three focused release suites passed 33 tests each run, default and all features. All three [isolated consumers](#isolated-core-consumers) passed. The export produced 13 stereo frames (208 bytes); frames 11..13 matched after six input and six drain frames.
+
+Rust 1.98.0 workspace tests passed (562 default, 589 all features), along with warning-denied runtime rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on 1.98.0 and 1.101.0.
+
 ## SDK foundation review
 
 At `5704ae1` on macOS arm64, the 23 commits in `013e787..5704ae1` changed no files under `crates/*/src`. The changes covered the [offline export](#offline-export-walkthrough), [external consumer](#independent-offline-application), [mixed-rate timing](#mixed-rate-clip-boundaries), tests, CI and documentation. `cargo +1.98.0 tree --locked --edges normal -p chassis-time -p chassis-dsp -p chassis-runtime` showed no normal dependencies for any of the three default packages. Optional features and adapters are separate.
