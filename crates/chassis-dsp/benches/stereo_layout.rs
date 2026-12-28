@@ -84,9 +84,10 @@ impl Path {
                 [*l, *r] = frame;
             }
         } else {
-            for (l, r) in left.iter_mut().zip(right) {
-                [*l, *r] = chain.link.process_stereo([*l, *r]);
-            }
+            chain
+                .link
+                .process_stereo_planar(left, right)
+                .map_err(|_| ())?;
         }
         Ok(())
     }

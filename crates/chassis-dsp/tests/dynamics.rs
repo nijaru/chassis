@@ -3,7 +3,7 @@
 #[path = "../../test-support/heap.rs"]
 mod heap;
 
-use chassis_dsp::dynamics::{Compressor, CompressorError};
+use chassis_dsp::dynamics::{Compressor, CompressorError, StereoLengthMismatch};
 use heap::HeapProbe;
 
 fn close(actual: f64, expected: f64) {
@@ -407,6 +407,83 @@ fn matching_keys_reproduce_self_detection_across_partitions() {
             linked.gain_reduction_db().to_bits()
         );
     }
+}
+
+#[test]
+fn planar_blocks_match_packed_and_frame_processing_across_edits() {
+    let mut left = [0.02; 37];
+    let mut right = [-0.01; 37];
+    right[0] = -1.;
+    left[13] = 0.75;
+    left[14..20].fill(-0.);
+    right[14..20].fill(0.);
+    right[32] = 2.;
+    let dry: [_; 37] = std::array::from_fn(|i| [left[i], right[i]]);
+    let mut packed = dry;
+    let mut planar = Compressor::new(48_000., -24., 4., 2., 10.).unwrap();
+    let mut blocks = planar.clone();
+    let mut frames = planar.clone();
+    let probe = HeapProbe::start();
+    let mut start = 0;
+    for end in [0, 1, 13, 14, 20, 32, 37] {
+        if start == 13 {
+            for c in [&mut planar, &mut blocks, &mut frames] {
+                c.set_ratio(1.).unwrap();
+            }
+        } else if start == 20 {
+            for c in [&mut planar, &mut blocks, &mut frames] {
+                c.set_ratio(3.).unwrap();
+                c.set_threshold_db(-36.).unwrap();
+            }
+        }
+        planar
+            .process_stereo_planar(&mut left[start..end], &mut right[start..end])
+            .unwrap();
+        planar.process_stereo_planar(&mut [], &mut []).unwrap();
+        blocks.process_stereo_block(&mut packed[start..end]);
+        for i in start..end {
+            let expected = frames.process_stereo(dry[i]).map(f64::to_bits);
+            assert_eq!(packed[i].map(f64::to_bits), expected);
+            assert_eq!([left[i], right[i]].map(f64::to_bits), expected);
+        }
+        let expected = frames.gain_reduction_db().to_bits();
+        assert_eq!(planar.gain_reduction_db().to_bits(), expected);
+        assert_eq!(blocks.gain_reduction_db().to_bits(), expected);
+        start = end;
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn planar_length_rejection_leaves_both_lanes_and_detector_retryable() {
+    let mut c = Compressor::new(48_000., -20., 2., 1., 10.).unwrap();
+    c.process_stereo([0., -1.]);
+    let mut reference = c.clone();
+    let probe = HeapProbe::start();
+    for (l, r) in [(3, 2), (2, 3), (0, 3), (3, 0)] {
+        let mut left = [0.01, 1., -0.];
+        let mut right = [-0.5, 0., 0.02];
+        let dry = [left, right];
+        assert_eq!(
+            c.process_stereo_planar(&mut left[..l], &mut right[..r]),
+            Err(StereoLengthMismatch { left: l, right: r })
+        );
+        assert_eq!(left.map(f64::to_bits), dry[0].map(f64::to_bits));
+        assert_eq!(right.map(f64::to_bits), dry[1].map(f64::to_bits));
+        assert_eq!(
+            c.gain_reduction_db().to_bits(),
+            reference.gain_reduction_db().to_bits()
+        );
+        c.process_stereo_planar(&mut left, &mut right).unwrap();
+        for i in 0..3 {
+            let expected = reference.process_stereo([dry[0][i], dry[1][i]]);
+            assert_eq!(
+                [left[i], right[i]].map(f64::to_bits),
+                expected.map(f64::to_bits)
+            );
+        }
+    }
+    probe.assert_empty();
 }
 
 #[test]

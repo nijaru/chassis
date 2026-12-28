@@ -377,10 +377,11 @@ impl Insert {
 
 impl Checkpoint {
     fn advance(&mut self, left: &mut [f64], right: &mut [f64], frames: Range<usize>) {
-        for i in frames {
-            [left[i], right[i]] = self.state.process_stereo([left[i], right[i]]);
-            self.next += 1;
-        }
+        let count = frames.len();
+        self.state
+            .process_stereo_planar(&mut left[frames.clone()], &mut right[frames])
+            .expect("both channels cover the same checkpoint interval");
+        self.next += count;
     }
 }
 
