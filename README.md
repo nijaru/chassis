@@ -32,7 +32,7 @@ Pin a Chassis commit in your `Cargo.toml` and keep your lockfile. For standalone
 chassis-dsp = { git = "https://github.com/nijaru/chassis", rev = "<commit SHA>" }
 ```
 
-Copy the [linked compressor](crates/chassis-dsp/examples/linked_compressor.rs) from that revision into `src/main.rs` and run `cargo run --release`. It changes threshold inside an uneven block, preserves release history and checks both channels against frame-by-frame processing. [CI checks this example](docs/design/validation.md#isolated-core-consumers) outside the workspace.
+Copy the [linked compressor](crates/chassis-dsp/examples/linked_compressor.rs) from that revision into `src/main.rs` and run `cargo run --release`. It changes threshold inside an uneven block, checks both channels against frame-by-frame processing and reads gain reduction through silence. It also uses a [separate stereo key](docs/design/dynamics.md#external-detection) to duck another signal. [CI checks this example](docs/design/validation.md#isolated-core-consumers) outside the workspace.
 
 The [EQ preview](crates/chassis-dsp/examples/eq_preview.rs) processes two paths in blocks, mixes them and replays their history to reproduce a selection. Run it with `cargo run --locked -p chassis-dsp --example eq_preview`.
 

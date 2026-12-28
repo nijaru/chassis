@@ -478,6 +478,14 @@ All three [isolated consumers](#isolated-core-consumers) passed. The DSP-only ex
 
 Workspace tests passed (552 default, 576 all features), as did formatting and warning-denied all-target, all-feature Clippy on Rust 1.98.0 and 1.101.0, cargo-deny and cargo-machete. The accessor reads the existing scalar; no processing arithmetic or storage changed. No timing or host qualification was run.
 
+### External compressor detection
+
+At `2bd4c89` on macOS arm64, all 13 [release dynamics tests](../../crates/chassis-dsp/tests/dynamics.rs) passed on Rust 1.98.0. Over 257 frames, the signed mono key selected by magnitude and the linked stereo key produced identical gain bits. Applying the gain reproduced mono self-detection and both stereo channels bitwise. Stereo block sizes 1, 17, 64 and 257 preserved final reduction. A separate analytical check switched keys, edited threshold, followed release into self-detection and checked reset and unity ratio. The thread-local heap probe observed no allocations or frees in that sequence.
+
+All three [isolated consumers](#isolated-core-consumers) passed. The DSP-only caller used a right-only unit peak to duck a separate stereo signal. After 240 silent key frames at 48 kHz, reduction fell from 10 to 6.065307 dB despite the continuing program. Both output channels matched the analytical gain.
+
+The compressor benchmark passed 24 partition preflights with `--verify-only`; no timing run was made. Workspace tests passed (555 default, 582 all features), as did warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on Rust 1.98.0 and 1.101.0.
+
 ### Mixed stereo path
 
 At `ab2001b`, macOS arm64, Rust 1.98.0:

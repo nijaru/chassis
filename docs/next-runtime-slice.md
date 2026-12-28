@@ -1,12 +1,10 @@
-# Current task — drive the compressor from an external key
+# Current task — prevent mismatched CLAP audio port declarations
 
-[Milestone](roadmap.md#active-milestone--external-compressor-detection) · [Detector contract](design/dynamics.md) · [Standalone processor](../crates/chassis-dsp/src/dynamics.rs)
+[Milestone](roadmap.md#active-milestone--clap-audio-port-declarations) · [Authoring contract](design/authoring-api.md) · [Upgrade witness](design/validation.md#sdk-upgrade-rehearsal)
 
-A caller ducking stereo audio should be able to use a separate mono or linked stereo key. Today the detector always sees the program material. Feeding the key through a second compressor and inferring the gain from its output fails during silence and duplicates work.
+A main-only stereo effect must currently override `ClapExport::CLAP_AUDIO_PORTS`. Otherwise the default references an undeclared sidechain and the host sees initialization fail. An existing sidechain-capable consumer relies on that same default.
 
-1. Choose the smallest direct operation that lets the caller apply the existing smoothed gain to independent program samples. Compare a detector step returning a linear multiplier with keyed frame methods. Trace mono and stereo use, including a silent key and silent program. Keep routing, key selection and wet/dry mixing outside DSP.
-2. Advance the same history exactly once per frame. Specify the finite input domain, linking rule and how switching between self and external detection interacts with threshold edits, reset and the current dB reading. Preserve the convenience and arithmetic of ordinary self-detection.
-3. Extend the [dynamics tests](../crates/chassis-dsp/tests/dynamics.rs). Verify matching keys reproduce self-detected samples and reduction, a right-only key ducks both channels equally, a silent key releases even over a loud program, and a silent program does not freeze detection. Check partitions, edits, reset, unity ratio and heap behavior. Demonstrate direct use without a component.
-4. Run release dynamics checks, the compressor benchmark’s correctness preflight, the isolated DSP consumer and workspace gates. Record evidence and advance the task.
-
-Do not add a routing graph, runtime sidechain policy, new dependency or plug-in export.
+1. Trace the [export declaration](../crates/chassis-clap/src/lib.rs), [mapping validation](../crates/chassis-clap/src/audio.rs) and [main-only failure](../crates/chassis-clap/tests/host_main_only.rs). Identify what a developer can learn before loading a package and what information is lost during setup.
+2. Compare explicit declarations, a safe default for known schemas and earlier actionable validation. Keep one source of truth for port validation. Preserve explicit mappings, stable host IDs and reciprocal in-place pairs. Do not infer host IDs from labels, dense positions or declaration order. Check compatibility with the unchanged M4 consumer before deciding on any source break.
+3. Demonstrate the improvement for a main-only author. Check sidechain, instrument, event-only and invalid custom mappings. Keep format policy in the adapter; no runtime schema change merely to accommodate CLAP.
+4. Run affected tests, workspace gates and the unchanged consumer upgrade check. Follow the packaged conformance workflow for adapter changes. Record what changed for authors and which mistakes still require setup validation. Reassess the next priority against concrete callers.

@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — external compressor detection
+## Active milestone — CLAP audio port declarations
 
-A caller ducking a stereo track needs the level of a separate signal to control the gain. The runtime can [route a sidechain](../crates/chassis-runtime/tests/support/linked_composition.rs), but the [standalone compressor](design/dynamics.md) always detects the signal it processes. [Next task](next-runtime-slice.md): let a DSP-only caller use an independent key without duplicating detector history or adopting runtime routing.
+A [main-only component](design/authoring-api.md) can compile with the default sidechain mapping and fail at initialization. The [unchanged M4 consumer](design/validation.md#sdk-upgrade-rehearsal) relies on the default. [Next task](next-runtime-slice.md): make this mistake easier to prevent or diagnose without silently changing host port IDs or breaking the existing consumer.
+
+## Completed — external compressor detection
+
+A [mono or linked stereo key](design/dynamics.md#external-detection) can drive a single gain multiplier for any number of program channels. The [isolated DSP example](design/validation.md#external-compressor-detection) ducks stereo audio without runtime routing.
 
 ## Completed — fallible spectral output
 
@@ -36,11 +40,7 @@ The [mixed-rate checks](design/validation.md#mixed-rate-clip-boundaries) establi
 
 ## After the active milestone
 
-Work on one outcome at a time. A reproduced correctness defect takes precedence. The priorities below are ordered by consequence and reuse; the implementation choices remain open.
-
-**Reduce export setup mistakes without silently breaking consumers.** A [main-only declaration](design/authoring-api.md) can compile with the default sidechain mapping and fail at initialization. Compare explicit mapping against earlier validation. The [unchanged M4 consumer](design/validation.md#sdk-upgrade-rehearsal) relies on the default. Preserve it or make a deliberate compatibility decision; never change stable host IDs to infer a topology. Check main-only, sidechain, instrument and event-only exports.
-
-At each milestone, record what a caller can now do, what it costs and which failure cases remain. Re-rank the next outcome against actual callers. Do not turn every uncovered edge case into another example project.
+Review the remaining gaps against real callers before choosing the next task. Prioritize reproduced defects, missing operations and measured consumer costs over more variations of existing examples. Keep the [foundation review](design/validation.md#sdk-foundation-review) as historical evidence.
 
 ## Shared core stability
 

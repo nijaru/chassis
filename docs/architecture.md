@@ -36,7 +36,7 @@ These are entry points, not a mandatory stack. The design goal is to compose ord
 
 [Short-gap interpolation](design/repair.md) reconstructs only the supplied PCM interval. The caller identifies damage and decides whether to accept a replacement.
 
-Keep numerical operations independent of component metadata. A stateful kernel can own history and scratch without owning a schema. A component adds the lifecycle, automation and persistence needed for reusable deployment. A whole-file measurement can accumulate and finalize outside a callback; it need not simulate an audio output or implement `Process<S>`.
+Keep numerical operations independent of component metadata. A stateful kernel can own history and scratch without owning a schema. For example, an [external compressor key](design/dynamics.md#external-detection) is a sample or frame; routing a sidechain port to it belongs to the caller. A component adds the lifecycle, automation and persistence needed for reusable deployment. A whole-file measurement can accumulate and finalize outside a callback; it need not simulate an audio output or implement `Process<S>`.
 
 Use slices or arrays when they express the operation. Sample access should not require runtime endpoint identities. Justify shared views with callers that need layout, borrowing or alias guarantees those types cannot express conveniently. Keep contiguous access cheap. A fixed-rate insert, a windowed analyzer and a rate converter need not consume and produce the same number of frames or implement a common trait.
 

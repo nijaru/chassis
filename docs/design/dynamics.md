@@ -1,6 +1,6 @@
 # Linked peak compressor
 
-[`Compressor`](../../crates/chassis-dsp/src/dynamics.rs) processes finite `f64` PCM without a component runtime. Use one instance per mono stream or linked stereo pair. `process_sample` and `process` advance mono history. `process_stereo` and `process_stereo_block` advance the same state once per complete `[left, right]` frame. Do not process a linked pair as two mono calls. Empty blocks leave history unchanged. Cloning copies history; `reset` restores unity gain.
+[`Compressor`](../../crates/chassis-dsp/src/dynamics.rs) processes finite `f64` PCM without a component runtime. Use one instance per independent detector. `process_sample` and `process` advance mono history. `process_stereo` and `process_stereo_block` advance the same state once per complete `[left, right]` frame. Do not process a linked pair as two mono calls. Empty blocks leave history unchanged. Cloning copies history; `reset` restores unity gain.
 
 ## Signal path
 
@@ -18,17 +18,25 @@ Silence targets zero. The knee is hard. A 4:1 ratio leaves 3 dB above threshold 
 
 [JUCE's compressor](https://docs.juce.com/master/classjuce_1_1dsp_1_1Compressor.html) exposes the same four controls. [FFmpeg's acompressor](https://ffmpeg.org/ffmpeg-filters.html#acompressor) also offers RMS detection and average linking. Here peak detection, maximum linking and dB smoothing are fixed; equal knob settings do not imply matching other processors. The implementation uses no external code or dependency.
 
+## External detection
+
+Call `next_gain(key)` with a finite signed mono sample or `next_stereo_gain([left, right])` with a finite stereo frame. Each advances the detector once and returns the **linear amplitude multiplier** for that frame. A mono key uses its absolute value; stereo uses the larger magnitude, not a sum or average. Multiply every linked program sample by that one result. The key layout does not constrain the program layout.
+
+The [standalone example](../../crates/chassis-dsp/examples/linked_compressor.rs) uses a separate stereo key. The caller aligns the key and program at the detector rate and decides which channels share gain. Keep stepping the key even when the program is silent. A silent key releases toward unity even over loud program audio.
+
+Self-detection uses the same steps internally. Switch sources at frame boundaries without resetting history. Calling a gain step **and** a self-detecting process method for one frame advances twice. Use the readout below to inspect the last step without advancing.
+
 ## Gain reduction
 
-`gain_reduction_db()` reads the nonnegative smoothed reduction used for the most recent mono sample or linked stereo frame. After a block this is the last frame’s value, not a maximum. It starts at zero, stays zero at 1:1 and returns to zero on reset. Reading copies one scalar without advancing history. Empty blocks and threshold edits leave it unchanged. Clones initially agree and then evolve independently.
+`gain_reduction_db()` reads the nonnegative smoothed reduction from the most recent detector update, whether self-detected or externally keyed. After a block this is the last frame’s value, not a maximum. It starts at zero, stays zero at 1:1 and returns to zero on reset. Reading copies one scalar without advancing history. Empty blocks and threshold edits leave it unchanged. Clones initially agree and then evolve independently.
 
 The reading describes the compressor before any wet/dry mix. It follows release through processed silence even though both output samples are zero. The [standalone example](../../crates/chassis-dsp/examples/linked_compressor.rs) checks the reading against nonzero audio, then follows it through silence.
 
 ## Threshold changes
 
-Call `set_threshold_db(db)` immediately before the affected mono sample or linked stereo frame. For a block, split the slices at the edit and process the two parts with the same instance. The setter checks the same inclusive −120 to +24 dBFS range as construction, then writes one scalar. Invalid or non-finite edits return `CompressorError::Threshold` without changing settings or history. The last accepted edit before processing wins. Rate, ratio and time constants remain fixed.
+Call `set_threshold_db(db)` immediately before the affected detector step. For a block, split the slices at the edit and process the two parts with the same instance. The setter checks the same inclusive −120 to +24 dBFS range as construction, then writes one scalar. Invalid or non-finite edits return `CompressorError::Threshold` without changing settings or history. The last accepted edit before processing wins. Rate, ratio and time constants remain fixed.
 
-Changing threshold preserves the current reduction in dB. The next frame computes a new target and applies the usual attack or release before multiplying both channels. There is no threshold interpolation or click-free guarantee: zero attack or release can make gain step. A unity ratio still bypasses compression. Clones carry their own settings and history; reset clears reduction but keeps the edited threshold. Reconstructing the compressor instead would discard the release from earlier peaks.
+Changing threshold preserves the current reduction in dB. The next frame computes a new target and applies the usual attack or release before returning or applying the multiplier. There is no threshold interpolation or click-free guarantee: zero attack or release can make gain step. A unity ratio still bypasses compression. Clones carry their own settings and history; reset clears reduction but keeps the edited threshold. Reconstructing the compressor instead would discard the release from earlier peaks.
 
 ## Evidence
 
