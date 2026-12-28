@@ -316,34 +316,12 @@ impl Process<f64> for InstrumentProcessor {
                 NoteEventKind::Expression { .. } => {}
             }
             gates[event.offset() as usize..].fill(self.gate);
-            let address = kind.address();
-            let out_address = NoteAddress::new(
-                self.output,
-                address.note_id(),
-                address.channel(),
-                address.key(),
-            );
-            let mapped = match kind {
-                NoteEventKind::On { velocity, .. } => NoteEventKind::On {
-                    address: out_address,
-                    velocity,
-                },
-                NoteEventKind::Off { velocity, .. } => NoteEventKind::Off {
-                    address: out_address,
-                    velocity,
-                },
-                NoteEventKind::Choke { .. } => NoteEventKind::Choke {
-                    address: out_address,
-                },
-                NoteEventKind::Expression { expression, .. } => NoteEventKind::Expression {
-                    address: out_address,
-                    expression,
-                },
-                NoteEventKind::End { .. } => NoteEventKind::End {
-                    address: out_address,
-                },
+            // Voice completion refers to the original input, not the echo output.
+            let forwarded = match kind {
+                NoteEventKind::End { .. } => *event,
+                _ => event.with_port(self.output),
             };
-            match block.try_push_note_event(NoteEvent::new(event.offset(), mapped)) {
+            match block.try_push_note_event(forwarded) {
                 Ok(()) | Err(EventOutputError::NoSink) => {}
                 Err(error) => return Err(error.into()),
             }
@@ -1085,31 +1063,41 @@ fn note_route_preserves_identity_offsets_and_output_order() {
     let source_port = EventPortIndex::new(7);
     let routes = NoteRoutes::new([NoteRoute::new(Some(source_port), input_port)]).unwrap();
     let output_buffer = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
-    let mut route = RoutedInstance::new(&mut runtime, routes, 3).unwrap();
+    let mut route = RoutedInstance::new(&mut runtime, routes, 4).unwrap();
     let expression = NoteExpression::new(NoteExpressionKind::Expression, 0.5).unwrap();
-    let events = [
-        source_note(
-            1,
-            NoteEventKind::On {
-                address: note_address(source_port, 42, 60),
-                velocity: NormalizedValue::new(0.75).unwrap(),
-            },
-        ),
-        source_note(
-            3,
-            NoteEventKind::Expression {
-                address: note_address(source_port, 42, 60),
-                expression,
-            },
-        ),
-        source_note(
-            5,
-            NoteEventKind::Off {
-                address: note_address(source_port, 42, 60),
-                velocity: NormalizedValue::new(0.25).unwrap(),
-            },
-        ),
-    ];
+    let events = |port, feedback| {
+        [
+            source_note(
+                1,
+                NoteEventKind::On {
+                    address: note_address(port, 42, 60),
+                    velocity: NormalizedValue::new(0.75).unwrap(),
+                },
+            ),
+            source_note(
+                3,
+                NoteEventKind::Expression {
+                    address: note_address(port, 42, 60),
+                    expression,
+                },
+            ),
+            source_note(
+                5,
+                NoteEventKind::Off {
+                    address: note_address(port, 42, 60),
+                    velocity: NormalizedValue::new(0.25).unwrap(),
+                },
+            ),
+            source_note(
+                5,
+                NoteEventKind::End {
+                    address: note_address(feedback, 42, 60),
+                },
+            ),
+        ]
+    };
+    let expected = events(output_port, input_port);
+    let events = events(source_port, source_port);
     let notes = NoteEvents::new(&events, NOTE_FRAMES, 8).unwrap();
     let mut left = [0.0; NOTE_FRAMES as usize];
     let mut right = [0.0; NOTE_FRAMES as usize];
@@ -1143,16 +1131,9 @@ fn note_route_preserves_identity_offsets_and_output_order() {
         )
         .unwrap();
     heap.assert_empty();
-    assert_eq!(capture.len, 3);
+    assert_eq!(capture.len, expected.len());
     assert_eq!(capture.rejected, 0);
-    assert_eq!(capture.events[0].unwrap().offset(), 1);
-    assert_eq!(capture.events[1].unwrap().offset(), 3);
-    assert_eq!(capture.events[2].unwrap().offset(), 5);
-    for event in capture.events[..3].iter().flatten() {
-        assert_eq!(event.kind().address().port(), Some(output_port));
-        assert_eq!(event.kind().address().note_id(), Some(NoteId::new(42)));
-        assert_eq!(event.kind().address().key(), Some(note_key(60)));
-    }
+    assert_eq!(&capture.events[..capture.len], &expected.map(Some));
     drop(route);
     assert_eq!(left, [0., 0.5, 0.5, 0.5, 0.5, 0., 0., 0.]);
     assert_eq!(right, left);

@@ -5,10 +5,7 @@ use core::fmt;
 use crate::{
     automation::ParameterEvent,
     buffer::ChannelBuffer,
-    events::{
-        EventDialect, EventPortDirection, EventPortIndex, EventSink, NoteAddress, NoteEvent,
-        NoteEventKind, NoteEvents,
-    },
+    events::{EventDialect, EventPortDirection, EventPortIndex, EventSink, NoteEvent, NoteEvents},
     parameters::ParameterIndex,
     process::{ChannelBufferSlice, ProcessContext},
     runtime::{InstanceLifecycleError, InstanceProcessError, InstanceRuntime, Process, Processor},
@@ -480,8 +477,7 @@ impl<'a, P: Processor> RoutedInstance<'a, P> {
             usize::try_from(self.max_events).map_err(|_| RouteError::ScratchAllocation)?;
         self.scratch.clear();
         for event in notes.iter() {
-            let kind = event.kind();
-            let address = kind.address();
+            let address = event.kind().address();
             let Some(route) = self
                 .routes
                 .iter()
@@ -498,33 +494,7 @@ impl<'a, P: Processor> RoutedInstance<'a, P> {
                     maximum,
                 });
             }
-            let destination = NoteAddress::new(
-                route.destination,
-                address.note_id(),
-                address.channel(),
-                address.key(),
-            );
-            let mapped = match kind {
-                NoteEventKind::On { velocity, .. } => NoteEventKind::On {
-                    address: destination,
-                    velocity,
-                },
-                NoteEventKind::Off { velocity, .. } => NoteEventKind::Off {
-                    address: destination,
-                    velocity,
-                },
-                NoteEventKind::Choke { .. } => NoteEventKind::Choke {
-                    address: destination,
-                },
-                NoteEventKind::Expression { expression, .. } => NoteEventKind::Expression {
-                    address: destination,
-                    expression,
-                },
-                NoteEventKind::End { .. } => NoteEventKind::End {
-                    address: destination,
-                },
-            };
-            self.scratch.push(NoteEvent::new(event.offset(), mapped));
+            self.scratch.push(event.with_port(route.destination));
         }
         Ok(())
     }

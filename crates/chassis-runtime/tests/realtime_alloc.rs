@@ -440,21 +440,16 @@ impl Process<f32> for EventEcho {
         // emit directly while traversing real source order.
         for event in block.ordered_events().unwrap() {
             if let InputEventRef::Note(event) = event {
-                let address = event.kind().address();
-                let kind = if let NoteEventKind::Expression { expression, .. } = event.kind() {
-                    NoteEventKind::Expression {
-                        address: NoteAddress::new(
-                            EventPortIndex::new(1),
-                            address.note_id(),
-                            address.channel(),
-                            address.key(),
-                        ),
-                        expression,
-                    }
-                } else {
-                    NoteEventKind::End { address }
+                let output = match event.kind() {
+                    NoteEventKind::Expression { .. } => event.with_port(EventPortIndex::new(1)),
+                    kind => NoteEvent::new(
+                        event.offset(),
+                        NoteEventKind::End {
+                            address: kind.address(),
+                        },
+                    ),
                 };
-                block.try_push_note_event(NoteEvent::new(event.offset(), kind))?;
+                block.try_push_note_event(output)?;
             } else if let InputEventRef::Midi(event) = event {
                 block.try_push_midi_event(event.with_port(EventPortIndex::new(1)))?;
             }

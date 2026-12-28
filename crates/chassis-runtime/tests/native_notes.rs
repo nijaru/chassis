@@ -526,8 +526,8 @@ fn expression_domains_are_finite_and_values_are_held_sets_with_full_wildcards() 
 #[test]
 fn output_validates_direction_dialect_offset_order_and_attempt_budget() {
     use EventOutputError::*;
-    let valid = on(Some(OUTPUT), 2);
-    let input_end = end(Some(INPUT), 3);
+    let valid = on(Some(INPUT), 2).with_port(OUTPUT);
+    let input_end = end(None, 3).with_port(INPUT);
     let expression = NoteEvent::new(
         3,
         NoteEventKind::Expression {
@@ -537,7 +537,7 @@ fn output_validates_direction_dialect_offset_order_and_attempt_budget() {
     );
     let script = vec![
         (on(Some(INPUT), 0), Err(TargetRejected)),
-        (end(Some(OUTPUT), 0), Err(TargetRejected)),
+        (end(Some(INPUT), 0).with_port(OUTPUT), Err(TargetRejected)),
         (on(Some(EventPortIndex::new(2)), 0), Err(TargetRejected)),
         (on(Some(EventPortIndex::new(99)), 0), Err(TargetRejected)),
         (on(Some(OUTPUT), 8), Err(OffsetOutOfRange)),

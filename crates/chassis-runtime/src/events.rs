@@ -496,6 +496,24 @@ impl NoteEvent {
         self.offset
     }
 
+    /// Target a concrete port, replacing even a wildcard port. All other
+    /// address fields, the operation, its payload and the offset are unchanged.
+    ///
+    /// This does not validate the destination. When emitting
+    /// [`NoteEventKind::End`] feedback, use the original input port.
+    #[must_use]
+    pub const fn with_port(mut self, port: EventPortIndex) -> Self {
+        let address = match &mut self.kind {
+            NoteEventKind::On { address, .. }
+            | NoteEventKind::Off { address, .. }
+            | NoteEventKind::Choke { address }
+            | NoteEventKind::Expression { address, .. }
+            | NoteEventKind::End { address } => address,
+        };
+        address.port = Some(port);
+        self
+    }
+
     /// Return the semantic note operation.
     #[must_use]
     pub const fn kind(self) -> NoteEventKind {
@@ -872,6 +890,49 @@ mod tests {
 
     fn velocity(value: f64) -> NormalizedValue {
         NormalizedValue::new(value).expect("test velocity is normalized")
+    }
+
+    #[test]
+    fn changing_note_ports_preserves_every_payload_and_wildcard() {
+        let events = |address| {
+            [
+                NoteEventKind::On {
+                    address,
+                    velocity: velocity(0.75),
+                },
+                NoteEventKind::Expression {
+                    address,
+                    expression: NoteExpression::new(NoteExpressionKind::Tuning, -3.25).unwrap(),
+                },
+                NoteEventKind::Off {
+                    address,
+                    velocity: velocity(0.125),
+                },
+                NoteEventKind::Choke { address },
+                NoteEventKind::End { address },
+            ]
+            .map(|kind| NoteEvent::new(7, kind))
+        };
+        let port = EventPortIndex::new(9);
+        for (from, to) in [
+            (
+                address(),
+                NoteAddress::new(
+                    port,
+                    Some(NoteId::new(42)),
+                    NoteChannel::new(1),
+                    NoteKey::new(60),
+                ),
+            ),
+            (
+                NoteAddress::with_optional_port(None, None, None, NoteKey::new(64)),
+                NoteAddress::new(port, None, None, NoteKey::new(64)),
+            ),
+        ] {
+            let mapped = events(from).map(|event| event.with_port(port));
+            assert_eq!(mapped, events(to));
+            assert!(NoteEvents::new(&mapped, 8, 5).is_ok());
+        }
     }
 
     #[test]
