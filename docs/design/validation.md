@@ -7,7 +7,7 @@ Choose the smallest check that exercises the change. No automated job requires a
 | When | Checks |
 | --- | --- |
 | During development | Run the affected package or integration test, e.g. `cargo test --locked -p chassis-runtime --test realtime_alloc`. Use `--all-features` for shared preparation. |
-| Push to main | [Rust CI](../../.github/workflows/ci.yml) on Linux: formatting, Clippy, rustdoc, dependency policy, default core and all-feature workspace tests, standalone Rust probes, [isolated DSP and runtime consumers](#isolated-core-consumers), [M4 upgrade](#sdk-upgrade-rehearsal) and native unload. |
+| Push to main | [Rust CI](../../.github/workflows/ci.yml) on Linux: formatting, Clippy, rustdoc, dependency policy, default core and all-feature workspace tests, standalone Rust probes, [isolated core consumers](#isolated-core-consumers), [independent offline application](#independent-offline-application), [M4 upgrade](#sdk-upgrade-rehearsal) and native unload. |
 | Pull request or manual qualification | Full Rust CI adds macOS and Windows default-feature tests and shared-preparation checks, macOS unload and device linking, Linux and macOS native VST3 hosts and exhaustive Loom model. [CLAP Conformance](../../.github/workflows/clap-conformance.yml) runs independently on all three platforms. |
 | Candidate review | Dispatch both workflows on the same revision. Check the tested SHA, not just the branch. Repeat affected [cost](#realtime-allocation-and-performance), [compatibility](#sdk-upgrade-rehearsal) and unsafe-boundary checks. Only test a named DAW when reviewing that integration. |
 
@@ -165,7 +165,7 @@ Assess each algorithm through its public sample or block API without a component
 
 ### Isolated core consumers
 
-Run `RUSTUP_TOOLCHAIN=1.98.0 python3 .github/scripts/check-external-core.py` from the checkout root. The [script](../../.github/scripts/check-external-core.py) copies each example from committed HEAD into a separate temporary Cargo project. Cargo metadata must show only the consumer and its one SDK package from that exact local Git revision. Each release run uses the resulting lockfile. This catches accidental dependencies that workspace feature selection or dev-dependencies can hide.
+Run `RUSTUP_TOOLCHAIN=1.98.0 python3 .github/scripts/check-external-core.py` from the checkout root. The [script](../../.github/scripts/check-external-core.py) copies each example from committed HEAD into a separate temporary Cargo project. Cargo metadata must show exactly the consumer and its expected SDK packages from that local Git revision. The first two projects each require one package; the [offline application](#independent-offline-application) requires both. Each release run uses the resulting lockfile. This catches accidental dependencies that workspace feature selection or dev-dependencies can hide.
 
 At `9145b30` on macOS arm64 with Rust 1.98.0, a clean depth-one checkout passed both checks:
 
@@ -548,6 +548,14 @@ At `ef36980` on macOS arm64, Rust 1.98.0, the [metered export commands](#metered
 Testing the same example ran 15 named cases. The [reference checks](../../crates/chassis-runtime/examples/support/export_checks.rs) still compare the uncompressed mix with hand-placed samples and separately rendered inserts. All 420 selection comparisons retained byte, reading and work-count checks. Other cases cover [heap-free streaming](../../crates/chassis-runtime/examples/support/aligned_stream.rs), [fragmented input and gain history](../../crates/chassis-runtime/examples/support/pcm_inputs.rs), [stateful replay and invalidation](../../crates/chassis-runtime/examples/support/compressor_seek.rs), cancellation and [staged file replacement](#staged-file-export).
 
 The same 15 test names ran in default and all-feature workspace tests (547/571 passed) and focused release runs with compensation, render and realtime allocation tests (74/80 passed). The higher counts reflect separately discovered checks, not additional platform coverage. Formatting and warning-denied workspace Clippy passed on 1.98.0 and stable.
+
+### Independent offline application
+
+At `1b89acc` on macOS arm64 with Rust 1.98.0, ran the [isolated core consumer command](#isolated-core-consumers) from a clean depth-one local checkout with an empty Cargo home. The DSP-only and runtime-only runs still passed. The third Cargo project used the [three walkthrough sources](../../README.md#use-chassis-from-another-cargo-project) without any test modules. Metadata contained the application and only `chassis-runtime` and `chassis-dsp`, both pinned to the same local Git commit. The check compares package names, sources and multiplicities regardless of metadata order.
+
+The locked release run exported 13 stereo frames (208 bytes). The last two frames matched a checkpoint-backed replay byte for byte with six input and six drain frames. In a disposable commit, ignoring the checkpoint reproduced the audio but consumed ten input frames, failing the release assertion. Adding `chassis-time` to the generated application separately failed metadata validation. All temporary consumers were removed on success and both failures.
+
+Ruff lint and formatting and Arbitre without ShellCheck passed. This checks the standalone application build and execution, not the [workspace-only regressions](#offline-export-walkthrough), hosted CI results, adapter behavior or host support.
 
 ### Delayed mixed path
 

@@ -1,10 +1,10 @@
-# Current task — run the offline application outside the workspace
+# Current task — map source edits onto a different project rate
 
-[Milestone](roadmap.md#active-milestone--an-independent-offline-application) · [Walkthrough](design/validation.md#offline-export-walkthrough) · [Isolated consumers](design/validation.md#isolated-core-consumers)
+[Milestone](roadmap.md#active-milestone--mixed-rate-source-timing) · [Independent schedules](design/media-execution.md#independent-schedules) · [Time conversion](../crates/chassis-time/src/lib.rs)
 
-Verify that an application can combine standalone DSP with runtime rendering without workspace-only dependencies or test support.
+Use a headless caller with a 44,100 Hz source and a 48,000 Hz project. Establish which project frames belong to a placed source interval and when a source-timed gain step first applies. Do not change the existing single-rate walkthrough.
 
-1. Extend `.github/scripts/check-external-core.py` with a separate temporary Cargo application. Copy the committed `aligned_inputs.rs` and only its normal support modules, preserving their relative paths. Keep the two existing single-dependency consumers.
-2. Pin both packages to the same selected commit. Check the resolved package names and sources without relying on metadata order. Require the locked release run to reproduce the checkpoint-backed selection.
-3. Verify from a clean shallow checkout and exercise a failing consumer. Check temporary directory cleanup on both paths. Keep this headless; no adapters, publication or new package dependencies.
-4. Document the minimal files and commands for an independent caller. Record what the check proves separately from workspace tests and deployment qualification.
+1. Choose and document an origin and half-open boundary rule. Use `chassis-time` to map absolute source offsets, not a sum of rounded block lengths. Account for placement separately from the source trim.
+2. Compare adjacent crops, a complete interval and differently partitioned delivery against an independent exact-ratio reference. Cover a nonzero source trim, a fractional boundary, a step exactly on a shared boundary and a long sequence that exposes cumulative rounding error.
+3. Verify no missing or duplicated project frames or edits. Include a negative control with rounded block lengths. Check the reverse rate direction if the boundary rule can collapse a nonempty interval.
+4. Keep this a timing check. Use labelled frames or already converted PCM; do not claim resampling, filter quality, converter delay compensation or device synchronization. Record whether the current time API suffices before proposing any shared helper.

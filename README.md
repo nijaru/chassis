@@ -59,7 +59,17 @@ To run standalone DSP before a managed component, try `cargo run --locked -p cha
 
 For a two-source mix, run `cargo run --locked -p chassis-runtime --example aligned_inputs`. The [walkthrough](crates/chassis-runtime/examples/aligned_inputs.rs) exports 13 stereo frames to memory, prints per-channel peak, RMS and estimated true peak, then checks the last two frames against a replay from [saved compressor state](docs/design/composition.md#checkpoint-capture-during-export). The [renderer](crates/chassis-runtime/examples/support/source_tails.rs) handles placement, gain steps, delay compensation and finite echoes.
 
-Run `cargo test --release --locked -p chassis-runtime --example aligned_inputs` for the [regression checks](docs/design/validation.md#offline-export-walkthrough), including streaming, fragmented reads, heap bounds and [staged file replacement](docs/design/composition.md#staged-file-export).
+To run the [offline application outside this workspace](docs/design/validation.md#independent-offline-application), create an Edition 2024 binary with both `chassis-dsp` and `chassis-runtime` pinned to the same commit as above. Copy three files from that revision’s `crates/chassis-runtime/examples/`:
+
+| Source | Destination |
+| --- | --- |
+| [aligned_inputs.rs](crates/chassis-runtime/examples/aligned_inputs.rs) | `src/main.rs` |
+| [support/source_tails.rs](crates/chassis-runtime/examples/support/source_tails.rs) | `src/support/source_tails.rs` |
+| [support/stereo.rs](crates/chassis-runtime/examples/support/stereo.rs) | `src/support/stereo.rs` |
+
+Run `cargo generate-lockfile` and `cargo run --release --locked`. This copies only the runnable path. The test modules stay in Chassis.
+
+From the Chassis checkout, run `cargo test --release --locked -p chassis-runtime --example aligned_inputs` for the [regression checks](docs/design/validation.md#offline-export-walkthrough), including streaming, fragmented reads, heap bounds and [staged file replacement](docs/design/composition.md#staged-file-export).
 
 For a [multi-block offline edit](examples/clap-conformance/dsp/examples/offline_edit.rs), restore a preset and render the same trim ramp with four different block schedules. The example checks every stereo sample and the final state without loading a plug-in:
 

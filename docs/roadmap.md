@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — an independent offline application
+## Active milestone — mixed-rate source timing
 
-The [offline export walkthrough](design/validation.md#offline-export-walkthrough) now runs separately from the regression fixtures. [Next](next-runtime-slice.md), build and run it outside the workspace with only DSP and runtime at the same revision. Keep the [single-package consumers](design/validation.md#isolated-core-consumers) as independent checks.
+The [independent offline application](design/validation.md#independent-offline-application) combines DSP and runtime on a single frame clock. [Next](next-runtime-slice.md), check how a caller maps clip boundaries and edits from 44.1 kHz into a 48 kHz project without accumulating rounding error. Keep source timing separate from audio conversion quality.
 
 ### Foundation review
 
@@ -29,7 +29,7 @@ The [planar stereo trial](design/validation.md#planar-stereo-chain) retained ord
 
 ## Shared core stability
 
-Test default time, DSP and runtime independently of optional features. The [isolated consumer checks](design/validation.md#isolated-core-consumers) now exercise a stateful compressor edit with only the DSP package and gain recall with only the runtime. Keep the [unchanged consumer and saved-state check](design/validation.md#sdk-upgrade-rehearsal) as a regression witness. Review intentional breaks explicitly against the [core stability gates](design/sdk-baseline.md#core-stability-gates); do not move the baseline to hide a regression. Reproduce shared defects without a host.
+Test default time, DSP and runtime independently of optional features. The [isolated consumer checks](design/validation.md#isolated-core-consumers) exercise a stateful compressor edit with only DSP, gain recall with only the runtime and a checkpoint-backed export with both. Keep the [unchanged consumer and saved-state check](design/validation.md#sdk-upgrade-rehearsal) as a regression witness. Review intentional breaks explicitly against the [core stability gates](design/sdk-baseline.md#core-stability-gates); do not move the baseline to hide a regression. Reproduce shared defects without a host.
 
 ## Plug-in deployment
 
