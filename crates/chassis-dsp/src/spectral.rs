@@ -107,6 +107,15 @@ impl Spectrum<'_> {
     }
 }
 
+/// Visitor calls for a proposed input block followed by end of stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VisitCounts {
+    /// Complete windows delivered while accepting the proposed input.
+    pub push: usize,
+    /// Remaining windows if finalized immediately afterward (zero to two).
+    pub finish: usize,
+}
+
 /// Analysis of one mono stream. For serial multichannel processing see
 /// [`ChannelAnalyzer`]. Neither analyzer runs an inverse FFT.
 pub struct Analyzer {
@@ -133,6 +142,27 @@ impl Analyzer {
             work: Workspace::new(self.work.plan.clone()),
             history: History::new(self.history.input.len()),
         }
+    }
+
+    /// Predict visitor calls for `samples` more input samples and then a finish.
+    /// Pass zero to check just the current ending. Assumes successful visits.
+    /// This uses the current history without consuming input or running an FFT.
+    /// Returns `None` if the combined count would overflow `usize` or the
+    /// stream's `u64` clock could not advance through the final padded window.
+    ///
+    /// ```
+    /// use chassis_dsp::spectral::{Analyzer, VisitCounts};
+    /// let mut analyzer = Analyzer::new(8).unwrap();
+    /// analyzer.push(&[1.; 3], |_| unreachable!());
+    /// assert_eq!(analyzer.visits(5), Some(VisitCounts { push: 2, finish: 1 }));
+    /// // Only one slot is free. Accept a shorter block without losing history.
+    /// assert_eq!(analyzer.visits(1).unwrap().push, 1);
+    /// analyzer.push(&[1.], |s| assert_eq!(s.timing().center(), 0));
+    /// assert_eq!(analyzer.visits(0).unwrap().finish, 1);
+    /// ```
+    #[must_use]
+    pub fn visits(&self, samples: usize) -> Option<VisitCounts> {
+        self.history.visits(samples)
     }
 
     /// Visit each newly completed frame in time order.
@@ -225,6 +255,15 @@ impl ChannelAnalyzer {
             work: Workspace::new(Plan::new(size)?),
             channels: (0..channels).map(|_| History::new(size)).collect(),
         })
+    }
+
+    /// Predict visits for one channel as in [`Analyzer::visits`]. No channel advances.
+    ///
+    /// # Panics
+    /// Panics if `channel` is outside the configured range.
+    #[must_use]
+    pub fn visits(&self, channel: usize, samples: usize) -> Option<VisitCounts> {
+        self.channels[channel].visits(samples)
     }
 
     /// Visit completed frames for one channel.
@@ -355,6 +394,23 @@ impl History {
             pending: 0,
             previous: 0,
         }
+    }
+
+    fn visits(&self, samples: usize) -> Option<VisitCounts> {
+        let hop = self.input.len() / 2;
+        // Combine only the remainders: pending + samples could overflow even
+        // when the visit count fits. At most one extra hop can complete.
+        let tail = self.pending + samples % hop;
+        let push = samples / hop + tail / hop;
+        let finish = if tail.is_multiple_of(hop) {
+            usize::from(push != 0 || self.previous != 0)
+        } else {
+            2 // Partial hop, then its trailing overlap.
+        };
+        let total = push.checked_add(finish)?;
+        self.center
+            .checked_add((total as u64).checked_mul(hop as u64)?)?;
+        Some(VisitCounts { push, finish })
     }
 
     fn try_push<E>(

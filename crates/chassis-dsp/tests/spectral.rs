@@ -5,7 +5,7 @@
 mod heap;
 
 use chassis_dsp::spectral::{
-    Analyzer, ChannelAnalyzer, Complex64, Preview, Spectrum, Transform, WindowTiming,
+    Analyzer, ChannelAnalyzer, Complex64, Preview, Spectrum, Transform, VisitCounts, WindowTiming,
 };
 
 #[test]
@@ -16,17 +16,26 @@ fn window_support_and_edit_positions_include_partial_and_final_hops() {
         let input = vec![0.; usize::try_from(len).unwrap()];
         let mut frames = Vec::new();
         let mut edits = Vec::new();
+        let whole = analysis.visits(input.len()).unwrap();
         for block in input.chunks(3) {
+            let predicted = analysis.visits(block.len()).unwrap();
+            let before = frames.len();
             analysis.push(block, |s| {
                 assert!(!s.timing().requires_finish());
                 frames.push(s.timing());
             });
+            assert_eq!(frames.len() - before, predicted.push);
+            assert_eq!(analysis.visits(0).unwrap().finish, predicted.finish);
             transform.push(block, |t, _| edits.push(t), |_| {});
         }
+        assert_eq!(frames.len(), whole.push);
         analysis.finish(|s| {
             assert!(s.timing().requires_finish());
             frames.push(s.timing());
         });
+        assert_eq!(frames.len() - whole.push, whole.finish);
+        assert_eq!(analysis.visits(0), Some(VisitCounts { push: 0, finish: 0 }));
+        analysis.finish(|_| panic!("duplicate finish"));
         transform.finish(|t, _| edits.push(t), |_| {});
         assert_eq!(frames, edits);
         assert_eq!(frames.len() as u64, len.div_ceil(4) + u64::from(len != 0));
@@ -39,6 +48,65 @@ fn window_support_and_edit_positions_include_partial_and_final_hops() {
             assert_eq!(t.requires_finish(), center + 4 > len);
         }
     }
+}
+
+#[test]
+fn short_feature_destination_can_retry_before_consuming_partial_history() {
+    fn store(plan: &mut Analyzer, input: &[f64], slots: &mut [f64]) -> Result<(), VisitCounts> {
+        let count = plan.visits(input.len()).unwrap();
+        if count.push + count.finish > slots.len() {
+            return Err(count);
+        }
+        let mut remaining = slots.iter_mut();
+        let mut record = |s: Spectrum<'_>| *remaining.next().unwrap() = s.energies().sum();
+        plan.push(input, &mut record);
+        plan.finish(record);
+        Ok(())
+    }
+
+    let mut plan = Analyzer::new(8).unwrap();
+    let input = [1., 2., 3., 4., 5., 6., 7., 8., 9.];
+    let mut features = [-1.; 4];
+    let probe = heap::HeapProbe::start();
+    plan.push(&input[..3], |_| panic!("early frame"));
+    assert_eq!(
+        store(&mut plan, &input[3..], &mut features[..3]),
+        Err(VisitCounts { push: 2, finish: 2 })
+    );
+    assert!(features.iter().all(|&x| x < 0.));
+    store(&mut plan, &input[3..], &mut features).unwrap();
+    assert!((features.iter().sum::<f64>() - 285.).abs() < 1e-12);
+    probe.assert_empty();
+}
+
+#[test]
+fn visit_counts_respect_both_storage_and_remaining_clock_limits() {
+    let mut single = Analyzer::new(2).unwrap();
+    let mut partial = Analyzer::new(8).unwrap();
+    let probe = heap::HeapProbe::start();
+    assert_eq!(single.visits(usize::MAX), None);
+    assert_eq!(
+        single.visits(usize::MAX - 1),
+        Some(VisitCounts {
+            push: usize::MAX - 1,
+            finish: 1
+        })
+    );
+    single.push(&[1.], |_| {});
+    partial.push(&[1.; 3], |_| panic!("early frame"));
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert_eq!(single.visits(usize::MAX - 1), None);
+        assert!(single.visits(usize::MAX - 2).is_some());
+        let limit = (usize::MAX / 4 - 1) * 4;
+        assert_eq!(partial.visits(limit - 3).unwrap().finish, 1);
+        assert_eq!(partial.visits(limit - 2), None);
+        assert_eq!(partial.visits(usize::MAX), None);
+    }
+    #[cfg(target_pointer_width = "32")]
+    assert_eq!(partial.visits(usize::MAX).unwrap().push, usize::MAX / 4 + 1);
+    assert_eq!(partial.visits(1), Some(VisitCounts { push: 1, finish: 1 }));
+    probe.assert_empty();
 }
 
 #[test]
@@ -149,13 +217,24 @@ fn serial_workspace_preserves_independent_frames_without_reallocation() {
         };
         streams.push(0, &inputs[0][..size - 1], |s| check(0, s));
         streams.push(1, &inputs[0], |_| {});
+        let retained = streams.visits(0, inputs[0].len() - (size - 1)).unwrap();
         streams.reset(1);
+        assert_eq!(
+            streams.visits(1, 0),
+            Some(VisitCounts { push: 0, finish: 0 })
+        );
+        assert_eq!(
+            streams.visits(0, inputs[0].len() - (size - 1)),
+            Some(retained)
+        );
         for block in inputs[1].chunks(37) {
             streams.push(1, block, |s| check(1, s));
         }
         streams.finish(1, |s| check(1, s));
+        assert_eq!(streams.visits(1, 0).unwrap().finish, 0);
         streams.finish(1, |_| panic!("duplicate drain"));
         streams.push(0, &inputs[0][size - 1..], |s| check(0, s));
+        assert_eq!(streams.visits(0, 0).unwrap().finish, retained.finish);
         streams.finish(0, |s| check(0, s));
         probe.assert_empty();
         assert_eq!(indices, expected.each_ref().map(Vec::len));
@@ -377,6 +456,16 @@ fn full_feature_storage_stops_at_each_window_and_resets_only_that_stream() {
             };
             assert!(std::ptr::eq(error, &raw const failure));
             assert_eq!(calls, capacity as u64 + 1);
+            let reset = if serial {
+                channels.visits(1, 0)
+            } else {
+                mono.visits(0)
+            };
+            assert_eq!(reset, Some(VisitCounts { push: 0, finish: 0 }));
+            assert_eq!(
+                channels.visits(0, 2),
+                Some(VisitCounts { push: 1, finish: 1 })
+            );
             assert!(features[..capacity].iter().all(|&energy| energy > 0.));
 
             let mut centers = [0, 4].into_iter();

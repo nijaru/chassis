@@ -24,19 +24,21 @@ fn verify(plan: &Analyzer, input: &[f64], hop: usize) {
     for block in BLOCKS {
         let mut stream = plan.new_stream();
         let mut expected = reference.iter();
-        let mut consumed = 0;
         let probe = heap::HeapProbe::start();
         for part in input.chunks(block) {
-            consumed += part.len();
+            let before = expected.len();
+            let visits = stream.visits(part.len()).unwrap();
             stream.push(part, |s| {
                 let (timing, bins) = expected.next().unwrap();
                 assert!(!s.timing().requires_finish());
                 assert_eq!(s.timing(), *timing);
                 assert_eq!(s.bins(), bins);
             });
-            assert_eq!(reference.len() - expected.len(), consumed / hop);
+            assert_eq!(before - expected.len(), visits.push);
+            assert_eq!(stream.visits(0).unwrap().finish, visits.finish);
         }
         assert_eq!(expected.len(), 2);
+        assert_eq!(stream.visits(0).unwrap().finish, expected.len());
         stream.finish(|s| {
             let (timing, bins) = expected.next().unwrap();
             assert!(s.timing().requires_finish());
