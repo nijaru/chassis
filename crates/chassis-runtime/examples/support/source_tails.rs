@@ -1,33 +1,51 @@
-//! Offline placement and summing of two fixed, finite echo paths.
+//! Export a latency-trimmed stereo mix as interleaved little-endian f64 PCM.
 
 use super::{
     Delay, MAX, ProcessMode, RenderPlan, RenderStatus, StereoCompensation, TailLength, activate,
     context,
 };
+use chassis_dsp::meter::{
+    PeakMeter, RmsMeter, TruePeakMeter, estimated_true_peak, rms, sample_peak,
+};
 use chassis_runtime::render::RenderReport;
-use std::ops::Range;
+use std::{
+    io::{self, Write},
+    ops::Range,
+};
 
 struct Clip {
     start: usize,
-    samples: &'static [f64],
+    samples: &'static [[f64; 2]],
     latency: usize,
     echo_after: usize,
 }
 
 const A: Clip = Clip {
     start: 1,
-    samples: &[2., 0., 0., 0., 4.],
+    samples: &[[2., 0.], [0., 0.], [0., 0.], [0., 1.], [4., 1.]],
     latency: 1,
     echo_after: 7,
 };
 const B: Clip = Clip {
     start: 3,
-    samples: &[8., 0., 0., 0., 0., 16., 32.],
+    samples: &[
+        [8., 0.],
+        [0., -1.],
+        [0., -1.],
+        [0., 0.5],
+        [0., 0.5],
+        [16., 0.],
+        [32., 0.],
+    ],
     latency: 3,
     echo_after: 2,
 };
-// Direct A: 1,5; echo A: 8,12. Direct B: 3,8,9; echo B: 5,10,11.
-const EXPECTED: [f64; 13] = [0., 2., 0., 8., 0., 8., 0., 0., 17., 32., 8., 16., 2.];
+// Left: direct A: 1,5; echo A: 8,12. Direct B: 3,8,9; echo B: 5,10,11.
+// Right: B cancels A's direct pair. The last two echoes crest between samples.
+const EXPECTED: [[f64; 13]; 2] = [
+    [0., 2., 0., 8., 0., 8., 0., 0., 17., 32., 8., 16., 2.],
+    [0., 0., 0., 0., 0., 0., 0., 0., 0.25, 0.25, 0., 0.5, 0.5],
+];
 
 impl Clip {
     fn effect(&self) -> Delay {
@@ -42,13 +60,13 @@ impl Clip {
     }
 
     fn input(&self, frames: Range<usize>) -> [[f64; MAX]; 2] {
-        let mut plane = [0.; MAX];
-        for (sample, frame) in plane.iter_mut().zip(frames) {
+        let mut audio = [[0.; MAX]; 2];
+        for (i, frame) in frames.enumerate() {
             if (self.start..self.end()).contains(&frame) {
-                *sample = self.samples[frame - self.start];
+                [audio[0][i], audio[1][i]] = self.samples[frame - self.start];
             }
         }
-        [plane; 2]
+        audio
     }
 }
 
@@ -60,7 +78,7 @@ fn finite(tail: TailLength) -> usize {
 }
 
 // Reference: render one insert at a time, trimming its own delay before placement.
-fn isolated(clip: &Clip) -> Vec<f64> {
+fn isolated(clip: &Clip) -> [Vec<f64>; 2] {
     let mut instance = activate(clip.effect());
     let plan = RenderPlan {
         source: clip.start..clip.end(),
@@ -69,7 +87,7 @@ fn isolated(clip: &Clip) -> Vec<f64> {
         trim_latency: true,
         tail_limit: finite(instance.active_tail().unwrap()),
     };
-    let mut output = Vec::new();
+    let mut output = [Vec::new(), Vec::new()];
     let report = plan
         .run(
             &[2, 3, 1],
@@ -83,23 +101,71 @@ fn isolated(clip: &Clip) -> Vec<f64> {
                         &mut audio.each_mut().map(|c| &mut c[..n]),
                     )
                     .unwrap();
-                output.extend_from_slice(&audio[0][block.skip..n]);
+                for (out, lane) in output.iter_mut().zip(audio) {
+                    out.extend_from_slice(&lane[block.skip..n]);
+                }
                 Ok::<_, ()>(instance.active_tail().unwrap())
             },
         )
         .unwrap();
     instance.deactivate().unwrap();
     assert_eq!(report.status, RenderStatus::Complete);
-    assert_eq!(output.len(), clip.samples.len() + clip.echo_after);
+    assert_eq!(output[0].len(), clip.samples.len() + clip.echo_after);
     output
 }
 
-fn mix(
+#[derive(Debug, PartialEq)]
+struct Reading {
+    peak: f64,
+    rms: f64,
+    true_peak: f64,
+}
+
+#[derive(Default)]
+struct Channel {
+    peak: PeakMeter,
+    rms: RmsMeter,
+    true_peak: TruePeakMeter,
+}
+
+impl Channel {
+    fn observe(&mut self, sample: f64) {
+        self.peak.observe_sample(sample);
+        self.rms.observe_sample(sample);
+        self.true_peak.observe_sample(sample);
+    }
+
+    fn finish(mut self) -> Reading {
+        Reading {
+            peak: self.peak.peak(),
+            rms: self.rms.rms(),
+            true_peak: self.true_peak.finish_and_reset(),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Failure {
+    Incomplete(RenderReport),
+    Output(io::Error),
+    Processing,
+}
+
+#[derive(Debug)]
+struct Summary {
+    report: RenderReport,
+    frames: usize,
+    channels: [Reading; 2],
+}
+
+// The caller owns the destination, including any partial frame on failure.
+fn export(
+    sink: &mut impl Write,
     partitions: &[u32],
     selection: Range<usize>,
     limit: usize,
     cancel: impl FnMut() -> bool,
-) -> Result<Vec<f64>, RenderReport> {
+) -> Result<Summary, Failure> {
     let mut fast = activate(A.effect());
     let mut slow = activate(B.effect());
     let latency = slow.active_latency().unwrap();
@@ -123,72 +189,181 @@ fn mix(
         trim_latency: true,
         tail_limit: limit,
     };
-    let mut output = Vec::new();
-    let report = plan
-        .run(partitions, cancel, |block| {
-            let mut a = A.input(block.input.clone());
-            let mut b = B.input(block.input.clone());
-            let ctx = context(ProcessMode::Offline, block.frames, &[]);
-            let n = block.frames as usize;
-            let mut planes = a.each_mut().map(|c| &mut c[..n]);
-            fast.process_stereo_in_place(ctx, &mut planes).unwrap();
-            compensation.process_in_place(planes).unwrap();
-            slow.process_stereo_in_place(ctx, &mut b.each_mut().map(|c| &mut c[..n]))
-                .unwrap();
-            for (dst, i) in block.output.clone().zip(block.skip..n) {
-                if selection.contains(&dst) {
-                    output.push(a[0][i] + b[0][i]);
-                }
+    let mut meters = [Channel::default(), Channel::default()];
+    let mut frames = 0;
+    #[cfg(test)]
+    let probe = super::heap::HeapProbe::start();
+    let report = plan.run(partitions, cancel, |block| {
+        let mut a = A.input(block.input.clone());
+        let mut b = B.input(block.input.clone());
+        let ctx = context(ProcessMode::Offline, block.frames, &[]);
+        let n = block.frames as usize;
+        let mut planes = a.each_mut().map(|c| &mut c[..n]);
+        fast.process_stereo_in_place(ctx, &mut planes)
+            .map_err(|_| Failure::Processing)?;
+        compensation
+            .process_in_place(planes)
+            .map_err(|_| Failure::Processing)?;
+        slow.process_stereo_in_place(ctx, &mut b.each_mut().map(|c| &mut c[..n]))
+            .map_err(|_| Failure::Processing)?;
+        // Meter the same frames we encode. If the write fails, discard all readings.
+        let mut pcm = [[[0u8; 8]; 2]; MAX];
+        let mut count = 0;
+        for (dst, i) in block.output.clone().zip(block.skip..n) {
+            if !selection.contains(&dst) {
+                continue;
             }
-            // Fixed bounds, not a countdown. RenderPlan consumes the budget once.
-            Ok::<_, ()>(remaining)
-        })
-        .unwrap();
+            let frame = [a[0][i] + b[0][i], a[1][i] + b[1][i]];
+            pcm[count] = frame.map(f64::to_le_bytes);
+            count += 1;
+            for (meter, sample) in meters.iter_mut().zip(frame) {
+                meter.observe(sample);
+            }
+        }
+        sink.write_all(pcm[..count].as_flattened().as_flattened())
+            .map_err(Failure::Output)?;
+        frames += count;
+        // Fixed bounds, not a countdown. RenderPlan consumes the budget once.
+        Ok(remaining)
+    });
+    #[cfg(test)]
+    probe.assert_empty();
     for instance in [&mut fast, &mut slow] {
         instance.deactivate().unwrap();
     }
+    let report = report?;
     if report.status != RenderStatus::Complete {
-        return Err(report);
+        return Err(Failure::Incomplete(report));
     }
-    assert_eq!(
-        (report.consumed, report.drained, report.written),
-        (10, 6, 13)
-    );
-    Ok(output)
+    sink.flush().map_err(Failure::Output)?;
+    Ok(Summary {
+        report,
+        frames,
+        channels: meters.map(Channel::finish),
+    })
 }
 
-#[allow(clippy::float_cmp, reason = "exact dyadic samples and silence")]
-pub(super) fn verify() {
-    let mut reference = [0.; EXPECTED.len()];
-    for clip in [&A, &B] {
-        let samples = isolated(clip);
-        for (out, x) in reference[clip.start..clip.start + samples.len()]
-            .iter_mut()
-            .zip(samples)
-        {
-            *out += x;
+fn check_failures(expected: &[u8]) {
+    struct RejectFlush<'a>(&'a mut [u8]);
+    impl Write for RejectFlush<'_> {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
         }
     }
-    assert_eq!(reference, EXPECTED);
-    for schedule in [&[4, 5, 1, 2, 3, 1][..], &[1; 16], &[8, 8, 8]] {
-        for range in [0..usize::MAX, 3..9, 10..13] {
-            let expected = &reference[range.start..range.end.min(reference.len())];
-            assert_eq!(mix(schedule, range, 32, || false).unwrap(), expected);
-        }
-    }
-    let short = mix(&[], 0..13, 5, || false).unwrap_err();
+
+    let mut bytes = [0xff; 13 * 16];
+    let mut sink = bytes.as_mut_slice();
+    let Err(Failure::Incomplete(short)) = export(&mut sink, &[], 0..13, 5, || false) else {
+        panic!("expected a truncated drain");
+    };
     assert_eq!(
         (short.status, short.drained, short.written),
         (RenderStatus::Cutoff, 5, 12)
     );
+    assert_eq!(sink.len(), 16);
+    assert_eq!(&bytes[..12 * 16], &expected[..12 * 16]);
+
     let mut calls = 0;
-    let cancelled = mix(&[8, 2, 2, 4], 0..13, 32, || {
+    bytes.fill(0xff);
+    let mut sink = bytes.as_mut_slice();
+    let Err(Failure::Incomplete(cancelled)) = export(&mut sink, &[8, 2, 2, 4], 0..13, 32, || {
         calls += 1;
         calls == 4
-    })
-    .unwrap_err();
+    }) else {
+        panic!("expected cancellation during drain");
+    };
     assert_eq!(
         (cancelled.status, cancelled.drained, cancelled.written),
         (RenderStatus::Cancelled, 2, 9)
+    );
+    assert_eq!(sink.len(), 4 * 16);
+    assert_eq!(&bytes[..9 * 16], &expected[..9 * 16]);
+
+    // A short destination accepts the left sample of the last frame, then fails.
+    bytes.fill(0xff);
+    let mut sink = &mut bytes[..12 * 16 + 8];
+    let Err(Failure::Output(error)) = export(&mut sink, &[], 0..13, 32, || false) else {
+        panic!("expected a short write");
+    };
+    assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+    assert!(sink.is_empty());
+    assert_eq!(&bytes[..12 * 16 + 8], &expected[..12 * 16 + 8]);
+
+    bytes.fill(0xff);
+    let Err(Failure::Output(error)) =
+        export(&mut RejectFlush(&mut bytes), &[], 0..13, 32, || false)
+    else {
+        panic!("expected flush failure");
+    };
+    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    assert_eq!(bytes, expected);
+}
+
+#[allow(clippy::float_cmp, reason = "exact dyadic samples and silence")]
+pub(super) fn verify() {
+    let mut reference = [[0.; 13]; 2];
+    for clip in [&A, &B] {
+        for (lane, samples) in reference.iter_mut().zip(isolated(clip)) {
+            for (out, x) in lane[clip.start..].iter_mut().zip(samples) {
+                *out += x;
+            }
+        }
+    }
+    assert_eq!(reference, EXPECTED);
+
+    // No fractional crest is available yet after just 13 input frames.
+    let mut pending = TruePeakMeter::new();
+    pending.observe(&reference[1]);
+    assert_eq!(pending.peak(), 0.5);
+    let completed = pending.finish_and_reset();
+    assert!(completed > 0.6);
+
+    let pcm: Vec<_> = reference[0]
+        .iter()
+        .zip(reference[1])
+        .flat_map(|(&left, right)| [left, right])
+        .flat_map(f64::to_le_bytes)
+        .collect();
+    check_failures(&pcm);
+
+    // Every retry starts with fresh activations, meters and destination.
+    for schedule in [
+        &[4, 5, 1, 2, 3, 1][..],
+        &[1; 16],
+        &[8, 8, 8],
+        &[0, 2, 0, 5, 3, 0, 6],
+    ] {
+        for range in [0..13, 3..9, 10..13, 13..13] {
+            let mut bytes = [0xff; 13 * 16];
+            let mut sink = bytes.as_mut_slice();
+            let summary = export(&mut sink, schedule, range.clone(), 32, || false).unwrap();
+            assert_eq!(summary.frames, range.len());
+            assert_eq!(sink.len(), (13 - range.len()) * 16);
+            let report = summary.report;
+            assert_eq!(
+                (report.consumed, report.drained, report.written),
+                (10, 6, 13)
+            );
+            assert_eq!(
+                &bytes[..summary.frames * 16],
+                &pcm[range.start * 16..range.end * 16]
+            );
+            let readings = reference.each_ref().map(|lane| {
+                let selected = &lane[range.clone()];
+                Reading {
+                    peak: sample_peak(selected),
+                    rms: rms(selected),
+                    true_peak: estimated_true_peak(selected),
+                }
+            });
+            assert_eq!(summary.channels, readings);
+        }
+    }
+    println!(
+        "Stereo export: 13 frames, right sample peak 0.5, estimated true peak {completed:.6}."
     );
 }
