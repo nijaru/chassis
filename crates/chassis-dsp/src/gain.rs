@@ -1,6 +1,40 @@
-//! Sample-positioned gain without a component or timeline.
+//! Amplitude conversions and sample-positioned gain without a component or timeline.
 
 use core::fmt;
+
+/// Convert decibels to a linear amplitude ratio: `10^(db / 20)`.
+///
+/// No floor or clipping. Negative infinity maps to zero, positive infinity
+/// to infinity, and NaN to NaN. Extreme finite levels can underflow to zero
+/// or overflow to infinity. [`GainEnvelope`] requires finite positive ratios.
+///
+/// ```
+/// use chassis_dsp::gain::db_to_amplitude;
+/// let attenuated = -0.5 * db_to_amplitude(-20.);
+/// assert!((attenuated + 0.05).abs() < 1e-15);
+/// ```
+#[must_use]
+#[inline]
+pub fn db_to_amplitude(db: f64) -> f64 {
+    10_f64.powf(db / 20.)
+}
+
+/// Convert a linear amplitude ratio to decibels: `20 * log10(amplitude)`.
+///
+/// Pass a magnitude, not signed PCM or a power ratio. Either signed zero
+/// gives negative infinity. Negative values and NaN give NaN; positive
+/// infinity gives positive infinity. No reference level or floor is applied.
+///
+/// ```
+/// use chassis_dsp::gain::amplitude_to_db;
+/// let sample = -0.5_f64;
+/// assert!((amplitude_to_db(sample.abs()) + 6.0206).abs() < 1e-5);
+/// ```
+#[must_use]
+#[inline]
+pub fn amplitude_to_db(amplitude: f64) -> f64 {
+    20.0 * amplitude.log10()
+}
 
 /// A gain offset in decibels at an absolute frame in the caller's coordinate system.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,10 +89,6 @@ pub struct GainEnvelope<'a, P = GainPoint> {
     held: f64,
 }
 
-fn amplitude(db: f64) -> f64 {
-    10_f64.powf(db / 20.)
-}
-
 impl<'a, P: Copy + Into<GainPoint>> GainEnvelope<'a, P> {
     /// Validate the trim and points once. A caller's native point type can
     /// implement `Into<GainPoint>` to avoid copying the envelope.
@@ -67,7 +97,7 @@ impl<'a, P: Copy + Into<GainPoint>> GainEnvelope<'a, P> {
     /// Returns [`GainError`] for unordered frames or unrepresentable levels.
     pub fn new(trim_db: f64, points: &'a [P]) -> Result<Self, GainError> {
         let checked = |db| {
-            let gain = amplitude(db);
+            let gain = db_to_amplitude(db);
             if gain.is_finite() && gain > 0. {
                 Ok(gain)
             } else {
@@ -113,7 +143,7 @@ impl<'a, P: Copy + Into<GainPoint>> GainEnvelope<'a, P> {
                 points.partition_point(|&p| p.into().frame <= frame)
             };
             let anchor = points[self.next.saturating_sub(1)].into();
-            self.held = amplitude(self.trim_db + anchor.db);
+            self.held = db_to_amplitude(self.trim_db + anchor.db);
         }
         let i = self.next;
         if i == 0 || i == points.len() {
@@ -130,6 +160,6 @@ impl<'a, P: Copy + Into<GainPoint>> GainEnvelope<'a, P> {
         // its original spacing. Clamp rounding at extreme gain boundaries.
         #[allow(clippy::cast_precision_loss)]
         let db = a.db + (b.db - a.db) * (frame - a.frame) as f64 / (b.frame - a.frame) as f64;
-        amplitude(self.trim_db + db.clamp(a.db.min(b.db), a.db.max(b.db)))
+        db_to_amplitude(self.trim_db + db.clamp(a.db.min(b.db), a.db.max(b.db)))
     }
 }

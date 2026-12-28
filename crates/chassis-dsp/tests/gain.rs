@@ -2,7 +2,53 @@
 #[path = "../../test-support/heap.rs"]
 mod heap;
 
-use chassis_dsp::gain::{GainEnvelope, GainError, GainPoint};
+use chassis_dsp::gain::{GainEnvelope, GainError, GainPoint, amplitude_to_db, db_to_amplitude};
+
+#[test]
+fn amplitude_ratios_use_twenty_decibels_per_decade() {
+    let probe = heap::HeapProbe::start();
+    for (ratio, db) in [
+        (0.001, -60.),
+        (0.1, -20.),
+        (0.5, -20. * core::f64::consts::LOG10_2),
+        (1., 0.),
+        (2., 20. * core::f64::consts::LOG10_2),
+        (10., 20.),
+    ] {
+        assert!((amplitude_to_db(ratio) - db).abs() < 1e-13);
+        assert!((db_to_amplitude(db) / ratio - 1.).abs() < 1e-14);
+    }
+    for ratio in [f64::MIN_POSITIVE, 1e-150, 0.25, 1., 3., 1e150, 1e308] {
+        let restored = db_to_amplitude(amplitude_to_db(ratio));
+        assert!((restored / ratio - 1.).abs() < 5e-13);
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn conversions_do_not_clamp_or_imply_a_display_floor() {
+    for zero in [0., -0.] {
+        assert_eq!(amplitude_to_db(zero).to_bits(), f64::NEG_INFINITY.to_bits());
+    }
+    for invalid in [-1., f64::NEG_INFINITY, f64::NAN] {
+        assert!(amplitude_to_db(invalid).is_nan());
+    }
+    assert_eq!(
+        amplitude_to_db(f64::INFINITY).to_bits(),
+        f64::INFINITY.to_bits()
+    );
+    assert!(amplitude_to_db(f64::MAX).is_finite());
+    let smallest_db = amplitude_to_db(f64::from_bits(1));
+    assert!((smallest_db + 1074. * 20. * core::f64::consts::LOG10_2).abs() < 1e-10);
+    assert!(db_to_amplitude(f64::NAN).is_nan());
+    for db in [f64::NEG_INFINITY, -7000.] {
+        assert_eq!(db_to_amplitude(db).to_bits(), 0);
+    }
+    for db in [f64::INFINITY, 7000.] {
+        assert_eq!(db_to_amplitude(db).to_bits(), f64::INFINITY.to_bits());
+    }
+    assert!(db_to_amplitude(-6400.).is_subnormal());
+}
 
 fn point(frame: u64, db: f64) -> GainPoint {
     GainPoint { frame, db }

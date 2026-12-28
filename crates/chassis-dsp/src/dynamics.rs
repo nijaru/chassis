@@ -1,5 +1,6 @@
 //! Dynamics processing on caller-owned PCM.
 
+use crate::gain::{amplitude_to_db, db_to_amplitude};
 use core::fmt;
 
 /// Unsupported compressor setting. Values are rejected, never clamped.
@@ -154,7 +155,7 @@ impl Compressor {
         let target = if peak == 0.0 {
             0.0
         } else {
-            (20.0 * peak.log10() - self.threshold_db).max(0.0) * self.slope
+            (amplitude_to_db(peak) - self.threshold_db).max(0.0) * self.slope
         };
         let delta = target - self.reduction_db;
         let step = if delta > 0.0 {
@@ -171,7 +172,7 @@ impl Compressor {
         if target == 0.0 && self.reduction_db < f64::EPSILON {
             self.reduction_db = 0.0;
         }
-        10.0_f64.powf(-self.reduction_db / 20.0)
+        db_to_amplitude(-self.reduction_db)
     }
 
     /// Advance the detector by one finite mono key sample and return the

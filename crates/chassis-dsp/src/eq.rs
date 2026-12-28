@@ -91,9 +91,10 @@ impl PeakingEq {
     ///
     /// ```
     /// use chassis_dsp::eq::PeakingEq;
+    /// use chassis_dsp::gain::amplitude_to_db;
     /// let band = PeakingEq::new(48_000., 1_000., 2., 6.)?;
     /// let (re, im) = band.response(1_000. / 48_000.).unwrap();
-    /// let gain_db = 20. * re.hypot(im).log10();
+    /// let gain_db = amplitude_to_db(re.hypot(im));
     /// let phase_radians = im.atan2(re);
     /// assert!((gain_db - 6.).abs() < 1e-10);
     /// assert!(phase_radians.abs() < 1e-10);
