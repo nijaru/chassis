@@ -276,6 +276,7 @@ impl Channel {
 #[derive(Debug)]
 enum Failure {
     InvalidGain,
+    InvalidCheckpoint,
     InvalidSelection,
     Incomplete(RenderReport),
     Input(io::Error),
@@ -317,6 +318,32 @@ impl Scope {
             }
         }
     }
+
+    fn complete(
+        self,
+        report: RenderReport,
+        plan: &RenderPlan,
+        frames: usize,
+        requested: usize,
+    ) -> Result<Completion, Failure> {
+        Ok(match self {
+            Scope::Project { .. } if report.status == RenderStatus::Complete => {
+                Completion::Project(report)
+            }
+            Scope::Selection
+                if matches!(report.status, RenderStatus::Complete | RenderStatus::Cutoff)
+                    && report.consumed == plan.source.len()
+                    && report.drained == plan.tail_limit
+                    && frames == requested =>
+            {
+                Completion::Selection {
+                    consumed: report.consumed,
+                    drained: report.drained,
+                }
+            }
+            _ => return Err(Failure::Incomplete(report)),
+        })
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -327,30 +354,87 @@ enum Completion {
 
 #[derive(Debug)]
 struct Summary {
+    checkpoint: Option<Checkpoint>,
     completion: Completion,
     frames: usize,
     channels: [Reading; 2],
 }
 
-// Processor state is immediately before the input at origin. Only path A
-// has an optional insert, upstream of its gain and delay.
-struct Replay {
-    origin: usize,
-    compressor: Option<Compressor>,
+#[derive(Clone, Debug)]
+struct Checkpoint {
+    next: usize,
+    state: Compressor,
+}
+
+// Only path A has an optional insert, upstream of its gain and delay.
+enum Replay {
+    Echoes(usize),
+    Compressed(Checkpoint),
+    Capture { initial: Compressor, next: usize },
 }
 
 impl Replay {
-    fn echoes(origin: usize) -> Self {
-        Self {
-            origin,
-            compressor: None,
+    fn origin(&self) -> usize {
+        match self {
+            Self::Echoes(origin) => *origin,
+            Self::Compressed(point) => point.next,
+            Self::Capture { .. } => 0,
         }
+    }
+
+    fn insert(self, scope: Scope, end: usize) -> Result<Option<Insert>, Failure> {
+        let (live, request) = match self {
+            Self::Echoes(_) => return Ok(None),
+            Self::Compressed(point) => (point, None),
+            Self::Capture { initial, next } => {
+                if !matches!(scope, Scope::Project { .. }) || next > end {
+                    return Err(Failure::InvalidCheckpoint);
+                }
+                (
+                    Checkpoint {
+                        next: 0,
+                        state: initial,
+                    },
+                    Some(next),
+                )
+            }
+        };
+        Ok(Some(Insert {
+            live,
+            request,
+            candidate: None,
+        }))
     }
 }
 
-fn compress(compressor: &mut Compressor, [left, right]: &mut [[f64; MAX]; 2], frames: usize) {
-    for i in 0..frames {
-        [left[i], right[i]] = compressor.process_stereo([left[i], right[i]]);
+struct Insert {
+    live: Checkpoint,
+    request: Option<usize>,
+    candidate: Option<Checkpoint>,
+}
+
+impl Insert {
+    fn process(&mut self, [left, right]: &mut [[f64; MAX]; 2], input: &Range<usize>) {
+        assert_eq!(self.live.next, input.start);
+        // Split only the detector loop, not the downstream processing block.
+        // Taking the request once handles empty calls and the input end.
+        let mut from = 0;
+        if let Some(next) = self.request.take_if(|next| *next <= input.end) {
+            from = next - input.start;
+            self.live.advance(left, right, 0..from);
+            self.candidate = Some(self.live.clone());
+        }
+        self.live.advance(left, right, from..input.len());
+        assert_eq!(self.live.next, input.end);
+    }
+}
+
+impl Checkpoint {
+    fn advance(&mut self, left: &mut [f64], right: &mut [f64], frames: Range<usize>) {
+        for i in frames {
+            [left[i], right[i]] = self.state.process_stereo([left[i], right[i]]);
+            self.next += 1;
+        }
     }
 }
 
@@ -361,7 +445,7 @@ fn seek_selection<R: Read + Seek>(
     selection: Range<usize>,
     cancel: impl FnMut() -> bool,
 ) -> Result<Summary, Failure> {
-    seek_with(Replay::echoes, sources, sink, partitions, selection, cancel)
+    seek_with(Replay::Echoes, sources, sink, partitions, selection, cancel)
 }
 
 fn seek_with<R: Read + Seek>(
@@ -379,12 +463,13 @@ fn seek_with<R: Read + Seek>(
         .start
         .saturating_sub(first.echo_after.max(second.echo_after));
     let replay = if selection.is_empty() {
-        Replay::echoes(0)
+        Replay::Echoes(0)
     } else {
         let replay = prepare(earliest_input);
-        assert!(replay.origin <= earliest_input);
-        first.position(a, replay.origin).map_err(Failure::Input)?;
-        second.position(b, replay.origin).map_err(Failure::Input)?;
+        let origin = replay.origin();
+        assert!(origin <= earliest_input);
+        first.position(a, origin).map_err(Failure::Input)?;
+        second.position(b, origin).map_err(Failure::Input)?;
         replay
     };
     render_from(
@@ -410,7 +495,7 @@ fn export(
         validate_selection(sources[0].0, sources[1].0, &selection)?;
     }
     render_from(
-        Replay::echoes(0),
+        Replay::Echoes(0),
         sources,
         sink,
         partitions,
@@ -422,10 +507,7 @@ fn export(
 
 // The caller owns the destination, including any partial frame on failure.
 fn render_from(
-    Replay {
-        origin,
-        mut compressor,
-    }: Replay,
+    replay: Replay,
     [(first, reader_a), (second, reader_b)]: [(&Clip, &mut dyn Read); 2],
     sink: &mut impl Write,
     partitions: &[u32],
@@ -433,6 +515,9 @@ fn render_from(
     scope: Scope,
     cancel: impl FnMut() -> bool,
 ) -> Result<Summary, Failure> {
+    let origin = replay.origin();
+    let end = first.end().max(second.end());
+    let mut insert = replay.insert(scope, end)?;
     let mut fast = activate(first.effect());
     let mut slow = activate(second.effect());
     let mut gain_a = first.gain.resume(&mut fast, origin);
@@ -440,7 +525,6 @@ fn render_from(
     let latency = slow.active_latency().unwrap();
     let mut compensation =
         StereoCompensation::new(fast.active_latency().unwrap(), latency).unwrap();
-    let end = first.end().max(second.end());
     // Fixed path tails include latency. Only material fed to the paths can
     // contribute echoes; do not count unread source as a silent drain.
     let fast_tail = finite(compensation.compensated_tail(fast.active_tail().unwrap()));
@@ -473,8 +557,8 @@ fn render_from(
         let mut b = second
             .input(reader_b, block.input.clone())
             .map_err(Failure::Input)?;
-        if let Some(insert) = &mut compressor {
-            compress(insert, &mut a, block.input.len());
+        if let Some(insert) = &mut insert {
+            insert.process(&mut a, &block.input);
         }
         let n = block.frames as usize;
         let mut planes = a.each_mut().map(|c| &mut c[..n]);
@@ -514,43 +598,28 @@ fn render_from(
         instance.deactivate().unwrap();
     }
     let report = report?;
-    let completion = match scope {
-        Scope::Project { .. } if report.status == RenderStatus::Complete => {
-            Completion::Project(report)
-        }
-        Scope::Selection
-            if matches!(report.status, RenderStatus::Complete | RenderStatus::Cutoff)
-                && report.consumed == plan.source.len()
-                && report.drained == tail_limit
-                && frames == selection.len() =>
-        {
-            Completion::Selection {
-                consumed: report.consumed,
-                drained: report.drained,
-            }
-        }
-        _ => return Err(Failure::Incomplete(report)),
-    };
+    let completion = scope.complete(report, &plan, frames, selection.len())?;
     sink.flush().map_err(Failure::Output)?;
     Ok(Summary {
+        checkpoint: insert.and_then(|insert| insert.candidate),
         completion,
         frames,
         channels: meters.map(Channel::finish),
     })
 }
 
-fn check_failures(expected: &[u8]) {
-    struct RejectFlush<'a>(&'a mut [u8]);
-    impl Write for RejectFlush<'_> {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.write(buf)
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Err(io::ErrorKind::BrokenPipe.into())
-        }
+struct RejectFlush<'a>(&'a mut [u8]);
+impl Write for RejectFlush<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf)
     }
 
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+fn check_failures(expected: &[u8]) {
     let project = Scope::Project { tail_limit: 32 };
     let mut bytes = [0xff; 13 * 16];
     let mut sink = bytes.as_mut_slice();

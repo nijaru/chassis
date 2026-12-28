@@ -426,7 +426,7 @@ fn check_preroll_failures() {
     B.position(&mut b, 2).unwrap();
     let mut bytes = [0; FRAME];
     super::render_from(
-        super::Replay::echoes(2),
+        super::Replay::Echoes(2),
         [(&A, &mut a), (&B, &mut b)],
         &mut bytes.as_mut_slice(),
         &[],
