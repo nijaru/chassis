@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — deliver a projected ramp as a slice
+## Active milestone — evaluate linear automation from authored endpoints
 
-The [range renderer](../crates/chassis-runtime/examples/support/range_render.rs) and [compressor ramp](../crates/chassis-runtime/examples/support/compressor_ramp.rs) each initialize dummy events and count writes to pass one projected ramp to the runtime. [Next task](next-runtime-slice.md): let callers borrow the zero, one or two projected events directly.
+The [range renderer](../crates/chassis-runtime/examples/support/range_render.rs) and [compressor ramp](../crates/chassis-runtime/examples/support/compressor_ramp.rs) each supply their own source interpolation to clip a straight line. [Next task](next-runtime-slice.md): let a caller supply the two authored positions and values without implementing interpolation or losing the original coordinates.
+
+## Completed — deliver a projected ramp as a slice
+
+[Projected ramps](design/composition.md#projected-ramp-events) expose the remaining events as a slice or by-value iterator. [Checks](design/validation.md#projected-ramp-events) cover clipped endpoints, partial consumption and replay.
 
 ## Completed — size float automation scratch before rendering
 

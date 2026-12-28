@@ -115,6 +115,17 @@ A point on the next block boundary belongs to that next block. For a crossing ra
 
 Reuse ordinary processing for input and silent drain. Report consumed input, presentation position and valid output frames separately, including on cancellation or cutoff. Buffer capacity and padding are not rendered duration. With the same history, source mapping, processing settings and events, a preview must match the corresponding crop of a latency-compensated full render. Trimming discards initial delayed frames from presentation; it does not shift input automation or add latency to the tail. No driver may infer rollback from unchanged output after a stage failure.
 
+### Projected ramp events
+
+[`Ramp::project` and `RenderBlock::ramp`](../../crates/chassis-runtime/src/render.rs) return a `ProjectedRamp` containing zero, one or two events inline. Evaluation finishes before return. The result borrows neither the source evaluator nor the block. Keep it alive while borrowing its slice:
+
+```rust
+let points = block.ramp(segment, Ramp::Plain(index), value);
+let events = ParameterEvents::new(points.as_slice(), block.frames, limit)?;
+```
+
+Projection does not check the parameter schema or the caller’s event budget. A single ramp needs no collection buffer. For multiple streams, iterate by value and merge in offset order before admission. `as_slice()` and `len()` describe only the remaining events. Consuming an anchor leaves just the endpoint; a linear endpoint alone need not reproduce the original ramp. Neither borrowing nor iteration evaluates the source again. See the [projection checks](validation.md#projected-ramp-events).
+
 ### Float step capacity
 
 At setup, use `steps.max_events(max_frames)` to find the largest number of slots that [projection](#block-delivery) can require for **one parameter** in any block of up to that width. The block can start anywhere. Tied sets count separately. Zero width and empty timelines return zero. No representable half-open input range includes a point at `usize::MAX`, so it never counts.

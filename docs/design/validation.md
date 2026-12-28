@@ -116,6 +116,14 @@ Mismatched frames, excess parameter events and an invalid withheld value reached
 
 Rust 1.98.0 passed the five release suites (routing, native notes, MIDI, realtime allocation and automation: 85 default, 91 all features), workspace tests (564/591), warning-denied runtime rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on 1.98.0 and 1.101.0. All three [isolated consumers](#isolated-core-consumers) passed as regressions; they do not call the changed routing API.
 
+## Projected ramp events
+
+At `844ea38` on macOS arm64 with Rust 1.98.0, [render tests](../../crates/chassis-runtime/tests/render.rs) compared borrowed slices and iterator output for empty, one-frame and longer intersections in plain and normalized coordinates. The source ran zero, one or two times respectively. Partial consumption exposed only the remaining events. Tests covered padding and offsets near the source and block limits. Thread-local probes saw no heap activity during the measured projection and consumption paths.
+
+The [embedded compressor](../../crates/chassis-runtime/examples/embedded_compressor.rs) matched standalone f32 and f64 results and reproduced 90 stereo frames after replay. The [offline edit](../../examples/clap-conformance/dsp/examples/offline_edit.rs) passed two tests and produced identical audio and preset bytes across four schedules. The [Rust-only device fixture](../../tools/device-probe/src/lib.rs) passed its partition and state test. No device was opened. These checks do not qualify a plug-in format, live host or callback deadline.
+
+Default and all-feature release builds each passed 23 checks across render, embedded compressor and render doctests. Workspace totals were 587 default and 627 all features. Three isolated core consumer regressions, warning-denied runtime rustdoc, cargo-deny and cargo-machete passed. Formatting and warning-denied all-feature all-target workspace Clippy passed on 1.98.0 and 1.101.0.
+
 ## Float step capacity
 
 At `380e537` on macOS arm64 with Rust 1.98.0, [render tests](../../crates/chassis-runtime/tests/render.rs) compared the setup maximum with exhaustive projections for all 243 five-frame timelines with zero, one or two sets per frame, for widths zero through six. A sparse borrowed timeline with 20,000 sets spaced in pairs every 100,000 frames needed two slots at width 100,000 and four at 100,001. Tests also covered the exclusive `usize::MAX` boundary and corrected short-buffer retries. Thread-local probes saw no heap activity in measured queries and projections.
