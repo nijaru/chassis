@@ -7,6 +7,7 @@ use super::{
     Delay, MAX, ProcessMode, RenderPlan, RenderStatus, StereoCompensation, TailLength, activate,
     context,
 };
+use chassis_dsp::dynamics::Compressor;
 use chassis_dsp::meter::{
     PeakMeter, RmsMeter, TruePeakMeter, estimated_true_peak, rms, sample_peak,
 };
@@ -331,9 +332,40 @@ struct Summary {
     channels: [Reading; 2],
 }
 
-// Only these fixed echoes have a known history. After common latency trim,
-// output t depends on inputs t, t - first.echo_after and t - second.echo_after.
+// Processor state is immediately before the input at origin. Only path A
+// has an optional insert, upstream of its gain and delay.
+struct Replay {
+    origin: usize,
+    compressor: Option<Compressor>,
+}
+
+impl Replay {
+    fn echoes(origin: usize) -> Self {
+        Self {
+            origin,
+            compressor: None,
+        }
+    }
+}
+
+fn compress(compressor: &mut Compressor, [left, right]: &mut [[f64; MAX]; 2], frames: usize) {
+    for i in 0..frames {
+        [left[i], right[i]] = compressor.process_stereo([left[i], right[i]]);
+    }
+}
+
 fn seek_selection<R: Read + Seek>(
+    sources: [(&Clip, &mut R); 2],
+    sink: &mut impl Write,
+    partitions: &[u32],
+    selection: Range<usize>,
+    cancel: impl FnMut() -> bool,
+) -> Result<Summary, Failure> {
+    seek_with(Replay::echoes, sources, sink, partitions, selection, cancel)
+}
+
+fn seek_with<R: Read + Seek>(
+    prepare: impl FnOnce(usize) -> Replay,
     [(first, a), (second, b)]: [(&Clip, &mut R); 2],
     sink: &mut impl Write,
     partitions: &[u32],
@@ -341,18 +373,22 @@ fn seek_selection<R: Read + Seek>(
     cancel: impl FnMut() -> bool,
 ) -> Result<Summary, Failure> {
     validate_selection(first, second, &selection)?;
-    let origin = if selection.is_empty() {
-        0
+    // The taps bound how late we may start rebuilding the delays, not
+    // how much history an upstream processor needs.
+    let earliest_input = selection
+        .start
+        .saturating_sub(first.echo_after.max(second.echo_after));
+    let replay = if selection.is_empty() {
+        Replay::echoes(0)
     } else {
-        let start = selection
-            .start
-            .saturating_sub(first.echo_after.max(second.echo_after));
-        first.position(a, start).map_err(Failure::Input)?;
-        second.position(b, start).map_err(Failure::Input)?;
-        start
+        let replay = prepare(earliest_input);
+        assert!(replay.origin <= earliest_input);
+        first.position(a, replay.origin).map_err(Failure::Input)?;
+        second.position(b, replay.origin).map_err(Failure::Input)?;
+        replay
     };
     render_from(
-        origin,
+        replay,
         [(first, a), (second, b)],
         sink,
         partitions,
@@ -373,12 +409,23 @@ fn export(
     if matches!(scope, Scope::Selection) {
         validate_selection(sources[0].0, sources[1].0, &selection)?;
     }
-    render_from(0, sources, sink, partitions, selection, scope, cancel)
+    render_from(
+        Replay::echoes(0),
+        sources,
+        sink,
+        partitions,
+        selection,
+        scope,
+        cancel,
+    )
 }
 
 // The caller owns the destination, including any partial frame on failure.
 fn render_from(
-    origin: usize,
+    Replay {
+        origin,
+        mut compressor,
+    }: Replay,
     [(first, reader_a), (second, reader_b)]: [(&Clip, &mut dyn Read); 2],
     sink: &mut impl Write,
     partitions: &[u32],
@@ -426,6 +473,9 @@ fn render_from(
         let mut b = second
             .input(reader_b, block.input.clone())
             .map_err(Failure::Input)?;
+        if let Some(insert) = &mut compressor {
+            compress(insert, &mut a, block.input.len());
+        }
         let n = block.frames as usize;
         let mut planes = a.each_mut().map(|c| &mut c[..n]);
         let fast_ctx = context(ProcessMode::Offline, block.frames, gain_a.events(block));

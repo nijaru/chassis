@@ -1,5 +1,8 @@
 //! Bounded offline I/O fixtures. Each 16-frame period leaves room for both echoes.
 
+#[path = "compressor_seek.rs"]
+mod compressor_seek;
+
 use super::{A, A_AUDIO, B, B_AUDIO, Clip, Completion, EXPECTED, Failure, Scope, Summary, export};
 use chassis_dsp::meter::{estimated_true_peak, sample_peak};
 use std::{
@@ -423,7 +426,7 @@ fn check_preroll_failures() {
     B.position(&mut b, 2).unwrap();
     let mut bytes = [0; FRAME];
     super::render_from(
-        2,
+        super::Replay::echoes(2),
         [(&A, &mut a), (&B, &mut b)],
         &mut bytes.as_mut_slice(),
         &[],
@@ -502,6 +505,7 @@ pub(super) fn verify(expected: &[u8]) {
     };
     check_late_selection(&first, &second, extra);
     check_gain_history(extra);
+    compressor_seek::verify(extra);
     let mut a = Fragments::new(&A_AUDIO, 17, first.frames);
     let mut b = Fragments::new(&B_AUDIO, 29, second.frames);
     let mut sink = CheckBytes {
