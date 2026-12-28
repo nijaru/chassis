@@ -55,6 +55,7 @@ fn immediate_hard_knee_and_unity_ratio() {
     let bits = samples.map(f64::to_bits);
     bypass.process(&mut samples);
     assert_eq!(samples.map(f64::to_bits), bits);
+    assert_eq!(bypass.gain_reduction_db(), 0.);
 }
 
 #[test]
@@ -70,14 +71,48 @@ fn step_response_matches_continuous_time_at_sample_boundaries() {
         let mut c = Compressor::new(rate, -24., 4., 10., 20.).unwrap();
         for k in 1..=frames {
             let db = 20. * c.process_sample(1.).log10();
+            close(c.gain_reduction_db(), -db);
             close(db, -18. * (1. - (-f64::from(k) / (rate * 0.010)).exp()));
         }
         // At fractional rates the last attack sample may be past one time constant.
         let initial = 18. * (1. - (-f64::from(frames) / (rate * 0.010)).exp());
         for j in 1..=2 * frames {
             let db = 20. * (c.process_sample(0.01) / 0.01).log10();
+            close(c.gain_reduction_db(), -db);
             close(db, -initial * (-f64::from(j) / (rate * 0.020)).exp());
         }
+    }
+}
+
+#[test]
+fn linked_reduction_tracks_silence_without_disturbing_audio() {
+    let mut c = Compressor::new(48_000., -20., 2., 0., 10.).unwrap();
+    assert_eq!(c.gain_reduction_db().to_bits(), 0);
+    c.process_stereo([0., -1.]);
+    let mut uninterrupted = c.clone();
+    let mut reference = [[0.; 2]; 241];
+    reference[240] = [0.01, -0.005];
+    let mut observed = reference;
+    uninterrupted.process_stereo_block(&mut reference);
+
+    let probe = HeapProbe::start();
+    close(c.gain_reduction_db(), 10.);
+    for block in observed[..240].chunks_mut(17) {
+        c.process_stereo_block(block);
+        let reading = c.gain_reduction_db();
+        assert_eq!(c.gain_reduction_db().to_bits(), reading.to_bits());
+    }
+    close(c.gain_reduction_db(), 10. * (-0.5_f64).exp());
+    observed[240] = c.process_stereo(observed[240]);
+    let final_db = uninterrupted.gain_reduction_db().to_bits();
+    assert_eq!(c.gain_reduction_db().to_bits(), final_db);
+    c.reset();
+    assert_eq!(c.gain_reduction_db().to_bits(), 0);
+    assert_eq!(uninterrupted.gain_reduction_db().to_bits(), final_db);
+    probe.assert_empty();
+
+    for (actual, expected) in observed.iter().zip(reference) {
+        assert_eq!(actual.map(f64::to_bits), expected.map(f64::to_bits));
     }
 }
 
@@ -97,8 +132,12 @@ fn threshold_edit_changes_the_next_target_without_restarting_release() {
         for block in audio[..241].chunks_mut(chunk) {
             c.process_stereo_block(block);
         }
+        let before = c.gain_reduction_db().to_bits();
         c.set_threshold_db(-46.).unwrap();
+        assert_eq!(c.gain_reduction_db().to_bits(), before);
+        c.process(&mut []);
         c.process_stereo_block(&mut []);
+        assert_eq!(c.gain_reduction_db().to_bits(), before);
         for block in audio[241..].chunks_mut(chunk) {
             c.process_stereo_block(block);
         }
@@ -127,7 +166,9 @@ fn rejected_threshold_preserves_settings_and_history() {
     let mut unchanged = c.clone();
     let probe = HeapProbe::start();
     for bad in [-121., 25., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let before = c.gain_reduction_db().to_bits();
         assert_eq!(c.set_threshold_db(bad), Err(CompressorError::Threshold));
+        assert_eq!(c.gain_reduction_db().to_bits(), before);
         // Quiet input exposes a history reset; loud input exposes a changed threshold.
         for x in [0.001, 1.] {
             assert_eq!(

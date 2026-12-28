@@ -129,6 +129,17 @@ impl Compressor {
         Ok(())
     }
 
+    /// Nonnegative, smoothed gain reduction in dB applied to the last mono
+    /// sample or linked stereo frame, before any caller-provided wet/dry mix.
+    ///
+    /// Starts at zero and returns to zero on [reset](Self::reset). Processing
+    /// silence advances release; reads, empty blocks and threshold edits leave
+    /// the value unchanged. This is neither the target nor a block maximum.
+    #[must_use]
+    pub const fn gain_reduction_db(&self) -> f64 {
+        self.reduction_db
+    }
+
     /// Restore unity gain without changing settings.
     pub fn reset(&mut self) {
         self.reduction_db = 0.0;
