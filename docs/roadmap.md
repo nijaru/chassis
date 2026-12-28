@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — process linked stereo slices directly
+## Active milestone — size float automation scratch before rendering
 
-The [layout trial](../crates/chassis-dsp/benches/stereo_layout.rs) and [offline insert](../crates/chassis-runtime/examples/support/source_tails.rs) each implement a planar stereo compressor loop. [Next task](next-runtime-slice.md): accept two slices directly and reject mismatched lengths before either channel or the detector changes.
+The [embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) reserves one event per edit in the entire timeline. [Next task](next-runtime-slice.md): determine the maximum number of sets in any allowed block before activation, including coincident edits.
+
+## Completed — process linked stereo slices directly
+
+The [planar compressor](design/dynamics.md#planar-stereo) processes two slices without packing. [Checks](design/validation.md#planar-compressor-blocks) cover retryable length rejection and checkpoint replay.
 
 ## Completed — edit compressor ratio during release
 

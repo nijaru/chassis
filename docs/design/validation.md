@@ -524,6 +524,12 @@ The [example](../../crates/chassis-runtime/examples/embedded_compressor.rs) ran,
 
 The [separate-buffer ramp](../../crates/chassis-runtime/examples/support/compressor_ramp.rs) drives the detector with a dry peak immediately before a 64-frame rise. Both lanes matched direct f64 detection and mixing with one final conversion across irregular partitions. Rounding the wet signal before blending changed at least one f32 result. Heap probes detected no allocation or release in measured processing or reset. A frame conversion sufficed without scratch or a new standalone API. This is not native f32 detector arithmetic, a throughput comparison or a deployment check.
 
+### Planar compressor blocks
+
+At `976a0ac` on macOS arm64 with Rust 1.98.0, [planar tests](../../crates/chassis-dsp/tests/dynamics.rs) compared 37 asymmetric frames with packed and per-frame delivery. Sample and reduction bits matched through irregular and empty blocks, silence, 1:1 release and threshold and ratio edits. Length pairs (3, 2), (2, 3), (0, 3) and (3, 0) returned both counts without changing sample or reduction bits. Corrected retries matched uninterrupted frame processing. Thread-local probes saw no heap activity in the measured paths.
+
+Release checks passed: 18 dynamics tests, five dynamics doctests, 15 aligned-input tests and the compressor and stereo layout correctness preflights. The [offline application](../../crates/chassis-runtime/examples/aligned_inputs.rs) and its isolated consumer exported 13 stereo frames (208 bytes) and reproduced frames 11..13 with six input and six drain frames. All three isolated core consumers passed. Workspace totals were 582 default and 622 all features. Warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-feature all-target Clippy on 1.98.0 and 1.101.0. The [earlier layout timings](#planar-stereo-chain) do not measure this revision.
+
 ### Compressor ratio edits
 
 At `baeb25f` on macOS arm64 with Rust 1.98.0, the [dynamics tests](../../crates/chassis-dsp/tests/dynamics.rs) held the key at 0 dBFS and stepped through 2:1, 1:1, 4:1 and 2:1. Thresholds of −20, −16, −16 and −8 dBFS gave targets of 10, 0, 12 and 4 dB. Each interval lasted one time constant (four attack or eight release frames at 1 kHz). Reduction followed the independent exponential reference within 1e−11 dB, reaching 6.321206, 2.325442, 8.440929 and 5.633726 dB respectively. Stereo output matched externally keyed gain bit for bit with chunk sizes 1, 3 and 8.

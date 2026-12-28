@@ -18,6 +18,12 @@ Silence targets zero. The knee is hard. A 4:1 ratio leaves 3 dB above threshold 
 
 [JUCE's compressor](https://docs.juce.com/master/classjuce_1_1dsp_1_1Compressor.html) exposes the same four controls. [FFmpeg's acompressor](https://ffmpeg.org/ffmpeg-filters.html#acompressor) also offers RMS detection and average linking. Here peak detection, maximum linking and dB smoothing are fixed; equal knob settings do not imply matching other processors. The implementation uses no external code or dependency.
 
+## Planar stereo
+
+For separate channels, call [`process_stereo_planar(left, right)`](../../crates/chassis-dsp/src/dynamics.rs) with two mutable `f64` slices. It advances the same linked detector once per pair, in order, without packing or allocating scratch. Two empty slices succeed without changing history. Unequal lengths return `StereoLengthMismatch { left, right }` with the supplied sample counts before any audio or history changes. [Retry the same block](validation.md#planar-compressor-blocks) with matching lengths.
+
+This check covers only the compressor call. If earlier processors must also remain untouched, validate both lengths before the chain as in the [layout benchmark](../../crates/chassis-dsp/benches/stereo_layout.rs). The [offline insert](../../crates/chassis-runtime/examples/support/source_tails.rs) passes the same range of each channel, splitting at the checkpoint before processing the rest. For packed frames keep using `process_stereo_block`; for fused edits or wet/dry mixing use `process_stereo` per frame.
+
 ## External detection
 
 Call `next_gain(key)` with a finite signed mono sample or `next_stereo_gain([left, right])` with a finite stereo frame. Each advances the detector once and returns the **linear amplitude multiplier** for that frame. A mono key uses its absolute value; stereo uses the larger magnitude, not a sum or average. Multiply every linked program sample by that one result. The key layout does not constrain the program layout.
