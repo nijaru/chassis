@@ -1,6 +1,6 @@
 //! Bounded offline I/O fixtures. Each 16-frame period leaves room for both echoes.
 
-use super::{A, A_AUDIO, B, B_AUDIO, Clip, EXPECTED, Failure, Summary, export};
+use super::{A, A_AUDIO, B, B_AUDIO, Clip, Completion, EXPECTED, Failure, Scope, Summary, export};
 use chassis_dsp::meter::{estimated_true_peak, sample_peak};
 use std::{
     io::{self, Read, Write},
@@ -56,7 +56,7 @@ pub(super) fn fixture(
     sink: &mut impl Write,
     partitions: &[u32],
     selection: Range<usize>,
-    limit: usize,
+    scope: Scope,
     cancel: impl FnMut() -> bool,
 ) -> Result<Summary, Failure> {
     let mut a = Fragments::new(&A_AUDIO, 3, A.frames);
@@ -66,11 +66,20 @@ pub(super) fn fixture(
         sink,
         partitions,
         selection,
-        limit,
+        scope,
         cancel,
     );
-    if result.is_ok() {
-        assert_eq!((a.position, b.position), (a.end, b.end));
+    if let Ok(summary) = &result {
+        let consumed = match summary.completion {
+            Completion::Project(report) => report.consumed,
+            Completion::Selection { consumed, .. } => consumed,
+        };
+        for (clip, input) in [(&A, a), (&B, b)] {
+            let count = (clip.start..clip.end())
+                .take_while(|&i| i < consumed)
+                .count();
+            assert_eq!(input.position, count * FRAME);
+        }
     }
     result
 }
@@ -88,7 +97,7 @@ fn reject_incomplete_input(expected: &[u8]) {
             &mut sink,
             &[5, 5],
             0..13,
-            32,
+            Scope::Project { tail_limit: 32 },
             || false,
         ) else {
             panic!("expected input failure")
@@ -101,6 +110,47 @@ fn reject_incomplete_input(expected: &[u8]) {
     }
 }
 
+fn check_read_boundary(expected: &[u8]) {
+    // A requested end of 2 needs five input frames, including two from B.
+    // An eight-frame request must not pull even one byte from B's third frame.
+    for (scope, end) in [
+        (Scope::Selection, 2),
+        (Scope::Selection, 3),
+        (Scope::Project { tail_limit: 6 }, 2),
+    ] {
+        let mut a = Fragments::new(&A_AUDIO, 3, A.frames);
+        let mut b = Fragments::new(&B_AUDIO, 11, 2);
+        b.error = Some(io::ErrorKind::InvalidData);
+        let mut bytes = [0xff; FRAME];
+        let result = export(
+            [(&A, &mut a), (&B, &mut b)],
+            &mut bytes.as_mut_slice(),
+            &[8],
+            1..end,
+            scope,
+            || false,
+        );
+        assert_eq!(b.position, 2 * FRAME);
+        if matches!(scope, Scope::Selection) && end == 2 {
+            assert_eq!(
+                result.unwrap().completion,
+                Completion::Selection {
+                    consumed: 5,
+                    drained: 0
+                }
+            );
+            assert_eq!(a.position, 4 * FRAME);
+            assert_eq!(bytes, expected[FRAME..2 * FRAME]);
+        } else {
+            let Err(Failure::Input(error)) = result else {
+                panic!("expected a read failure")
+            };
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(bytes, [0xff; FRAME]);
+        }
+    }
+}
+
 fn cancel_before_second_clip() {
     let mut a = Fragments::new(&A_AUDIO, 3, A.frames);
     let mut b = Fragments::new(&B_AUDIO, 11, B.frames);
@@ -110,7 +160,7 @@ fn cancel_before_second_clip() {
         &mut io::sink(),
         &[0, 1, 2],
         0..13,
-        32,
+        Scope::Project { tail_limit: 32 },
         || {
             calls += 1;
             calls == 4
@@ -148,6 +198,7 @@ pub(super) fn verify(expected: &[u8]) {
     const REPEATS: usize = 4096;
     reject_incomplete_input(expected);
     cancel_before_second_clip();
+    check_read_boundary(expected);
     let extra = (REPEATS - 1) * PERIOD;
     let first = Clip {
         frames: A.frames + extra,
@@ -168,14 +219,17 @@ pub(super) fn verify(expected: &[u8]) {
         &mut sink,
         &[0, 5, 3, 7],
         0..usize::MAX,
-        6,
+        Scope::Project { tail_limit: 6 },
         || false,
     )
     .unwrap();
     assert_eq!((a.position, b.position), (a.end, b.end));
-    assert_eq!(summary.report.consumed, extra + 10);
-    assert_eq!(summary.report.drained, 6);
-    assert_eq!(summary.report.written, extra + 13);
+    let Completion::Project(report) = summary.completion else {
+        panic!("expected full export")
+    };
+    assert_eq!(report.consumed, extra + 10);
+    assert_eq!(report.drained, 6);
+    assert_eq!(report.written, extra + 13);
     assert_eq!(summary.frames, extra + 13);
     assert_eq!(sink.position, summary.frames * FRAME);
 

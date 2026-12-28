@@ -161,15 +161,54 @@ impl Channel {
 
 #[derive(Debug)]
 enum Failure {
+    InvalidSelection,
     Incomplete(RenderReport),
     Input(io::Error),
     Output(io::Error),
     Processing,
 }
 
+#[derive(Clone, Copy)]
+enum Scope {
+    Project { tail_limit: usize },
+    Selection,
+}
+
+impl Scope {
+    // Replay from zero for history. Split the processing budget at the input end.
+    fn budget(
+        self,
+        selection: &Range<usize>,
+        input_end: usize,
+        last: usize,
+        trim: usize,
+    ) -> Option<(usize, usize)> {
+        match self {
+            Self::Project { tail_limit } => Some((input_end, tail_limit)),
+            Self::Selection => {
+                if selection.start > selection.end || selection.end > last.checked_sub(trim)? {
+                    return None;
+                }
+                let stop = if selection.is_empty() {
+                    0
+                } else {
+                    selection.end + trim
+                };
+                Some((stop.min(input_end), stop.saturating_sub(input_end)))
+            }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Completion {
+    Project(RenderReport),
+    Selection { consumed: usize, drained: usize },
+}
+
 #[derive(Debug)]
 struct Summary {
-    report: RenderReport,
+    completion: Completion,
     frames: usize,
     channels: [Reading; 2],
 }
@@ -180,7 +219,7 @@ fn export(
     sink: &mut impl Write,
     partitions: &[u32],
     selection: Range<usize>,
-    limit: usize,
+    scope: Scope,
     cancel: impl FnMut() -> bool,
 ) -> Result<Summary, Failure> {
     let mut fast = activate(first.effect());
@@ -189,13 +228,23 @@ fn export(
     let mut compensation =
         StereoCompensation::new(fast.active_latency().unwrap(), latency).unwrap();
     let end = first.end().max(second.end());
-    // Both paths run through `end`. The earlier path has already processed
-    // silence since its clip ended. Count compensation in its tail only once.
-    let last = (first.end() + finite(compensation.compensated_tail(fast.active_tail().unwrap())))
-        .max(second.end() + finite(slow.active_tail().unwrap()));
-    let remaining = TailLength::FiniteSamples(u64::try_from(last - end).unwrap());
+    // Fixed path tails include latency. Only material fed to the paths can
+    // contribute echoes; do not count unread source as a silent drain.
+    let fast_tail = finite(compensation.compensated_tail(fast.active_tail().unwrap()));
+    let slow_tail = finite(slow.active_tail().unwrap());
+    let last =
+        |until| (first.end().min(until) + fast_tail).max(second.end().min(until) + slow_tail);
+    let Some((source_end, tail_limit)) =
+        scope.budget(&selection, end, last(end), latency.get() as usize)
+    else {
+        fast.deactivate().unwrap();
+        slow.deactivate().unwrap();
+        return Err(Failure::InvalidSelection);
+    };
+    let remaining =
+        TailLength::FiniteSamples(u64::try_from(last(source_end) - source_end).unwrap());
     let plan = RenderPlan {
-        source: 0..end,
+        source: 0..source_end,
         max_frames: fast
             .active_config()
             .unwrap()
@@ -204,7 +253,7 @@ fn export(
             .min(slow.active_config().unwrap().process().max_frames()),
         latency,
         trim_latency: true,
-        tail_limit: limit,
+        tail_limit,
     };
     let mut meters = [Channel::default(), Channel::default()];
     let mut frames = 0;
@@ -254,12 +303,26 @@ fn export(
         instance.deactivate().unwrap();
     }
     let report = report?;
-    if report.status != RenderStatus::Complete {
-        return Err(Failure::Incomplete(report));
-    }
+    let completion = match scope {
+        Scope::Project { .. } if report.status == RenderStatus::Complete => {
+            Completion::Project(report)
+        }
+        Scope::Selection
+            if matches!(report.status, RenderStatus::Complete | RenderStatus::Cutoff)
+                && report.consumed == source_end
+                && report.drained == tail_limit
+                && frames == selection.len() =>
+        {
+            Completion::Selection {
+                consumed: report.consumed,
+                drained: report.drained,
+            }
+        }
+        _ => return Err(Failure::Incomplete(report)),
+    };
     sink.flush().map_err(Failure::Output)?;
     Ok(Summary {
-        report,
+        completion,
         frames,
         channels: meters.map(Channel::finish),
     })
@@ -277,10 +340,16 @@ fn check_failures(expected: &[u8]) {
         }
     }
 
+    let project = Scope::Project { tail_limit: 32 };
     let mut bytes = [0xff; 13 * 16];
     let mut sink = bytes.as_mut_slice();
-    let Err(Failure::Incomplete(short)) = inputs::fixture(&mut sink, &[], 0..13, 5, || false)
-    else {
+    let Err(Failure::Incomplete(short)) = inputs::fixture(
+        &mut sink,
+        &[],
+        0..13,
+        Scope::Project { tail_limit: 5 },
+        || false,
+    ) else {
         panic!("expected a truncated drain");
     };
     assert_eq!(
@@ -290,43 +359,58 @@ fn check_failures(expected: &[u8]) {
     assert_eq!(sink.len(), 16);
     assert_eq!(&bytes[..12 * 16], &expected[..12 * 16]);
 
-    let mut calls = 0;
-    bytes.fill(0xff);
-    let mut sink = bytes.as_mut_slice();
-    let Err(Failure::Incomplete(cancelled)) =
-        inputs::fixture(&mut sink, &[8, 2, 2, 4], 3..13, 32, || {
-            calls += 1;
-            calls == 4
-        })
-    else {
-        panic!("expected cancellation during drain");
-    };
-    assert_eq!(
-        (cancelled.status, cancelled.drained, cancelled.written),
-        (RenderStatus::Cancelled, 2, 9)
-    );
-    // Nine presentation frames reached the driver; only six belong to this crop.
-    assert_eq!(sink.len(), 7 * 16);
-    assert_eq!(&bytes[..6 * 16], &expected[3 * 16..9 * 16]);
+    for (scope, end) in [(project, 13), (Scope::Selection, 12)] {
+        let mut calls = 0;
+        bytes.fill(0xff);
+        let mut sink = bytes.as_mut_slice();
+        let Err(Failure::Incomplete(cancelled)) =
+            inputs::fixture(&mut sink, &[8, 2, 2, 4], 3..end, scope, || {
+                calls += 1;
+                calls == 4
+            })
+        else {
+            panic!("expected cancellation during drain");
+        };
+        assert_eq!(
+            (cancelled.status, cancelled.drained, cancelled.written),
+            (RenderStatus::Cancelled, 2, 9)
+        );
+        // Nine presentation frames reached the driver; only six belong to this crop.
+        assert_eq!(sink.len(), 7 * 16);
+        assert_eq!(&bytes[..6 * 16], &expected[3 * 16..9 * 16]);
 
-    // A short destination accepts the left sample of the last frame, then fails.
-    bytes.fill(0xff);
-    let mut sink = &mut bytes[..12 * 16 + 8];
-    let Err(Failure::Output(error)) = inputs::fixture(&mut sink, &[], 0..13, 32, || false) else {
-        panic!("expected a short write");
-    };
-    assert_eq!(error.kind(), io::ErrorKind::WriteZero);
-    assert_eq!(sink.len(), 0);
-    assert_eq!(&bytes[..12 * 16 + 8], &expected[..12 * 16 + 8]);
+        // A short destination accepts the left sample of the last frame, then fails.
+        bytes.fill(0xff);
+        let capacity = end * 16 - 8;
+        let mut sink = &mut bytes[..capacity];
+        let Err(Failure::Output(error)) = inputs::fixture(&mut sink, &[], 0..end, scope, || false)
+        else {
+            panic!("expected a short write");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+        assert_eq!(sink.len(), 0);
+        assert_eq!(&bytes[..capacity], &expected[..capacity]);
 
-    bytes.fill(0xff);
-    let Err(Failure::Output(error)) =
-        inputs::fixture(&mut RejectFlush(&mut bytes), &[], 0..13, 32, || false)
-    else {
-        panic!("expected flush failure");
-    };
-    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
-    assert_eq!(bytes, expected);
+        bytes.fill(0xff);
+        let Err(Failure::Output(error)) =
+            inputs::fixture(&mut RejectFlush(&mut bytes), &[], 0..end, scope, || false)
+        else {
+            panic!("expected flush failure");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(&bytes[..end * 16], &expected[..end * 16]);
+    }
+
+    for range in [12..14, 14..14, 1..usize::MAX, Range { start: 5, end: 2 }] {
+        let mut sink = bytes.as_mut_slice();
+        assert!(matches!(
+            inputs::fixture(&mut sink, &[], range, Scope::Selection, || panic!(
+                "invalid range started processing"
+            )),
+            Err(Failure::InvalidSelection)
+        ));
+        assert_eq!(sink.len(), bytes.len());
+    }
 }
 
 #[allow(clippy::float_cmp, reason = "exact dyadic samples and silence")]
@@ -364,18 +448,13 @@ pub(super) fn verify() {
         &[8, 8, 8],
         &[0, 2, 0, 5, 3, 0, 6],
     ] {
-        for range in [0..13, 3..9, 10..13, 13..13] {
+        let check = |range: Range<usize>, scope| {
             let mut bytes = [0xff; 13 * 16];
             let mut sink = bytes.as_mut_slice();
             let summary =
-                inputs::fixture(&mut sink, schedule, range.clone(), 32, || false).unwrap();
+                inputs::fixture(&mut sink, schedule, range.clone(), scope, || false).unwrap();
             assert_eq!(summary.frames, range.len());
             assert_eq!(sink.len(), (13 - range.len()) * 16);
-            let report = summary.report;
-            assert_eq!(
-                (report.consumed, report.drained, report.written),
-                (10, 6, 13)
-            );
             assert_eq!(
                 &bytes[..summary.frames * 16],
                 &pcm[range.start * 16..range.end * 16]
@@ -389,8 +468,37 @@ pub(super) fn verify() {
                 }
             });
             assert_eq!(summary.channels, readings);
+            summary.completion
+        };
+        for range in [0..13, 3..9, 10..13, 13..13] {
+            let Completion::Project(report) = check(range, Scope::Project { tail_limit: 32 })
+            else {
+                panic!("expected project completion");
+            };
+            assert_eq!(
+                (report.consumed, report.drained, report.written),
+                (10, 6, 13)
+            );
+        }
+        // The first seven presentation frames come from source processing.
+        // Each subsequent frame requires one more silent drain step.
+        for end in 0..=13 {
+            for start in 0..=end {
+                let (consumed, drained) = if start == end {
+                    (0, 0)
+                } else if end <= 7 {
+                    (end + 3, 0)
+                } else {
+                    (10, end - 7)
+                };
+                assert_eq!(
+                    check(start..end, Scope::Selection),
+                    Completion::Selection { consumed, drained }
+                );
+            }
         }
     }
+    println!("All 105 presentation ranges matched under four block schedules.");
     println!(
         "Stereo export: 13 frames, right sample peak 0.5, estimated true peak {completed:.6}."
     );
