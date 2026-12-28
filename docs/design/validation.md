@@ -505,6 +505,22 @@ Both sequential passes consumed 65,530 input frames and drained six. For each se
 
 The [held-gain example](composition.md#held-gain-on-seek) retained the render-loop heap probe and the 420 fixed-gain comparisons. The [focused release checks](#metered-stereo-export) passed in both feature configurations (128 tests combined), as did workspace tests (534 default, 558 all features). Formatting and warning-denied workspace Clippy passed on 1.98.0 and stable. This covers plain gain steps, not ramps, modulation or arbitrary processor history.
 
+### Compressor before automated echoes
+
+At `d9d31c1` on macOS arm64 with Rust 1.98.0, the [compressor seek check](../../crates/chassis-runtime/examples/support/compressor_seek.rs) compared [65,531,65,533) with a cropped full export. A left peak of 10 at 65,510 caused 10 dB reduction (0 dBFS threshold, 2:1, instant attack). At 48 kHz with 10 ms release, the right sample at 65,524 saw 10 × exp(−14/480) dB of reduction. After half gain and a half-level echo the selected right sample was 0.081717, agreeing with the analytical value within 1e−14. A fresh detector at 65,524 gave 0.25.
+
+| Checkpoint | Replay origin | Timeline input + drain | PCM frames read A / B |
+| --- | ---: | ---: | ---: |
+| 65,525 (too late) | 0 | 65,530 + 6 | 16 / 65,527 |
+| 65,524 | 65,524 | 6 + 6 | 2 / 6 |
+| 65,517 | 65,517 | 13 + 6 | 9 / 13 |
+
+All three schedules matched the reference bytes and both channels’ readings for each row. Changing input at 65,517 changed the result without invalidating that checkpoint. Changing the earlier transient invalidated it; an intentionally stale clone differed, while fallback replay matched the edited reference. Both edits were checked under the same three schedules.
+
+One checkpoint including its frame number occupied 48 bytes on this target. Its separate cold pass processed every timeline frame before the boundary, including leading silence. For 65,517 that meant 65,517 detector steps, seven A frames read and no B reads. Truncating that prefix by one byte prevented capture. The table excludes construction; these are work counts, not timing results.
+
+The [shared render loop](composition.md#compressor-before-automated-echoes) passed its heap probe. The [focused release checks](#metered-stereo-export) passed (61 default, 67 all features), as did workspace tests (534/558), formatting and warning-denied workspace Clippy (1.98.0 and stable).
+
 ### Delayed mixed path
 
 At `3cd59eb`, macOS arm64, Rust 1.98.0, reran the [mixed example commands](#mixed-stereo-path) with `--test compensation` added to the regression command. Six example tests and 81 focused regressions passed. All-feature release DSP/runtime tests (365), all-feature workspace tests (550), formatting and warning-denied runtime Clippy passed; formatting and Clippy also passed on stable.

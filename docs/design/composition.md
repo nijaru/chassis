@@ -154,6 +154,14 @@ At setup, binary-search each prepared list for the first frame at or after the r
 
 The prepared lists use storage proportional to the supplied edits. Each path has eight event slots for eight frames, with at most one effective set per frame. The [seek checks](validation.md#held-gain-on-seek) use existing runtime setters and block offsets. Keep coalescing and restoration local: the [mixed step router](#ordered-mixed-steps) preserves separate destinations and cannot assume all simultaneous edits are interchangeable.
 
+### Compressor before automated echoes
+
+The [stateful selection example](../../crates/chassis-runtime/examples/support/compressor_seek.rs) adds a standalone linked stereo compressor before A’s gain. The seven-frame echo window bounds how far back the **compressor output** is needed, not how much raw input determines that output. A transient on the left can still attenuate the right after it has left the delay.
+
+A checkpoint at c holds a compressor clone after processing [0,c). For a nonempty selection starting at s, use the saved state only if c ≤ max(0, s−7) and the prefix is still valid. Otherwise start with a fresh compressor at zero. Position both readers and restore both gains at the chosen origin. Rebuild delays and compensation from empty; discard their output up to s. Only input frames advance the compressor. It produces no tail of its own.
+
+An edit to A before c invalidates this checkpoint. An edit at c runs next and needs no invalidation. This rule assumes fixed placement, sample rate and compressor settings. The checkpoint contains no downstream gains, delay lines or meter state. The [comparison](validation.md#compressor-before-automated-echoes) uses a separate pass over A to prepare one checkpoint. It needs neither managed processor snapshots nor a shared cache.
+
 ### Stateful preview checkpoints
 
 The [checkpoint example](../../crates/chassis-dsp/examples/checkpoint_preview.rs) runs two independently placed mono sources through separate [EQ](equalization.md) and [compressor](dynamics.md) histories. The caller trims inserts at each clip end. While rendering, it clones both paths every 1,024 frames. A checkpoint at n contains the effects of frames strictly before n; n runs next. At a shared rate with fixed placement, each active source cursor is n minus its start. Other mappings may require explicit decoder or converter state.

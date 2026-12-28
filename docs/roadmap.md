@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — stateful selection replay
+## Active milestone — capture during export
 
-The [streamed export](design/validation.md#streamed-placed-sources) can skip earlier audio for [fixed echoes](design/validation.md#finite-echo-preroll) and [restore held gain](design/validation.md#held-gain-on-seek). A compressor can retain reduction from much earlier input. [Next](next-runtime-slice.md), test whether a caller-owned compressor checkpoint and finite echo preroll together reproduce a sequential export.
+The [streamed export](design/validation.md#streamed-placed-sources) combines [finite echo preroll](design/validation.md#finite-echo-preroll), [held gain](design/validation.md#held-gain-on-seek) and [compressor replay](design/validation.md#compressor-before-automated-echoes). Preparing the saved detector currently repeats a full prefix pass. [Next](next-runtime-slice.md), capture one requested checkpoint during an ordinary export and verify that failed attempts cannot publish it.
 
 ### Foundation review
 
