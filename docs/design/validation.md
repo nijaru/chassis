@@ -484,6 +484,14 @@ The [reader fault check](../../crates/chassis-runtime/examples/support/pcm_input
 
 The bounded-writer heap probe saw no allocation or release in the render loop. The existing 16 project crops and generated 65,533-frame export still passed. Focused release example, render, compensation and realtime allocation tests passed (60 default, 66 all features), as did workspace tests (533/557). Formatting and warning-denied workspace Clippy passed on Rust 1.98.0 and stable. This checks [early stopping](composition.md#bounded-presentation-selections), not seek performance or random access.
 
+### Finite echo preroll
+
+At `0e5eafa` on macOS arm64, Rust 1.98.0, reran the [aligned example commands](#metered-stereo-export). The [seekable reader checks](../../crates/chassis-runtime/examples/support/pcm_inputs.rs) compared all 105 valid ranges under four schedules against sequential replay. Output bytes, channel readings, frame counts and drain lengths matched. Reader byte counts matched clip overlap with the shortened pass. Starting at frame 2 instead of 1 for [8,9) lost the first A echo: the left sample was 16 instead of 17.
+
+For the last two frames of the 65,533-frame presentation, replay from zero consumed 65,530 input frames and drained six. Repositioning the same exhausted readers for [65,531,65,533) started at 65,524. The pass consumed six timeline frames and drained six, reading two A frames and six B frames (128 bytes total). Output bytes and both channels' readings matched. This compares work counts, not elapsed seek time.
+
+An invalid range left both cursors unchanged. A rejected second seek and a premature EOF after seeking failed before any selected bytes were written. The bounded render loop still passed its heap probe; seeking and activation occur outside that loop. Focused release tests passed (60 default, 66 all features), as did the workspace suites (533/557), formatting and warning-denied workspace Clippy (1.98.0 and stable). These [finite-history results](composition.md#finite-echo-preroll) cover generated seekable PCM and fixed settings, not arbitrary processors, files or codecs.
+
 ### Delayed mixed path
 
 At `3cd59eb`, macOS arm64, Rust 1.98.0, reran the [mixed example commands](#mixed-stereo-path) with `--test compensation` added to the regression command. Six example tests and 81 focused regressions passed. All-feature release DSP/runtime tests (365), all-feature workspace tests (550), formatting and warning-denied runtime Clippy passed; formatting and Clippy also passed on stable.

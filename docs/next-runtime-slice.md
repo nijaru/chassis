@@ -1,10 +1,10 @@
-# Current task — bound preroll for known finite echo paths
+# Current task — restore held gain on finite-history seeks
 
-[Milestone](roadmap.md#active-milestone--finite-history-selection-starts) · [Selection contract](design/composition.md#bounded-presentation-selections) · [Prior checks](design/validation.md#bounded-presentation-selections)
+[Milestone](roadmap.md#active-milestone--control-history-on-seek) · [Finite echo preroll](design/composition.md#finite-echo-preroll) · [Block delivery](design/composition.md#block-delivery)
 
-For a short selection late in the generated stream, avoid replaying the entire prefix when the caller can prove an exact history bound. Keep the existing sequential-reader and full-project paths.
+A fixed echo forgets earlier audio, but an input gain change can remain in force indefinitely. Exercise that difference using the aligned example's existing pre-delay gain controls.
 
-1. Use the fixed delays, compensation and echo taps in the aligned example to identify the earliest contributing source frame. Do not infer a general history bound from reported latency or tail. Retain origin replay for unknown histories.
-2. Start fresh processors and position seekable PCM sources at the necessary clip-relative offsets. Keep presentation positions absolute across preroll, trim and silent drain. Reuse the existing early stop, metering and publication rules.
-3. Compare selected audio and readings with origin replay, including the first possible echo, late overlap and tail-only crops. Verify actual read and processing counts on a long input. Demonstrate a case where one frame less history changes the output. Reject failed seeks and incomplete reads without publishing measurements.
-4. Record the evidence and any duplicated timing logic before proposing a shared helper. No codec, general checkpoint protocol, new SDK interface or live device is needed.
+1. Provide independent ordered gain steps for the two placed sources on the common input clock. Restore the last accepted value strictly before the chosen replay origin. Apply steps at the origin and later at their normal source offsets. Preserve equal-time ordering and respect the configured per-block event budget.
+2. Compare seeked audio, meters and work counts against replay from zero. Include a step before preroll, one exactly at the origin, one inside the history window and a tail-only selection. Show a counterexample where starting at the default gain gives the wrong echo despite sufficient audio history.
+3. Preserve sequential readers, full-project export, failure checks and fixed processing storage. Use existing runtime controls and driver timing. Keep ramps, modulation, general processor snapshots and new SDK APIs outside this step.
+4. Record the evidence and decide whether any repeated admission or projection logic warrants a shared helper.

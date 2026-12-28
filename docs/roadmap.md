@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — finite-history selection starts
+## Active milestone — control history on seek
 
-The [streamed export](design/validation.md#streamed-placed-sources) bounds storage and [selection mode](design/validation.md#bounded-presentation-selections) stops at the requested end. Late selections still replay from zero. [Next](next-runtime-slice.md), test whether seekable inputs can skip earlier work for paths with a known finite history. Keep origin replay for other processors.
+The [streamed export](design/validation.md#streamed-placed-sources) bounds storage, [selection mode](design/validation.md#bounded-presentation-selections) stops at the requested end and [finite echo preroll](design/validation.md#finite-echo-preroll) skips earlier audio with fixed gains. [Next](next-runtime-slice.md), verify that a seek also restores gain steps that precede the audio history window.
 
 ### Foundation review
 

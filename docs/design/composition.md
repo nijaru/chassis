@@ -132,11 +132,19 @@ Keep this offline policy local. The driver already supplies valid spans, latency
 
 ### Bounded presentation selections
 
-For the same two fixed echo paths, a separate caller request exports exactly [start, end). Reject reversed ranges and ends beyond the known presentation length before reading. A valid empty selection processes nothing and still requires a successful flush. Otherwise replay from zero to preserve history. With common latency L and input length N, stop after end + L steps: consume min(N, end + L) input frames, then drain max(0, end + L − N) silent frames. Bound the driver’s source interval and drain limit, not the reader’s preferred chunk size. Clip ends used to compute the remaining echo bound cannot extend past the input actually supplied.
+For the same two fixed echo paths, a separate caller request exports exactly [start, end). Reject reversed ranges and ends beyond the known presentation length before reading. A valid empty selection processes nothing and still requires a successful flush. Otherwise sequential readers replay from zero to preserve history. With common latency L and input length N, stop after end + L steps: consume min(N, end + L) input frames, then drain max(0, end + L − N) silent frames. Bound the driver’s source interval and drain limit, not the reader’s preferred chunk size. Clip ends used to compute the remaining echo bound cannot extend past the input actually supplied.
 
 An intentional stop can yield `RenderStatus::Cutoff`. Accept it only for selection mode when consumed input, silent drain and selected frame count all match the request. Reject cancellation, processing errors and I/O failures. Flush before returning a selection result, which reports input and drain counts without claiming project completion. The same drain limit in project mode can be an incomplete export.
 
 The [range checks](validation.md#bounded-presentation-selections) reuse the driver's partition clipping, trim and output spans. Only the fixed-path horizon and the decision to stop early belong to this caller. No second scheduling loop or public driver change was necessary. This does not establish a history bound for arbitrary processors.
+
+### Finite echo preroll
+
+After the common latency trim, the [fixed echo mix](../../crates/chassis-runtime/examples/support/source_tails.rs) at presentation frame t depends on A at t and t−7, and B at t and t−2. Both gains are constant. For a nonempty selection starting at s, fresh processors can start at origin = max(0, s−7). Compensation aligns the direct paths, so the common latency affects the stop and trim, not the seven-frame history. This bound comes from the taps, not the reported tail.
+
+Position each raw PCM reader at the number of its clip frames strictly before origin, capped at the clip length, times 16 bytes. Use absolute input positions in `RenderPlan::source`. Add origin to the driver's pass-relative output positions before filtering the selection. Consumed counts are now relative to origin. The same driver, silent drain, metering and publication rules apply. Invalid selections move neither cursor. If a seek or read fails, either cursor may have advanced; reposition both on a fresh attempt.
+
+The [comparison](validation.md#finite-echo-preroll) needed no second rendering loop. Keep the proof of history and byte mapping with the caller. Arbitrary processors may need origin replay or a valid checkpoint; an earlier control edit can persist even after its audio has left a delay line.
 
 ### Stateful preview checkpoints
 
