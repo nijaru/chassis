@@ -529,6 +529,18 @@ With and without capture at 65,517, the full project produced identical reports,
 
 Requesting 65,531 failed before either read. With a candidate requested at 65,516, cancellation after 65,520 input frames, premature EOF, a short write and a failed flush all withheld the new result. The previously saved 65,517 state still reproduced the selection. The [capture path](composition.md#checkpoint-capture-during-export) passed the render-loop heap probe, [focused release checks](#metered-stereo-export) (61 default, 67 all features), workspace tests (534/558), formatting and warning-denied workspace Clippy (1.98.0 and stable).
 
+### Staged file export
+
+At `e3fe87d` on macOS arm64, Rust 1.98.0, ran the [staged export test](../../crates/chassis-runtime/examples/support/staged_export.rs) in a disposable directory:
+
+```sh
+cargo test --release --locked -p chassis-runtime --example aligned_inputs staged_export
+```
+
+The previous and proposed renders differed in PCM, channel readings and linked detector response at checkpoint 4. Exclusive creation preserved a pre-existing sibling. Cancellation left 80 bytes (five presentation frames) in staging. An injected flush failure followed all 208 bytes. An injected denial at the rename boundary checked the complete candidate and unchanged destination together. A separate native rename of a file onto a directory failed. Each failure preserved the original regular file, readings and checkpoint response, with no owned staging file left behind. A fresh retry replaced the regular file via `std::fs::rename`; all 208 bytes, both channels’ readings and the saved detector probe matched an independent in-memory render.
+
+The [publication policy](composition.md#staged-file-export) was tested with generated input and real local output files. No other platform, storage durability or callback deadline is qualified. Focused release tests passed (62 default, 68 all features), as did workspace tests (535/559), formatting and warning-denied workspace Clippy (1.98.0 and stable).
+
 ### Delayed mixed path
 
 At `3cd59eb`, macOS arm64, Rust 1.98.0, reran the [mixed example commands](#mixed-stereo-path) with `--test compensation` added to the regression command. Six example tests and 81 focused regressions passed. All-feature release DSP/runtime tests (365), all-feature workspace tests (550), formatting and warning-denied runtime Clippy passed; formatting and Clippy also passed on stable.

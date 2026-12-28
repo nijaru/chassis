@@ -1,10 +1,10 @@
-# Current task — stage a file-backed stereo export
+# Current task — separate the offline export walkthrough from its checks
 
-[Milestone](roadmap.md#active-milestone--staged-file-export) · [Metered export](design/composition.md#metered-stereo-export) · [Checkpoint publication](design/composition.md#checkpoint-capture-during-export)
+[Milestone](roadmap.md#active-milestone--a-readable-offline-export-example) · [Export contract](design/composition.md#metered-stereo-export) · [File publication](design/validation.md#staged-file-export)
 
-A failed write can leave part of a stereo frame. A failed flush can leave every byte. Exercise the caller’s publication boundary with real files in a disposable test directory.
+The aligned example now spans more than 2,000 lines including fixtures, reference calculations and failure cases. Make one ordinary render easy to follow without giving up that coverage.
 
-1. Start with a known destination and a saved compressor checkpoint. Use the existing raw PCM render path with a newly created sibling staging file. Never truncate the destination to begin an attempt.
-2. Publish the completed output before replacing the caller’s readings and checkpoint. Distinguish render, flush and final file-operation failures. Keep filesystem setup, cleanup and publication outside the processing loop.
-3. Verify successful replacement byte for byte. Exercise cancellation after writing a prefix, a write or flush error and a failed final publication. Check that the old destination and saved result survive, no owned staging file leaks and a fresh retry succeeds.
-4. Document tested platform semantics and limits. Do not claim crash durability, cross-filesystem replacement or callback-safe I/O. Keep this a headless caller example without new dependencies, codec work or a public SDK sink API.
+1. Trace the minimal caller path from two placed inputs through a metered export to one checkpoint-backed selection. Keep the runnable example focused on that path. Reuse the existing processor and renderer rather than maintaining a second implementation.
+2. Move verification-only machinery out of the normal run. Keep independently named regression checks for origin versus seek, held controls, stateful replay, staged publication, failure handling and heap bounds. Verify Cargo still discovers them in both workspace configurations.
+3. Update reader-facing commands and source links. Distinguish what the example runs from what requires tests. Confirm identical samples, measurements and processing counts against the current reference cases.
+4. Keep this within the examples and tests. No public facade, new dependency or new file format is needed.

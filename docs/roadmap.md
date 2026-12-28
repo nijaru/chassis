@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — staged file export
+## Active milestone — a readable offline export example
 
-The [streamed export](design/validation.md#streamed-placed-sources) can [capture compressor state](design/validation.md#checkpoint-capture-during-export) without a second pass. An unsuccessful render withholds its result but can still leave partial output. [Next](next-runtime-slice.md), stage a file-backed export and verify that the caller preserves the previous destination and checkpoint on failure.
+The [streamed export](design/validation.md#streamed-placed-sources) now covers [checkpoint capture](design/validation.md#checkpoint-capture-during-export) and [file publication](design/validation.md#staged-file-export). Its runnable path also drives extensive verification fixtures. [Next](next-runtime-slice.md), separate the code an application author needs to read from the regression checks without duplicating the renderer.
 
 ### Foundation review
 

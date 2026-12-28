@@ -130,6 +130,14 @@ The caller selects frames in presentation coordinates. Pair `block.output` with 
 
 Keep this offline policy local. The driver already supplies valid spans, latency trim and completion status; the caller chooses the crop, encoding and destination. The [bounded reader and writer checks](validation.md#streamed-placed-sources) do not make arbitrary I/O safe for a realtime callback. Project mode filters the output only: the entire input and finite drain still run.
 
+### Staged file export
+
+The [file-backed test](../../crates/chassis-runtime/examples/support/staged_export.rs) assumes one writer in a caller-owned directory. Create a sibling file exclusively. If the name is taken, leave it alone. Render into the staging file, flush and close it, then rename it over the destination. Only after rename succeeds does the caller replace its in-memory readings and checkpoint with the candidate summary.
+
+Distinguish creation, rendering (including write and flush failures) and publication errors. On failure after creation, remove only the staging file this attempt created. Report a cleanup error alongside the original failure. Retry with fresh readers, processors and destination storage.
+
+The [replacement checks](validation.md#staged-file-export) concern ordinary error returns on a local filesystem. The file and in-memory summary do not form a crash-safe transaction. No filesystem sync, concurrent writer coordination, cross-filesystem move or realtime file I/O is implied.
+
 ### Bounded presentation selections
 
 For the same two fixed echo paths, a separate caller request exports exactly [start, end). Reject reversed ranges and ends beyond the known presentation length before reading. A valid empty selection processes nothing and still requires a successful flush. Otherwise sequential readers replay from zero to preserve history. With common latency L and input length N, stop after end + L steps: consume min(N, end + L) input frames, then drain max(0, end + L − N) silent frames. Bound the driver’s source interval and drain limit, not the reader’s preferred chunk size. Clip ends used to compute the remaining echo bound cannot extend past the input actually supplied.
