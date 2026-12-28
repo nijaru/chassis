@@ -747,6 +747,11 @@ fn latency_reactivation_and_audio_thread_transfer_follow_clap_lifecycle() {
 }
 
 #[test]
+fn default_sidechain_mapping_passes_without_a_host() {
+    chassis_clap::validate_audio_ports::<ProbeComponent>().unwrap();
+}
+
+#[test]
 fn repeated_instances_can_be_created_and_destroyed_without_activation() {
     let entry =
         PluginEntry::load_from_clack::<SingleComponentEntry<ProbeComponent, F32AndF64>>(c"")

@@ -126,6 +126,24 @@ pub(crate) struct ClapProcessSlot {
     pub(crate) paired: bool,
 }
 
+/// Check an export's audio ports without a CLAP host or package.
+///
+/// Calls [`create_component`](crate::ClapExport::create_component) and builds its
+/// schema, then runs the same audio setup as plug-in initialization. Run off
+/// audio on a thread suitable for the component factory. This does not bind
+/// defaults, check other extensions, activate DSP or catch product panics.
+///
+/// # Errors
+/// Returns the schema, mapping or whole-I/O policy failure for this definition.
+pub fn validate_audio_ports<E: crate::ClapExport>() -> Result<(), AudioMappingError> {
+    use chassis_runtime::runtime::Component;
+
+    let schema = E::create_component()
+        .schema()
+        .map_err(AudioMappingError::Schema)?;
+    ClapAudioConfiguration::for_schema(&schema, E::CLAP_AUDIO_PORTS).map(|_| ())
+}
+
 /// Validated setup-owned CLAP audio mapping for one component instance.
 pub(crate) struct ClapAudioConfiguration {
     inputs: Vec<PortBinding>,
@@ -136,7 +154,18 @@ pub(crate) struct ClapAudioConfiguration {
 }
 
 impl ClapAudioConfiguration {
-    pub(crate) fn new(
+    pub(crate) fn for_schema(
+        schema: &chassis_runtime::schema::ComponentSchema,
+        mapping: &[ClapAudioPort],
+    ) -> Result<Self, AudioMappingError> {
+        let audio = Self::new(schema.audio_ports(), mapping)?;
+        if !schema.audio_io_policy().accepts(audio.audio_io()) {
+            return Err(AudioMappingError::UnsupportedConfiguration);
+        }
+        Ok(audio)
+    }
+
+    fn new(
         descriptors: &[AudioPortDescriptor],
         mapping: &[ClapAudioPort],
     ) -> Result<Self, AudioMappingError> {
@@ -443,38 +472,70 @@ fn process_port(binding: &PortBinding) -> ClapProcessPort {
     }
 }
 
+/// Setup failure from [`validate_audio_ports`]. No processor has been activated.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum AudioMappingError {
+#[non_exhaustive]
+pub enum AudioMappingError {
+    /// The export's component could not construct its schema.
+    Schema(chassis_runtime::schema::ComponentSchemaError),
+    /// The structurally valid mapping violates the component's whole-I/O policy.
+    UnsupportedConfiguration,
+    /// Setup storage could not be reserved.
     AllocationFailed,
+    /// A port index does not fit the target platform.
     IndexNotRepresentable,
+    /// The port uses the reserved invalid CLAP ID.
     InvalidClapId(AudioPortKey),
+    /// The mapping lists the same port twice.
     DuplicateMappedPort(AudioPortKey),
+    /// The mapping names a port outside the component schema.
     UnknownMappedPort(AudioPortKey),
+    /// The mapped ports do not form a structurally valid configuration.
     InvalidConfiguration(chassis_runtime::audio::AudioIoConfigurationError),
+    /// Two ports in one direction share this CLAP ID.
     DuplicateClapId(u32),
+    /// A direction has more than one main port.
     MultipleMainPorts,
+    /// The partner is not declared in the component schema.
     UnknownInPlacePair {
+        /// Port declaring the pair.
         port: AudioPortKey,
+        /// Requested partner.
         pair: AudioPortKey,
     },
+    /// The partner is declared but not mapped.
     InactiveInPlacePair {
+        /// Port declaring the pair.
         port: AudioPortKey,
+        /// Requested partner.
         pair: AudioPortKey,
     },
+    /// The paired ports have the same direction.
     InPlacePairSameDirection {
+        /// Port declaring the pair.
         port: AudioPortKey,
+        /// Requested partner.
         pair: AudioPortKey,
     },
+    /// The paired ports have different channel counts.
     InPlacePairChannelMismatch {
+        /// Port declaring the pair.
         port: AudioPortKey,
+        /// Requested partner.
         pair: AudioPortKey,
     },
+    /// The partner does not point back to this port.
     NonReciprocalInPlacePair {
+        /// Port declaring the pair.
         port: AudioPortKey,
+        /// Requested partner.
         pair: AudioPortKey,
     },
+    /// The partners cannot share a direction-local process index.
     InPlacePairIndexMismatch {
+        /// Port declaring the pair.
         port: AudioPortKey,
+        /// Requested partner.
         pair: AudioPortKey,
     },
 }
@@ -482,6 +543,9 @@ pub(crate) enum AudioMappingError {
 impl fmt::Display for AudioMappingError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Schema(error) => write!(formatter, "invalid component schema: {error}"),
+            Self::UnsupportedConfiguration => formatter
+                .write_str("CLAP audio mapping is unsupported by the component audio I/O policy"),
             Self::AllocationFailed => formatter.write_str("audio mapping allocation failed"),
             Self::IndexNotRepresentable => {
                 formatter.write_str("audio port index is not representable on this platform")
@@ -500,6 +564,11 @@ impl fmt::Display for AudioMappingError {
                     port.as_str()
                 )
             }
+            Self::UnknownMappedPort(port) if *port == SIDECHAIN_INPUT => write!(
+                formatter,
+                "mapped audio port {} is not declared; for a main-only stereo effect, set CLAP_AUDIO_PORTS to &chassis_clap::STEREO_MAIN_AUDIO_PORTS",
+                port.as_str()
+            ),
             Self::UnknownMappedPort(port) => {
                 write!(
                     formatter,
@@ -559,7 +628,15 @@ impl fmt::Display for AudioMappingError {
     }
 }
 
-impl std::error::Error for AudioMappingError {}
+impl std::error::Error for AudioMappingError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Schema(error) => Some(error),
+            Self::InvalidConfiguration(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -570,7 +647,7 @@ mod tests {
     };
 
     #[test]
-    fn main_only_schema_rejects_an_undeclared_sidechain() {
+    fn main_only_schema_checks_explicit_pairs_and_whole_io_policy() {
         use chassis_runtime::schema::{ComponentId, ComponentSchema, StateSchemaVersion};
         let schema = ComponentSchema::stereo_main_with_state(
             ComponentId::new("test.main-only").unwrap(),
@@ -578,10 +655,29 @@ mod tests {
             vec![],
         )
         .unwrap();
-        assert_eq!(schema.audio_ports().len(), 2);
+        let mut mapping = STEREO_MAIN_AUDIO_PORTS.clone();
+        mapping[0].id = 17;
+        mapping[1].id = 42;
+        let audio = ClapAudioConfiguration::for_schema(&schema, &mapping).unwrap();
+        let input = audio.info(0, AudioPortDirection::Input).unwrap();
+        assert_eq!(input.id, ClapId::new(17));
+        assert_eq!(input.in_place_pair, Some(ClapId::new(42)));
+        let output = audio.info(0, AudioPortDirection::Output).unwrap();
+        assert_eq!(output.id, ClapId::new(42));
+        assert_eq!(output.in_place_pair, Some(ClapId::new(17)));
+
+        for port in &mut mapping {
+            port.layout = ChannelLayout::Mono;
+        }
         assert!(matches!(
-            ClapAudioConfiguration::new(schema.audio_ports(), &DEFAULT_CLAP_AUDIO_PORTS),
-            Err(AudioMappingError::UnknownMappedPort(key)) if key == SIDECHAIN_INPUT
+            ClapAudioConfiguration::for_schema(&schema, &mapping),
+            Err(AudioMappingError::UnsupportedConfiguration)
+        ));
+        mapping[1].in_place_pair = None;
+        assert!(matches!(
+            ClapAudioConfiguration::for_schema(&schema, &mapping),
+            Err(AudioMappingError::NonReciprocalInPlacePair { port, pair })
+                if port == MAIN_INPUT && pair == MAIN_OUTPUT
         ));
     }
 

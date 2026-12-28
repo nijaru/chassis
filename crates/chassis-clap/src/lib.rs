@@ -85,8 +85,10 @@ use parameters::{
 };
 use process_audio::{ClapBufferSource, ClapSample, ClapSamplePrecision, sample_precision};
 
-/// Explicit CLAP audio-port projection metadata.
-pub use audio::{ClapAudioPort, DEFAULT_CLAP_AUDIO_PORTS, STEREO_MAIN_AUDIO_PORTS};
+pub use audio::{
+    AudioMappingError, ClapAudioPort, DEFAULT_CLAP_AUDIO_PORTS, STEREO_MAIN_AUDIO_PORTS,
+    validate_audio_ports,
+};
 /// Re-export of Clack's CLAP entry macro for Chassis export crates.
 pub use clack_plugin::clack_export_entry;
 pub use controls::{ClapControlError, ClapController, ClapControls, NoController};
@@ -125,6 +127,7 @@ pub trait ClapExport: 'static {
     /// by their Chassis audio-port schema. Reciprocal in-place pairs are aligned
     /// into one safe CLAP process slot when the dense host layout permits it;
     /// unrelated ports sharing an index remain semantically independent.
+    /// Check the declaration before packaging with [`validate_audio_ports`].
     const CLAP_AUDIO_PORTS: &'static [ClapAudioPort] = &DEFAULT_CLAP_AUDIO_PORTS;
 
     /// Stable CLAP parameter IDs keyed by canonical Chassis parameter key.
@@ -555,13 +558,8 @@ where
     D: ClapController<E::Component>,
 {
     let schema = component.schema();
-    let mut audio = ClapAudioConfiguration::new(schema.audio_ports(), E::CLAP_AUDIO_PORTS)
+    let mut audio = ClapAudioConfiguration::for_schema(schema, E::CLAP_AUDIO_PORTS)
         .map_err(PluginError::from)?;
-    if !schema.audio_io_policy().accepts(audio.audio_io()) {
-        return Err(PluginError::Message(
-            "CLAP audio mapping is unsupported by the component audio I/O policy",
-        ));
-    }
     if supports_f64 {
         audio = audio.with_f64_support();
     }

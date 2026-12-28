@@ -18,7 +18,9 @@ mod plugin {
     use super::stereo_gain;
     include!("../../../examples/stereo-gain/plugin.rs");
 }
-use chassis_clap::{F32AndF64, SingleComponentEntry};
+use chassis_clap::{
+    AudioMappingError, ClapExport, F32AndF64, SingleComponentEntry, validate_audio_ports,
+};
 use clack_extensions::{
     audio_ports::{AudioPortFlags, AudioPortInfoBuffer, AudioPortType, PluginAudioPorts},
     state::PluginState,
@@ -36,6 +38,42 @@ use chassis_runtime::{
     state::StateLimits,
     transport::TransportSnapshot,
 };
+
+#[test]
+fn missing_main_only_override_reports_the_fix_before_host_initialization() {
+    struct MissingOverride;
+    impl ClapExport for MissingOverride {
+        type Component = Gain;
+        fn create_component() -> Gain {
+            Gain
+        }
+        const CLAP_DESCRIPTOR: chassis_clap::ClapDescriptor = plugin::Export::CLAP_DESCRIPTOR;
+        const CLAP_PARAMETER_IDS: &'static [(&'static str, u32)] =
+            plugin::Export::CLAP_PARAMETER_IDS;
+        const CLAP_MAX_PARAMETER_EVENTS: u32 = plugin::Export::CLAP_MAX_PARAMETER_EVENTS;
+    }
+
+    let error = validate_audio_ports::<MissingOverride>().unwrap_err();
+    assert_eq!(
+        error,
+        AudioMappingError::UnknownMappedPort(chassis_runtime::audio::SIDECHAIN_INPUT)
+    );
+    assert!(error.to_string().contains("audio.sidechain"));
+    assert!(error.to_string().contains("STEREO_MAIN_AUDIO_PORTS"));
+
+    let entry = PluginEntry::load_from_clack::<SingleComponentEntry<MissingOverride>>(c"").unwrap();
+    let info = HostInfo::new("main-only", "", "", "").unwrap();
+    assert!(
+        PluginInstance::<Host>::new(
+            |()| Host,
+            |_| Host,
+            &entry,
+            c"org.example.stereo-gain",
+            &info,
+        )
+        .is_err()
+    );
+}
 
 const FRAMES: u32 = 4;
 const MAX_EVENTS: u32 = 1;

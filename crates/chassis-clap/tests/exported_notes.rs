@@ -29,6 +29,11 @@ use clack_host::{
 #[path = "../../../examples/clap-note-probe/src/lib.rs"]
 mod exported;
 
+#[test]
+fn instrument_audio_mapping_passes_without_a_host() {
+    chassis_clap::validate_audio_ports::<exported::NoteProbe>().unwrap();
+}
+
 fn plugin() -> PluginInstance<Host> {
     // SAFETY: the actual exported fixture's static entry and matching CLAP ABI.
     let entry = unsafe { PluginEntry::load_from_raw(&exported::clap_entry, c"") }.unwrap();

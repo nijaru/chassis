@@ -172,6 +172,10 @@ def check_walkthrough(consumer, git_url, revision, validator):
         ["cargo", "metadata", "--format-version", "1"], cwd=plugin_root
     )
     check_sources(json.loads(metadata), git_url, revision)
+    subprocess.run(
+        ["cargo", "test", "--release", "--locked", "--lib", "--target-dir", plugin_root / "target"],
+        cwd=plugin_root, check=True,
+    )
     plugin = consumer / "StereoGain.clap"
     build_package(plugin_root, plugin, "org.example.stereo-gain", "StereoGain")
 

@@ -25,3 +25,8 @@ impl ClapExport for Export {
 }
 
 clack_export_entry!(SingleComponentEntry<Export, F32AndF64>);
+
+#[test]
+fn audio_ports_match_component() {
+    chassis_clap::validate_audio_ports::<Export>().unwrap_or_else(|error| panic!("{error}"));
+}
