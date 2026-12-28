@@ -131,13 +131,55 @@ impl Analyzer {
 
     /// Visit each newly completed frame in time order.
     pub fn push(&mut self, input: &[f64], visit: impl FnMut(Spectrum<'_>)) {
-        self.history.push(&mut self.work, input, visit);
+        let Ok(()) = self.try_push(input, infallible(visit));
+    }
+
+    /// Visit completed frames until the visitor fails or input runs out.
+    /// Use [`try_finish`](Self::try_finish) for the padded ending.
+    ///
+    /// # Errors
+    /// Returns the first visitor error without processing more frames. Discards
+    /// this stream so the next input starts at zero. Visitor effects are not
+    /// rolled back; do not retry the failed block as a continuation.
+    ///
+    /// ```
+    /// use chassis_dsp::spectral::{Analyzer, Spectrum};
+    /// let mut analyzer = Analyzer::new(8).unwrap();
+    /// let mut centers = [0; 2];
+    /// let mut slots = centers.iter_mut();
+    /// let mut record = |frame: Spectrum<'_>| {
+    ///     *slots.next().ok_or("history full")? = frame.timing().center();
+    ///     Ok(())
+    /// };
+    /// analyzer.try_push(&[1.; 8], &mut record)?;
+    /// assert_eq!(analyzer.try_finish(record), Err("history full"));
+    /// assert_eq!(centers, [0, 4]);
+    /// # Ok::<(), &'static str>(())
+    /// ```
+    pub fn try_push<E>(
+        &mut self,
+        input: &[f64],
+        visit: impl FnMut(Spectrum<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.history.try_push(&mut self.work, input, visit)
     }
 
     /// Visit remaining frames including the trailing overlap, then reset.
     /// An empty stream emits nothing.
     pub fn finish(&mut self, visit: impl FnMut(Spectrum<'_>)) {
-        self.history.finish(&mut self.work, visit);
+        let Ok(()) = self.try_finish(infallible(visit));
+    }
+
+    /// Visit the remaining frames and reset on success or failure.
+    ///
+    /// # Errors
+    /// Returns the first visitor error and skips any remaining frames.
+    /// Caller effects are not rolled back.
+    pub fn try_finish<E>(
+        &mut self,
+        visit: impl FnMut(Spectrum<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.history.try_finish(&mut self.work, visit)
     }
 
     /// Discard pending samples without visiting any more frames.
@@ -184,7 +226,23 @@ impl ChannelAnalyzer {
     /// # Panics
     /// Panics if `channel` is outside the configured range.
     pub fn push(&mut self, channel: usize, input: &[f64], visit: impl FnMut(Spectrum<'_>)) {
-        self.channels[channel].push(&mut self.work, input, visit);
+        let Ok(()) = self.try_push(channel, input, infallible(visit));
+    }
+
+    /// Like [`Analyzer::try_push`], leaving all other channels untouched.
+    ///
+    /// # Errors
+    /// The first visitor error stops analysis and resets only this channel.
+    ///
+    /// # Panics
+    /// Panics if `channel` is outside the configured range.
+    pub fn try_push<E>(
+        &mut self,
+        channel: usize,
+        input: &[f64],
+        visit: impl FnMut(Spectrum<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.channels[channel].try_push(&mut self.work, input, visit)
     }
 
     /// Visit the remaining frames and reset only this channel.
@@ -192,7 +250,22 @@ impl ChannelAnalyzer {
     /// # Panics
     /// Panics if `channel` is outside the configured range.
     pub fn finish(&mut self, channel: usize, visit: impl FnMut(Spectrum<'_>)) {
-        self.channels[channel].finish(&mut self.work, visit);
+        let Ok(()) = self.try_finish(channel, infallible(visit));
+    }
+
+    /// Like [`Analyzer::try_finish`], resetting only this channel.
+    ///
+    /// # Errors
+    /// Returns the first visitor error and skips any remaining frames.
+    ///
+    /// # Panics
+    /// Panics if `channel` is outside the configured range.
+    pub fn try_finish<E>(
+        &mut self,
+        channel: usize,
+        visit: impl FnMut(Spectrum<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.channels[channel].try_finish(&mut self.work, visit)
     }
 
     /// Abandon pending input on one channel.
@@ -252,6 +325,15 @@ impl Workspace {
     }
 }
 
+fn infallible(
+    mut visit: impl FnMut(Spectrum<'_>),
+) -> impl FnMut(Spectrum<'_>) -> Result<(), Infallible> {
+    move |s| {
+        visit(s);
+        Ok(())
+    }
+}
+
 struct History {
     center: u64,
     input: Vec<f64>,
@@ -269,19 +351,27 @@ impl History {
         }
     }
 
-    fn push(&mut self, work: &mut Workspace, input: &[f64], mut visit: impl FnMut(Spectrum<'_>)) {
-        let Ok(()) = self.feed::<Infallible>(work, input, |w, timing| {
-            visit(w.spectrum(timing));
-            Ok(())
-        });
+    fn try_push<E>(
+        &mut self,
+        work: &mut Workspace,
+        input: &[f64],
+        mut visit: impl FnMut(Spectrum<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let result = self.feed(work, input, |w, timing| visit(w.spectrum(timing)));
+        if result.is_err() {
+            self.reset();
+        }
+        result
     }
 
-    fn finish(&mut self, work: &mut Workspace, mut visit: impl FnMut(Spectrum<'_>)) {
-        let Ok(()) = self.drain::<Infallible>(work, |w, timing| {
-            visit(w.spectrum(timing));
-            Ok(())
-        });
+    fn try_finish<E>(
+        &mut self,
+        work: &mut Workspace,
+        mut visit: impl FnMut(Spectrum<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let result = self.drain(work, |w, timing| visit(w.spectrum(timing)));
         self.reset();
+        result
     }
 
     fn reset(&mut self) {

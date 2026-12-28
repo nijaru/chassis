@@ -205,6 +205,122 @@ fn complementary_bin_edits_recombine() {
     }
 }
 
+fn reference_frames(input: &[f64]) -> Vec<(WindowTiming, Vec<Complex64>)> {
+    let mut reference = Analyzer::new(8).unwrap();
+    let mut frames = Vec::new();
+    let mut save = |s: Spectrum<'_>| frames.push((s.timing(), s.bins().to_vec()));
+    reference.push(input, &mut save);
+    reference.finish(save);
+    frames
+}
+
+fn check_frame(s: &Spectrum<'_>, expected: &(WindowTiming, Vec<Complex64>)) {
+    assert_eq!(s.timing(), expected.0);
+    assert_eq!(s.bins().len(), expected.1.len());
+    for (actual, reference) in s.bins().iter().zip(&expected.1) {
+        assert_eq!(actual.re.to_bits(), reference.re.to_bits());
+        assert_eq!(actual.im.to_bits(), reference.im.to_bits());
+    }
+}
+
+#[test]
+fn fallible_visits_preserve_timing_and_bins_across_partitions() {
+    let input: Vec<_> = (0..19).map(|i| (f64::from(i) * 0.37).cos()).collect();
+    let expected = reference_frames(&input);
+    let mut mono = Analyzer::new(8).unwrap();
+    let mut channels = ChannelAnalyzer::new(8, 2).unwrap();
+    for chunk in [1, 3, 4, 19] {
+        for serial in [false, true] {
+            let mut frames = expected.iter();
+            let mut check = |s: Spectrum<'_>| {
+                check_frame(&s, frames.next().ok_or("extra frame")?);
+                Ok::<_, &'static str>(())
+            };
+            let probe = heap::HeapProbe::start();
+            for block in input.chunks(chunk) {
+                if serial {
+                    channels.try_push(1, block, &mut check).unwrap();
+                } else {
+                    mono.try_push(block, &mut check).unwrap();
+                }
+            }
+            for _ in 0..2 {
+                if serial {
+                    channels.try_finish(1, &mut check).unwrap();
+                } else {
+                    mono.try_finish(&mut check).unwrap();
+                }
+            }
+            probe.assert_empty();
+            assert!(frames.next().is_none());
+        }
+    }
+}
+
+#[test]
+fn full_feature_storage_stops_at_each_window_and_resets_only_that_stream() {
+    // Four complete hops, one partial hop and one trailing overlap.
+    let other = [1., -2., 3., 0., 0.5, 1., 0., 3., -1.];
+    let reference = reference_frames(&other);
+    let failure = String::from("feature storage full");
+    for capacity in 0..6 {
+        for serial in [false, true] {
+            let mut mono = Analyzer::new(8).unwrap();
+            let mut channels = ChannelAnalyzer::new(8, 2).unwrap();
+            let mut expected = reference.iter();
+            let mut check_other = |s: Spectrum<'_>| check_frame(&s, expected.next().unwrap());
+            let mut features = [0.; 5];
+            let mut slots = features[..capacity].iter_mut();
+            let mut calls = 0;
+            let mut record = |s: Spectrum<'_>| -> Result<(), &String> {
+                assert_eq!(s.timing().center(), calls * 4);
+                calls += 1;
+                *slots.next().ok_or(&failure)? = s.energies().sum();
+                Ok(())
+            };
+            let probe = heap::HeapProbe::start();
+            // Leave both a previous hop and pending input in the other channel.
+            channels.push(0, &other[..6], &mut check_other);
+            let result = if serial {
+                channels.try_push(1, &[1.; 19], &mut record)
+            } else {
+                mono.try_push(&[1.; 19], &mut record)
+            };
+            let error = if capacity < 4 {
+                result.unwrap_err()
+            } else {
+                result.unwrap();
+                if serial {
+                    channels.try_finish(1, record).unwrap_err()
+                } else {
+                    mono.try_finish(record).unwrap_err()
+                }
+            };
+            assert!(std::ptr::eq(error, &raw const failure));
+            assert_eq!(calls, capacity as u64 + 1);
+            assert!(features[..capacity].iter().all(|&energy| energy > 0.));
+
+            let mut centers = [0, 4].into_iter();
+            let mut silent = |s: Spectrum<'_>| {
+                assert_eq!(Some(s.timing().center()), centers.next());
+                assert!(s.bins().iter().all(|bin| *bin == Complex64::default()));
+            };
+            if serial {
+                channels.push(1, &[0.; 4], &mut silent);
+                channels.finish(1, silent);
+            } else {
+                mono.push(&[0.; 4], &mut silent);
+                mono.finish(silent);
+            }
+            assert!(centers.next().is_none());
+            channels.push(0, &other[6..], &mut check_other);
+            channels.finish(0, check_other);
+            assert!(expected.next().is_none());
+            probe.assert_empty();
+        }
+    }
+}
+
 #[test]
 fn fallible_output_preserves_edits_timing_and_samples_across_partitions() {
     let input: Vec<_> = (0..97).map(|k| (f64::from(k) * 0.37).cos()).collect();
