@@ -525,6 +525,43 @@ pub struct Preview {
     pub first_frame: u64,
 }
 
+/// Rejection before a slice-based transform call consumes input or edits bins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputError {
+    /// Not enough room for this call's complete output.
+    InsufficientSpace {
+        /// Required number of mono samples, not bytes.
+        required: usize,
+    },
+    /// Frame count or stream position would overflow by the end of the stream.
+    PositionOverflow,
+}
+
+impl std::fmt::Display for OutputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InsufficientSpace { required } => {
+                write!(f, "spectral output needs {required} samples")
+            }
+            Self::PositionOverflow => f.write_str("spectral stream position overflow"),
+        }
+    }
+}
+
+impl std::error::Error for OutputError {}
+
+fn slice_sink(output: &mut [f64], required: usize) -> Result<impl FnMut(&[f64]) + '_, OutputError> {
+    let prefix = output
+        .get_mut(..required)
+        .ok_or(OutputError::InsufficientSpace { required })?;
+    let mut written = 0;
+    Ok(move |hop: &[f64]| {
+        let end = written + hop.len();
+        prefix[written..end].copy_from_slice(hop);
+        written = end;
+    })
+}
+
 /// Analysis plus synthesis for one mono stream. Each edit sees the same bins
 /// as [`Spectrum::bins`]. Imaginary DC and Nyquist edits are discarded.
 pub struct Transform {
@@ -602,6 +639,63 @@ impl Transform {
             crop: selection.start - input.start..selection.end - input.start,
             input,
         })
+    }
+
+    /// Like [`push`](Self::push), writing into the start of `output`. Returns
+    /// the number of samples written and leaves the rest untouched. Completing
+    /// a pending hop can produce more samples than this call supplies.
+    ///
+    /// # Errors
+    /// Returns [`OutputError`] before any edits, writes or history changes if
+    /// output is too short or the stream cannot be finalized within the clock.
+    /// Retry the same input with enough space. An edit panic is not a rejection.
+    ///
+    /// ```
+    /// use chassis_dsp::spectral::{OutputError, Transform};
+    /// let mut plan = Transform::new(8).unwrap();
+    /// let mut output = [0.; 9];
+    /// let n = plan.push_into(&[1.; 9], |_, _| {}, &mut output)?;
+    /// assert_eq!(n, 4);
+    /// assert_eq!(plan.finish_into(|_, _| {}, &mut output[n..8]),
+    ///            Err(OutputError::InsufficientSpace { required: 5 }));
+    /// assert_eq!(plan.finish_into(|_, _| {}, &mut output[n..])?, 5);
+    /// # Ok::<(), OutputError>(())
+    /// ```
+    pub fn push_into(
+        &mut self,
+        input: &[f64],
+        edit: impl FnMut(WindowTiming, &mut [Complex64]),
+        output: &mut [f64],
+    ) -> Result<usize, OutputError> {
+        let history = &self.analysis.history;
+        let visits = history
+            .visits(input.len())
+            .ok_or(OutputError::PositionOverflow)?;
+        // The first window completes only the preceding hop, if one exists.
+        let required = match visits.push {
+            0 => 0,
+            frames => history.previous + (frames - 1) * self.synthesis.overlap.len(),
+        };
+        self.push(input, edit, slice_sink(output, required)?);
+        Ok(required)
+    }
+
+    /// Like [`finish`](Self::finish), writing all outstanding samples into the
+    /// start of `output`. Returns the written length and resets on success.
+    ///
+    /// # Errors
+    /// As with [`push_into`](Self::push_into), rejection leaves output and
+    /// history untouched and invokes no edits. Retry with sufficient space.
+    pub fn finish_into(
+        &mut self,
+        edit: impl FnMut(WindowTiming, &mut [Complex64]),
+        output: &mut [f64],
+    ) -> Result<usize, OutputError> {
+        let history = &self.analysis.history;
+        history.visits(0).ok_or(OutputError::PositionOverflow)?;
+        let required = history.previous + history.pending;
+        self.finish(edit, slice_sink(output, required)?);
+        Ok(required)
     }
 
     /// Edit each completed spectrum and output reconstructed hops in order.
@@ -740,6 +834,28 @@ impl Synthesis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slice_calls_reserve_clock_space_for_the_last_padded_window() {
+        let mut plan = Transform::new(2).unwrap();
+        plan.push(&[1.], |_, _| {}, |_| panic!("early output"));
+        plan.analysis.history.center = u64::MAX - 1;
+        let mut output = [-1.];
+        assert_eq!(
+            plan.push_into(&[2.], |_, _| panic!("edit"), &mut output),
+            Err(OutputError::PositionOverflow)
+        );
+        assert_eq!(plan.analysis.history.center, u64::MAX - 1);
+        plan.analysis.history.center = u64::MAX;
+        assert_eq!(
+            plan.finish_into(|_, _| panic!("edit"), &mut output),
+            Err(OutputError::PositionOverflow)
+        );
+        assert_eq!(output[0].to_bits(), (-1_f64).to_bits());
+        plan.analysis.history.center = u64::MAX - 1;
+        assert_eq!(plan.finish_into(|_, _| {}, &mut output), Ok(1));
+        assert!((output[0] - 1.).abs() < 1e-12);
+    }
 
     #[test]
     fn shared_plan_keeps_channel_history_independent() {

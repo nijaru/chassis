@@ -5,7 +5,8 @@
 mod heap;
 
 use chassis_dsp::spectral::{
-    Analyzer, ChannelAnalyzer, Complex64, Preview, Spectrum, Transform, VisitCounts, WindowTiming,
+    Analyzer, ChannelAnalyzer, Complex64, OutputError, Preview, Spectrum, Transform, VisitCounts,
+    WindowTiming,
 };
 
 #[test]
@@ -527,6 +528,88 @@ fn fallible_output_preserves_edits_timing_and_samples_across_partitions() {
         probe.assert_empty();
         assert!(times.next().is_none() && expected.next().is_none());
     }
+}
+
+#[test]
+fn slice_rejections_retry_against_uninterrupted_callback_delivery() {
+    let input: Vec<_> = (0..37).map(|k| (f64::from(k) * 0.37).cos()).collect();
+    for size in [2, 8, 32] {
+        let mut reference = Transform::new(size).unwrap();
+        let mut plan = Transform::new(size).unwrap();
+        for len in [0, 1, size / 2, size, size + 1, input.len()] {
+            for chunk in [1, 3, size / 2, input.len()] {
+                let mut written = 0;
+                let blocks = input[..len].chunks(chunk).map(Some);
+                for block in blocks.chain([Some(&[][..]), None, None]) {
+                    let mut timings = Vec::new();
+                    let mut expected = Vec::new();
+                    let edit = |t, bins: &mut [Complex64]| {
+                        timings.push(t);
+                        bins[1] *= 0.25;
+                    };
+                    let collect = |hop: &[f64]| expected.extend_from_slice(hop);
+                    if let Some(samples) = block {
+                        reference.push(samples, edit, collect);
+                    } else {
+                        reference.finish(edit, collect);
+                    }
+
+                    let required = expected.len();
+                    let mut storage = [f64::NAN; 40];
+                    let probe = heap::HeapProbe::start();
+                    if required > 0 {
+                        let short = &mut storage[..required - 1];
+                        let rejected = if let Some(samples) = block {
+                            plan.push_into(samples, |_, _| panic!("premature edit"), short)
+                        } else {
+                            plan.finish_into(|_, _| panic!("premature edit"), short)
+                        };
+                        assert_eq!(rejected, Err(OutputError::InsufficientSpace { required }));
+                        assert!(storage.iter().all(|x| x.is_nan()));
+                    }
+                    let mut times = timings.iter();
+                    let edit = |t, bins: &mut [Complex64]| {
+                        assert_eq!(times.next(), Some(&t));
+                        bins[1] *= 0.25;
+                    };
+                    let dst = if chunk == 1 {
+                        &mut storage[..required]
+                    } else {
+                        &mut storage[..]
+                    };
+                    let count = if let Some(samples) = block {
+                        plan.push_into(samples, edit, dst).unwrap()
+                    } else {
+                        plan.finish_into(edit, dst).unwrap()
+                    };
+                    assert_eq!(count, required);
+                    assert!(times.next().is_none());
+                    assert!(storage[count..].iter().all(|x| x.is_nan()));
+                    for (actual, sample) in storage.iter().zip(&expected) {
+                        assert_eq!(actual.to_bits(), sample.to_bits());
+                    }
+                    written += count;
+                    probe.assert_empty();
+                }
+                assert_eq!(written, len);
+            }
+        }
+    }
+}
+
+#[test]
+fn reset_discards_pending_slice_output() {
+    let mut plan = Transform::new(8).unwrap();
+    assert_eq!(plan.push_into(&[1.; 7], |_, _| {}, &mut []), Ok(0));
+    plan.reset();
+    assert_eq!(
+        plan.finish_into(|_, _| panic!("stale edit"), &mut []),
+        Ok(0)
+    );
+    let mut audio = [1.; 4];
+    plan.push(&[0.; 4], |_, _| {}, |_| panic!("early output"));
+    assert_eq!(plan.finish_into(|_, _| {}, &mut audio), Ok(4));
+    assert!(audio.iter().all(|&x| x == 0.));
 }
 
 #[test]

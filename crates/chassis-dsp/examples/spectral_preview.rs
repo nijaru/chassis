@@ -8,8 +8,8 @@ const SIZE: usize = 64;
 const HOP: usize = SIZE / 2;
 
 fn render(plan: &mut Transform, input: &[f64], first_frame: u64, chunk: usize) -> Vec<f64> {
-    let mut output = Vec::with_capacity(input.len());
-    let mut collect = |samples: &[f64]| output.extend_from_slice(samples);
+    let mut output = vec![0.; input.len()];
+    let mut written = 0;
     let mut attenuate = |timing: WindowTiming, bins: &mut [Complex64]| {
         let frame = first_frame + timing.frame_index();
         // The gain depends only on absolute frame identity, not earlier edits.
@@ -19,10 +19,12 @@ fn render(plan: &mut Transform, input: &[f64], first_frame: u64, chunk: usize) -
         }
     };
     for block in input.chunks(chunk) {
-        plan.push(block, &mut attenuate, &mut collect);
+        written += plan
+            .push_into(block, &mut attenuate, &mut output[written..])
+            .unwrap();
     }
-    plan.finish(attenuate, collect);
-    assert_eq!(output.len(), input.len());
+    written += plan.finish_into(attenuate, &mut output[written..]).unwrap();
+    assert_eq!(written, input.len());
     output
 }
 
@@ -33,8 +35,10 @@ fn preview(
     chunk: usize,
 ) -> Vec<f64> {
     let preview = plan.preview(selection.clone(), source.len()).unwrap();
-    let audio = render(plan, &source[preview.input], preview.first_frame, chunk);
-    audio[preview.crop].to_vec()
+    let mut audio = render(plan, &source[preview.input], preview.first_frame, chunk);
+    audio.copy_within(preview.crop, 0);
+    audio.truncate(selection.len());
+    audio
 }
 
 fn verify() {
