@@ -10,13 +10,114 @@ use super::{
 use chassis_dsp::meter::{
     PeakMeter, RmsMeter, TruePeakMeter, estimated_true_peak, rms, sample_peak,
 };
-use chassis_runtime::render::RenderReport;
+use chassis_runtime::{
+    automation::{ParameterEvent, ParameterEventValue},
+    parameters::{ParameterIndex, ParameterValue},
+    render::{RenderBlock, RenderReport},
+    runtime::InstanceRuntime,
+};
 use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     ops::Range,
 };
 
+// Prepare once, outside rendering. Only the final plain set at a frame can
+// affect this gain. Never discard a malformed edit by coalescing it first.
+struct GainSteps(Vec<(usize, f64)>);
+
+impl GainSteps {
+    fn prepare(steps: &[(usize, f64)]) -> Result<Self, Failure> {
+        let mut ordered = Vec::with_capacity(steps.len());
+        for &(frame, value) in steps {
+            if !(0.0..=1.0).contains(&value) {
+                return Err(Failure::InvalidGain);
+            }
+            if let Some((previous, held)) = ordered.last_mut() {
+                if frame < *previous {
+                    return Err(Failure::InvalidGain);
+                }
+                if frame == *previous {
+                    *held = value;
+                    continue;
+                }
+            }
+            ordered.push((frame, value));
+        }
+        Ok(Self(ordered))
+    }
+
+    fn resume(
+        &self,
+        instance: &mut InstanceRuntime<super::DelayProcessor>,
+        origin: usize,
+    ) -> GainCursor<'_> {
+        let split = self.0.partition_point(|&(frame, _)| frame < origin);
+        let (past, pending) = self.0.split_at(split);
+        if let Some(&(_, gain)) = past.last() {
+            instance
+                .parameters_mut()
+                .set("gain", ParameterValue::Float(gain))
+                .unwrap();
+        }
+        let index = instance.schema().parameter_index("gain").unwrap();
+        GainCursor {
+            index,
+            pending,
+            events: [ParameterEvent::set(0, index, ParameterEventValue::Float(1.0)); MAX],
+        }
+    }
+}
+
+struct GainCursor<'a> {
+    index: ParameterIndex,
+    pending: &'a [(usize, f64)],
+    events: [ParameterEvent; MAX],
+}
+
+impl GainCursor<'_> {
+    fn events(&mut self, block: &RenderBlock) -> &[ParameterEvent] {
+        // Half-open absolute input excludes zero calls and the entire drain.
+        let mut count = 0;
+        while let Some(&(frame, value)) = self.pending.first() {
+            let Some(offset) = block.offset(frame) else {
+                break;
+            };
+            self.events[count] =
+                ParameterEvent::set(offset, self.index, ParameterEventValue::Float(value));
+            count += 1;
+            self.pending = &self.pending[1..];
+        }
+        &self.events[..count]
+    }
+}
+
+// Output alone cannot distinguish an offset-zero step from a restored value,
+// or expose an edit mistakenly consumed during silent drain.
+#[test]
+fn only_input_consumes_gain_steps() {
+    let mut instance = activate(A.effect());
+    let steps = GainSteps::prepare(&[(1, 0.25), (4, 0.5), (4, 0.75), (5, 0.0)]).unwrap();
+    let mut cursor = steps.resume(&mut instance, 4);
+    let mut block = RenderBlock {
+        input: 4..4,
+        frames: 0,
+        skip: 0,
+        output: 0..0,
+    };
+    assert_eq!(cursor.events(&block), []);
+    block.input = 4..5;
+    block.frames = 1;
+    block.skip = 1;
+    let expected = ParameterEvent::set(0, cursor.index, ParameterEventValue::Float(0.75));
+    assert_eq!(cursor.events(&block), &[expected]);
+    block.input = 5..5;
+    assert_eq!(cursor.events(&block), []);
+    assert_eq!(cursor.pending.len(), 1);
+    instance.deactivate().unwrap();
+}
+
 struct Clip {
+    gain: GainSteps,
     start: usize,
     frames: usize,
     latency: usize,
@@ -34,12 +135,14 @@ const B_AUDIO: [[f64; 2]; 7] = [
     [32., 0.],
 ];
 const A: Clip = Clip {
+    gain: GainSteps(Vec::new()),
     start: 1,
     frames: A_AUDIO.len(),
     latency: 1,
     echo_after: 7,
 };
 const B: Clip = Clip {
+    gain: GainSteps(Vec::new()),
     start: 3,
     frames: B_AUDIO.len(),
     latency: 3,
@@ -171,6 +274,7 @@ impl Channel {
 
 #[derive(Debug)]
 enum Failure {
+    InvalidGain,
     InvalidSelection,
     Incomplete(RenderReport),
     Input(io::Error),
@@ -284,6 +388,8 @@ fn render_from(
 ) -> Result<Summary, Failure> {
     let mut fast = activate(first.effect());
     let mut slow = activate(second.effect());
+    let mut gain_a = first.gain.resume(&mut fast, origin);
+    let mut gain_b = second.gain.resume(&mut slow, origin);
     let latency = slow.active_latency().unwrap();
     let mut compensation =
         StereoCompensation::new(fast.active_latency().unwrap(), latency).unwrap();
@@ -320,15 +426,16 @@ fn render_from(
         let mut b = second
             .input(reader_b, block.input.clone())
             .map_err(Failure::Input)?;
-        let ctx = context(ProcessMode::Offline, block.frames, &[]);
         let n = block.frames as usize;
         let mut planes = a.each_mut().map(|c| &mut c[..n]);
-        fast.process_stereo_in_place(ctx, &mut planes)
+        let fast_ctx = context(ProcessMode::Offline, block.frames, gain_a.events(block));
+        fast.process_stereo_in_place(fast_ctx, &mut planes)
             .map_err(|_| Failure::Processing)?;
         compensation
             .process_in_place(planes)
             .map_err(|_| Failure::Processing)?;
-        slow.process_stereo_in_place(ctx, &mut b.each_mut().map(|c| &mut c[..n]))
+        let slow_ctx = context(ProcessMode::Offline, block.frames, gain_b.events(block));
+        slow.process_stereo_in_place(slow_ctx, &mut b.each_mut().map(|c| &mut c[..n]))
             .map_err(|_| Failure::Processing)?;
         // Meter the same frames we encode. If the write fails, discard all readings.
         let mut pcm = [[[0u8; 8]; 2]; MAX];

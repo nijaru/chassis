@@ -145,6 +145,8 @@ pub fn context(mode: ProcessMode, frames: u32, events: &[ParameterEvent]) -> Pro
     ProcessContext::new(
         mode,
         &TransportSnapshot::UNKNOWN,
-        ParameterEvents::new(events, frames, 1).unwrap(),
+        // These callers supply at most one effective step per frame.
+        // The runtime also checks each instance's activation budget.
+        ParameterEvents::new(events, frames, frames).unwrap(),
     )
 }

@@ -284,6 +284,137 @@ fn check_late_selection(first: &Clip, second: &Clip, extra: usize) {
     assert_eq!(result.channels, reference.channels);
 }
 
+fn automated_clips(extra: usize) -> (Clip, Clip) {
+    use super::GainSteps;
+    for invalid in [
+        [(2, 0.0), (1, 1.0)],
+        [(1, f64::NAN), (1, 0.5)],
+        [(1, -0.1), (1, 0.5)],
+        [(1, 0.5), (1, 1.1)],
+    ] {
+        assert!(matches!(
+            GainSteps::prepare(&invalid),
+            Err(Failure::InvalidGain)
+        ));
+    }
+    let first = Clip {
+        frames: A.frames + extra,
+        gain: GainSteps::prepare(&[
+            (1, 0.0),
+            (extra + 1, 0.75),
+            (extra + 1, 0.5),
+            (extra + 5, 0.25),
+        ])
+        .unwrap(),
+        ..A
+    };
+    // Fill all eight event slots in the first sought block of [8,13).
+    let second = Clip {
+        frames: B.frames + extra,
+        gain: GainSteps::prepare(&[
+            (extra + 1, 0.0),
+            (extra + 2, 1.0),
+            (extra + 3, 0.5),
+            (extra + 4, 0.0),
+            (extra + 5, 0.75),
+            (extra + 6, 1.0),
+            (extra + 7, 1.0),
+            (extra + 8, 0.25),
+            (extra + 9, 0.5),
+            (extra + 10, 0.0),
+        ])
+        .unwrap(),
+        ..B
+    };
+    (first, second)
+}
+
+fn check_gain_history(extra: usize) {
+    let (first, second) = automated_clips(extra);
+    // A's echoes at 8,11,12 add (0.5,0), (0,0.25), (0.5,0.125).
+    // B's direct left pair is 4,16 and its echoes are 2,8.
+    let expected = [
+        [4.5_f64, 0.25],
+        [16., 0.25],
+        [2., 0.],
+        [8., 0.25],
+        [0.5, 0.125],
+    ]
+    .map(|frame| frame.map(f64::to_le_bytes));
+    for start in [8, 11] {
+        let range = extra + start..extra + 13;
+        let mut a = Fragments::new(&A_AUDIO, 17, first.frames);
+        let mut b = Fragments::new(&B_AUDIO, 29, second.frames);
+        let mut replay = [0; 5 * FRAME];
+        let reference = export(
+            [(&first, &mut a), (&second, &mut b)],
+            &mut replay.as_mut_slice(),
+            &[],
+            range.clone(),
+            Scope::Selection,
+            || false,
+        )
+        .unwrap();
+        assert_eq!(
+            reference.completion,
+            Completion::Selection {
+                consumed: extra + 10,
+                drained: 6
+            }
+        );
+        assert_eq!((a.read_bytes, b.read_bytes), (a.end, b.end));
+        assert_eq!(
+            &replay[..range.len() * FRAME],
+            expected[start - 8..].as_flattened().as_flattened()
+        );
+        for schedule in [&[0, 8, 8][..], &[1; 16], &[2, 0, 3, 5]] {
+            let before = (a.read_bytes, b.read_bytes);
+            let mut bytes = [0; 5 * FRAME];
+            let result = super::seek_selection(
+                [(&first, &mut a), (&second, &mut b)],
+                &mut bytes.as_mut_slice(),
+                schedule,
+                range.clone(),
+                || false,
+            )
+            .unwrap();
+            // B's long stream includes two silent frames before the last pattern.
+            let counts = if start == 8 { (5, 9) } else { (2, 6) };
+            assert_eq!(
+                (a.read_bytes - before.0, b.read_bytes - before.1),
+                (counts.0 * FRAME, counts.1 * FRAME)
+            );
+            assert_eq!(
+                result.completion,
+                Completion::Selection {
+                    consumed: 17 - start,
+                    drained: 6
+                }
+            );
+            assert_eq!(bytes, replay);
+            assert_eq!(result.channels, reference.channels);
+        }
+    }
+    // Same seven audio frames, but discard only A's pre-origin controls.
+    let missing = Clip {
+        gain: super::GainSteps::prepare(&[(extra + 5, 0.25)]).unwrap(),
+        ..first
+    };
+    let mut a = Fragments::new(&A_AUDIO, 17, missing.frames);
+    let mut b = Fragments::new(&B_AUDIO, 29, second.frames);
+    let mut bytes = [0; 2 * FRAME];
+    super::seek_selection(
+        [(&missing, &mut a), (&second, &mut b)],
+        &mut bytes.as_mut_slice(),
+        &[],
+        extra + 11..extra + 13,
+        || false,
+    )
+    .unwrap();
+    assert_eq!(bytes[8..16], 0.5_f64.to_le_bytes());
+    assert_ne!(bytes[8..16], expected[3][1]);
+}
+
 fn check_preroll_failures() {
     // Starting at 2 rather than 1 loses A's first echo at frame 8.
     let mut a = Fragments::new(&A_AUDIO, 3, A.frames);
@@ -370,6 +501,7 @@ pub(super) fn verify(expected: &[u8]) {
         ..B
     };
     check_late_selection(&first, &second, extra);
+    check_gain_history(extra);
     let mut a = Fragments::new(&A_AUDIO, 17, first.frames);
     let mut b = Fragments::new(&B_AUDIO, 29, second.frames);
     let mut sink = CheckBytes {

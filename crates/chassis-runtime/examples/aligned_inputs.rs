@@ -33,13 +33,9 @@ fn delayed(samples: usize) -> InstanceRuntime<DelayProcessor> {
 fn activate(delay: Delay) -> InstanceRuntime<DelayProcessor> {
     let effect = BoundComponent::new(delay).unwrap();
     let mut instance = effect.instantiate();
-    let config = ProcessConfig::new(
-        48_000.0,
-        None,
-        NonZeroU32::new(u32::try_from(MAX).unwrap()).unwrap(),
-        1,
-    )
-    .unwrap();
+    // The export admits at most one effective gain step per input frame.
+    let frames = NonZeroU32::new(u32::try_from(MAX).unwrap()).unwrap();
+    let config = ProcessConfig::new(48_000.0, None, frames, frames.get()).unwrap();
     instance
         .activate(&effect, config, DEFAULT_EFFECT_CONFIGURATION)
         .unwrap();
