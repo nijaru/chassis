@@ -12,7 +12,7 @@ use chassis_dsp::meter::{
 };
 use chassis_runtime::render::RenderReport;
 use std::{
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     ops::Range,
 };
 
@@ -64,7 +64,17 @@ impl Clip {
         self.start + self.frames
     }
 
-    // Sequential playback from the origin. Only the overlap consumes PCM.
+    fn position(&self, reader: &mut impl Seek, origin: usize) -> io::Result<()> {
+        let frame = origin.saturating_sub(self.start).min(self.frames);
+        let offset = u64::try_from(frame)
+            .ok()
+            .and_then(|n| n.checked_mul(16))
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        reader.seek(SeekFrom::Start(offset))?;
+        Ok(())
+    }
+
+    // Each reader starts at the first required clip frame. Only overlap consumes PCM.
     fn input(&self, reader: &mut dyn Read, frames: Range<usize>) -> io::Result<[[f64; MAX]; 2]> {
         let mut audio = [[0.; MAX]; 2];
         let start = self.start.max(frames.start);
@@ -174,27 +184,31 @@ enum Scope {
     Selection,
 }
 
+// For these fixed taps, presentation ends at the last placed echo.
+// Validate before seeking or activating either path.
+fn validate_selection(
+    first: &Clip,
+    second: &Clip,
+    selection: &Range<usize>,
+) -> Result<(), Failure> {
+    let end = (first.end() + first.echo_after).max(second.end() + second.echo_after);
+    if selection.start > selection.end || selection.end > end {
+        return Err(Failure::InvalidSelection);
+    }
+    Ok(())
+}
+
 impl Scope {
-    // Replay from zero for history. Split the processing budget at the input end.
-    fn budget(
-        self,
-        selection: &Range<usize>,
-        input_end: usize,
-        last: usize,
-        trim: usize,
-    ) -> Option<(usize, usize)> {
+    fn budget(self, selection: &Range<usize>, input_end: usize, trim: usize) -> (usize, usize) {
         match self {
-            Self::Project { tail_limit } => Some((input_end, tail_limit)),
+            Self::Project { tail_limit } => (input_end, tail_limit),
             Self::Selection => {
-                if selection.start > selection.end || selection.end > last.checked_sub(trim)? {
-                    return None;
-                }
                 let stop = if selection.is_empty() {
                     0
                 } else {
                     selection.end + trim
                 };
-                Some((stop.min(input_end), stop.saturating_sub(input_end)))
+                (stop.min(input_end), stop.saturating_sub(input_end))
             }
         }
     }
@@ -213,8 +227,54 @@ struct Summary {
     channels: [Reading; 2],
 }
 
-// The caller owns the destination, including any partial frame on failure.
+// Only these fixed echoes have a known history. After common latency trim,
+// output t depends on inputs t, t - first.echo_after and t - second.echo_after.
+fn seek_selection<R: Read + Seek>(
+    [(first, a), (second, b)]: [(&Clip, &mut R); 2],
+    sink: &mut impl Write,
+    partitions: &[u32],
+    selection: Range<usize>,
+    cancel: impl FnMut() -> bool,
+) -> Result<Summary, Failure> {
+    validate_selection(first, second, &selection)?;
+    let origin = if selection.is_empty() {
+        0
+    } else {
+        let start = selection
+            .start
+            .saturating_sub(first.echo_after.max(second.echo_after));
+        first.position(a, start).map_err(Failure::Input)?;
+        second.position(b, start).map_err(Failure::Input)?;
+        start
+    };
+    render_from(
+        origin,
+        [(first, a), (second, b)],
+        sink,
+        partitions,
+        selection,
+        Scope::Selection,
+        cancel,
+    )
+}
+
 fn export(
+    sources: [(&Clip, &mut dyn Read); 2],
+    sink: &mut impl Write,
+    partitions: &[u32],
+    selection: Range<usize>,
+    scope: Scope,
+    cancel: impl FnMut() -> bool,
+) -> Result<Summary, Failure> {
+    if matches!(scope, Scope::Selection) {
+        validate_selection(sources[0].0, sources[1].0, &selection)?;
+    }
+    render_from(0, sources, sink, partitions, selection, scope, cancel)
+}
+
+// The caller owns the destination, including any partial frame on failure.
+fn render_from(
+    origin: usize,
     [(first, reader_a), (second, reader_b)]: [(&Clip, &mut dyn Read); 2],
     sink: &mut impl Write,
     partitions: &[u32],
@@ -232,19 +292,12 @@ fn export(
     // contribute echoes; do not count unread source as a silent drain.
     let fast_tail = finite(compensation.compensated_tail(fast.active_tail().unwrap()));
     let slow_tail = finite(slow.active_tail().unwrap());
+    let (source_end, tail_limit) = scope.budget(&selection, end, latency.get() as usize);
     let last =
-        |until| (first.end().min(until) + fast_tail).max(second.end().min(until) + slow_tail);
-    let Some((source_end, tail_limit)) =
-        scope.budget(&selection, end, last(end), latency.get() as usize)
-    else {
-        fast.deactivate().unwrap();
-        slow.deactivate().unwrap();
-        return Err(Failure::InvalidSelection);
-    };
-    let remaining =
-        TailLength::FiniteSamples(u64::try_from(last(source_end) - source_end).unwrap());
+        (first.end().min(source_end) + fast_tail).max(second.end().min(source_end) + slow_tail);
+    let remaining = TailLength::FiniteSamples(u64::try_from(last - source_end).unwrap());
     let plan = RenderPlan {
-        source: 0..source_end,
+        source: origin..source_end,
         max_frames: fast
             .active_config()
             .unwrap()
@@ -281,7 +334,8 @@ fn export(
         let mut pcm = [[[0u8; 8]; 2]; MAX];
         let mut count = 0;
         for (dst, i) in block.output.clone().zip(block.skip..n) {
-            if !selection.contains(&dst) {
+            // RenderBlock input is absolute but output starts at zero for this pass.
+            if !selection.contains(&(origin + dst)) {
                 continue;
             }
             let frame = [a[0][i] + b[0][i], a[1][i] + b[1][i]];
@@ -309,7 +363,7 @@ fn export(
         }
         Scope::Selection
             if matches!(report.status, RenderStatus::Complete | RenderStatus::Cutoff)
-                && report.consumed == source_end
+                && report.consumed == plan.source.len()
                 && report.drained == tail_limit
                 && frames == selection.len() =>
         {
@@ -455,6 +509,9 @@ pub(super) fn verify() {
                 inputs::fixture(&mut sink, schedule, range.clone(), scope, || false).unwrap();
             assert_eq!(summary.frames, range.len());
             assert_eq!(sink.len(), (13 - range.len()) * 16);
+            if matches!(scope, Scope::Selection) {
+                inputs::check_seek(schedule, range.clone(), &summary, &bytes);
+            }
             assert_eq!(
                 &bytes[..summary.frames * 16],
                 &pcm[range.start * 16..range.end * 16]
@@ -498,7 +555,7 @@ pub(super) fn verify() {
             }
         }
     }
-    println!("All 105 presentation ranges matched under four block schedules.");
+    println!("Seek and origin replay matched for 105 ranges under four schedules.");
     println!(
         "Stereo export: 13 frames, right sample peak 0.5, estimated true peak {completed:.6}."
     );

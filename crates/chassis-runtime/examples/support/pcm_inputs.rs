@@ -3,7 +3,7 @@
 use super::{A, A_AUDIO, B, B_AUDIO, Clip, Completion, EXPECTED, Failure, Scope, Summary, export};
 use chassis_dsp::meter::{estimated_true_peak, sample_peak};
 use std::{
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     ops::Range,
 };
 
@@ -13,6 +13,7 @@ const FRAME: usize = 16; // Two little-endian f64 samples.
 struct Fragments {
     period: [[[u8; 8]; 2]; PERIOD],
     position: usize,
+    read_bytes: usize,
     chunk: usize,
     end: usize,
     error: Option<io::ErrorKind>,
@@ -27,10 +28,25 @@ impl Fragments {
         Self {
             period,
             position: 0,
+            read_bytes: 0,
             chunk,
             end: frames * FRAME,
             error: None,
         }
+    }
+}
+
+impl Seek for Fragments {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        let SeekFrom::Start(offset) = from else {
+            return Err(io::ErrorKind::Unsupported.into());
+        };
+        let position = usize::try_from(offset).map_err(|_| io::ErrorKind::InvalidInput)?;
+        if position > self.end {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.position = position;
+        Ok(offset)
     }
 }
 
@@ -48,6 +64,7 @@ impl Read for Fragments {
             .min(src.len());
         dst[..n].copy_from_slice(&src[..n]);
         self.position += n;
+        self.read_bytes += n;
         Ok(n)
     }
 }
@@ -174,6 +191,149 @@ fn cancel_before_second_clip() {
     assert_eq!((a.position, b.position), (2 * FRAME, 0));
 }
 
+pub(super) fn check_seek(
+    partitions: &[u32],
+    selection: Range<usize>,
+    replay: &Summary,
+    expected: &[u8],
+) {
+    let mut bytes = [0xff; 13 * FRAME];
+    let mut sink = bytes.as_mut_slice();
+    let mut a = Fragments::new(&A_AUDIO, 3, A.frames);
+    let mut b = Fragments::new(&B_AUDIO, 11, B.frames);
+    let summary = super::seek_selection(
+        [(&A, &mut a), (&B, &mut b)],
+        &mut sink,
+        partitions,
+        selection.clone(),
+        || false,
+    )
+    .unwrap();
+    assert_eq!(sink.len(), (13 - selection.len()) * FRAME);
+    assert_eq!(bytes, expected);
+    assert_eq!(summary.frames, replay.frames);
+    assert_eq!(summary.channels, replay.channels);
+    let Completion::Selection { consumed, drained } = replay.completion else {
+        panic!("expected selection");
+    };
+    let origin = if selection.is_empty() {
+        0
+    } else {
+        selection.start.saturating_sub(7)
+    };
+    assert_eq!(
+        summary.completion,
+        Completion::Selection {
+            consumed: consumed - origin,
+            drained
+        }
+    );
+    for (clip, reader) in [(&A, a), (&B, b)] {
+        let frames = (clip.start..clip.end())
+            .filter(|i| !selection.is_empty() && (origin..selection.end + 3).contains(i))
+            .count();
+        assert_eq!(reader.read_bytes, frames * FRAME);
+    }
+}
+
+fn check_late_selection(first: &Clip, second: &Clip, extra: usize) {
+    let mut a = Fragments::new(&A_AUDIO, 17, first.frames);
+    let mut b = Fragments::new(&B_AUDIO, 29, second.frames);
+    let mut replay = [0; 2 * FRAME];
+    let range = extra + 11..extra + 13;
+    let reference = export(
+        [(first, &mut a), (second, &mut b)],
+        &mut replay.as_mut_slice(),
+        &[5, 0, 3],
+        range.clone(),
+        Scope::Selection,
+        || false,
+    )
+    .unwrap();
+    assert_eq!(
+        reference.completion,
+        Completion::Selection {
+            consumed: extra + 10,
+            drained: 6
+        }
+    );
+    assert_eq!((a.read_bytes, b.read_bytes), (a.end, b.end));
+
+    // Reposition the exhausted readers. Both clip-relative offsets are nonzero.
+    let mut output = [0xff; 2 * FRAME];
+    let result = super::seek_selection(
+        [(first, &mut a), (second, &mut b)],
+        &mut output.as_mut_slice(),
+        &[2, 1, 0, 5],
+        range,
+        || false,
+    )
+    .unwrap();
+    assert_eq!(
+        result.completion,
+        Completion::Selection {
+            consumed: 6,
+            drained: 6
+        }
+    );
+    assert_eq!(
+        (a.read_bytes - a.end, b.read_bytes - b.end),
+        (2 * FRAME, 6 * FRAME)
+    );
+    assert_eq!(output, replay);
+    assert_eq!(result.channels, reference.channels);
+}
+
+fn check_preroll_failures() {
+    // Starting at 2 rather than 1 loses A's first echo at frame 8.
+    let mut a = Fragments::new(&A_AUDIO, 3, A.frames);
+    let mut b = Fragments::new(&B_AUDIO, 11, B.frames);
+    A.position(&mut a, 2).unwrap();
+    B.position(&mut b, 2).unwrap();
+    let mut bytes = [0; FRAME];
+    super::render_from(
+        2,
+        [(&A, &mut a), (&B, &mut b)],
+        &mut bytes.as_mut_slice(),
+        &[],
+        8..9,
+        Scope::Selection,
+        || false,
+    )
+    .unwrap();
+    assert_eq!(bytes[..8], 16f64.to_le_bytes());
+    assert_ne!(bytes[..8], EXPECTED[0][8].to_le_bytes());
+
+    let positions = (a.position, b.position);
+    let invalid = super::seek_selection(
+        [(&A, &mut a), (&B, &mut b)],
+        &mut io::sink(),
+        &[],
+        11..14,
+        || false,
+    );
+    assert!(matches!(invalid, Err(Failure::InvalidSelection)));
+    assert_eq!((a.position, b.position), positions);
+
+    // Selection 12..13 starts replay at 5, two frames into B.
+    for (available, kind) in [
+        (1, io::ErrorKind::InvalidInput),
+        (3, io::ErrorKind::UnexpectedEof),
+    ] {
+        let mut b = Fragments::new(&B_AUDIO, 11, available);
+        let mut sink = bytes.as_mut_slice();
+        let Err(Failure::Input(error)) =
+            super::seek_selection([(&A, &mut a), (&B, &mut b)], &mut sink, &[], 12..13, || {
+                false
+            })
+        else {
+            panic!("expected failed seek or read")
+        };
+        assert_eq!(error.kind(), kind);
+        assert_eq!(sink.len(), FRAME);
+    }
+}
+
 struct CheckBytes<'a> {
     expected: &'a [u8],
     position: usize,
@@ -199,6 +359,7 @@ pub(super) fn verify(expected: &[u8]) {
     reject_incomplete_input(expected);
     cancel_before_second_clip();
     check_read_boundary(expected);
+    check_preroll_failures();
     let extra = (REPEATS - 1) * PERIOD;
     let first = Clip {
         frames: A.frames + extra,
@@ -208,6 +369,7 @@ pub(super) fn verify(expected: &[u8]) {
         frames: B.frames + extra,
         ..B
     };
+    check_late_selection(&first, &second, extra);
     let mut a = Fragments::new(&A_AUDIO, 17, first.frames);
     let mut b = Fragments::new(&B_AUDIO, 29, second.frames);
     let mut sink = CheckBytes {
