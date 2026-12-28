@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — mixed-rate source timing
+## Active milestone — fixed-rate audio conversion
 
-The [independent offline application](design/validation.md#independent-offline-application) combines DSP and runtime on a single frame clock. [Next](next-runtime-slice.md), check how a caller maps clip boundaries and edits from 44.1 kHz into a 48 kHz project without accumulating rounding error. Keep source timing separate from audio conversion quality.
+The [mixed-rate timing checks](design/validation.md#mixed-rate-clip-boundaries) establish frame and edit ownership. They do not produce samples. [Next](next-runtime-slice.md), evaluate one existing Rust converter in isolation against the frame counts, delay and partition requirements of an offline clip. Keep conversion out of the runtime.
 
 ### Foundation review
 

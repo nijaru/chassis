@@ -1,10 +1,10 @@
-# Current task — map source edits onto a different project rate
+# Current task — evaluate fixed-rate conversion for offline clips
 
-[Milestone](roadmap.md#active-milestone--mixed-rate-source-timing) · [Independent schedules](design/media-execution.md#independent-schedules) · [Time conversion](../crates/chassis-time/src/lib.rs)
+[Milestone](roadmap.md#active-milestone--fixed-rate-audio-conversion) · [Timing rule](design/media-execution.md#mixed-rate-clip-boundaries) · [Frame counts](design/validation.md#mixed-rate-clip-boundaries)
 
-Use a headless caller with a 44,100 Hz source and a 48,000 Hz project. Establish which project frames belong to a placed source interval and when a source-timed gain step first applies. Do not change the existing single-rate walkthrough.
+Can a standalone Rust converter supply project-rate stereo PCM to an offline caller without changing the runtime or requiring a whole-file buffer?
 
-1. Choose and document an origin and half-open boundary rule. Use `chassis-time` to map absolute source offsets, not a sum of rounded block lengths. Account for placement separately from the source trim.
-2. Compare adjacent crops, a complete interval and differently partitioned delivery against an independent exact-ratio reference. Cover a nonzero source trim, a fractional boundary, a step exactly on a shared boundary and a long sequence that exposes cumulative rounding error.
-3. Verify no missing or duplicated project frames or edits. Include a negative control with rounded block lengths. Check the reverse rate direction if the boundary rule can collapse a nonempty interval.
-4. Keep this a timing check. Use labelled frames or already converted PCM; do not claim resampling, filter quality, converter delay compensation or device synchronization. Record whether the current time API suffices before proposing any shared helper.
+1. Read the [dependency policy](dependencies.md) and [licensing constraints](licensing.md). Screen one existing Rust option for both distribution models, default features, transitives and processing requirements. Use an isolated disposable consumer, not a workspace dependency or copied implementation.
+2. Exercise generated impulses and asymmetric stereo signals at 44.1 ↔ 48 kHz. Include a final partial input block and a short clip. Account for converter delay, padding and drain separately. Compare the retained frame count and impulse placement with the absolute timing rule.
+3. Vary input partitions while holding converter settings fixed. Check for lost end samples, channel leakage and changed output. Record required storage and any block-size constraints. Distinguish these checks from filter quality, performance and realtime bounds.
+4. Record the tested version, configuration, commands, limits and whether this approach warrants further qualification. No public converter API, production dependency, device or codec work in this step.

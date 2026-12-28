@@ -58,6 +58,16 @@ Run `cargo test --release --locked -p chassis-runtime --test presentation` for t
 
 The producer heap probe recorded no allocations or frees. Six callback schedules over 3,107 samples matched an offline reference of 24 full windows with 35 samples left over. Checks cover the four-reading eviction boundary, a seek with 127 samples pending and audio output against direct scaling. Metering scans each sample once. With at most 1,024 samples per call and up to 127 pending, at most eight windows complete. Each rotates four peaks and attempts one publication. On targets with 32- and 64-bit atomics, the writer claims an odd sequence by acquire-release comparison, release-stores the slots and then the even sequence. Readers acquire-load both sequence observations and the slots. Seeing a newer slot orders its preceding odd claim before the final sequence check; equal even observations exclude that overlap because the counter cannot wrap. Readers discard scratch after eight failed attempts. Test synchronization and channel destruction are outside the measured path.
 
+### Mixed-rate clip boundaries
+
+At `7932723` on macOS arm64 with Rust 1.98.0, `cargo test --release --locked -p chassis-time` passed seven checks including four [mixed-rate tests](../../crates/chassis-time/tests/mixed_rate.rs). The [placement rule](media-execution.md#mixed-rate-clip-boundaries) matched an independent integer comparison of tick starts for whole clips, adjacent crops together and each crop alone, at block sizes 1, 7, 64 and 512. The comparison covered every project frame, held gain and ordered edit, not just total duration.
+
+- At 44,100 → 48,000 Hz, source `[1001, 1295)` occupied 320 project frames starting at 37. Source step 1,065 mapped to 107; the exact shared boundary at 1,148 mapped to 197.
+- At 48,000 → 44,100 Hz, 160 source frames occupied 147 project frames. Source frames 1,013 and 1,014 both mapped to project frame 49. The intervening interval was empty; both edits arrived once at 49 and the second determined its gain.
+- All 602,112 successive 64-frame source blocks in the forward direction mapped to 69 or 70 frames. Absolute boundaries yielded 41,943,040 project frames. Repeating the first rounded length gave 204,800 extra frames (4.267 seconds). Overflow in origin subtraction, rescaling or placement addition was rejected.
+
+Workspace tests passed (551 default, 575 all features), as did formatting and warning-denied workspace Clippy on 1.98.0 and stable. These checks qualify timing only, not resampling or synchronization.
+
 ## Pre-release qualification scope
 
 The [SDK baseline](sdk-baseline.md) is qualified at `90dd4b6` for the declared targets and headless workflows. The crates and CHSS bytes remain pre-alpha; no version, release or host-session compatibility is approved. A host run qualifies only the named integration. It cannot replace the headless checks.

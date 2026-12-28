@@ -16,6 +16,14 @@ Share the meaning of values and positions, not the operation that advances every
 
 A time base does not synchronize clocks. Independent devices require measured correspondence and drift policy. A seek, loop or source replacement can reuse the same numerical position: invalidate old results by generation before selecting a new one. Keep source origin, transport mapping, pause and playback speed with the scheduler. Neither `TimeBase` nor an audio `TransportSnapshot` supplies those policies.
 
+## Mixed-rate clip boundaries
+
+For a trimmed clip, pair the first retained source frame T with project frame P. The [timing fixture](../../crates/chassis-time/tests/mixed_rate.rs) uses T = 1,001 and P = 37. A boundary s maps to P + ceil((s − T) × project rate / source rate). Keep that pair for every crop. Recomputing the origin at a rounded cut changes the fractional position of later boundaries.
+
+Map gain steps on the same grid as interval ends. At a crop start, restore the last value mapped strictly earlier. Deliver steps mapped to the start at offset zero, in original order. At a lower project rate, a nonempty source interval can contain no project frame starts. It emits nothing. An edit in that interval can still apply at the first frame of the next crop. Keep edits on the original clip timeline and assign them by mapped position rather than filtering each source crop first. Steps at or beyond the mapped clip end have no target in the clip.
+
+These [checks](validation.md#mixed-rate-clip-boundaries) use frame labels. The time base supplies the rounding operation; placement and edit ordering remain with the caller. This does not convert PCM or determine a filter’s required input history.
+
 ## Execution and ownership
 
 - **Audio:** process every accepted block under its [callback contract](../architecture.md#realtime-and-failure-boundaries). A renderer or GPU may never block audio, hold borrowed buffers beyond the call or force callback-side reclamation. An audio `Processor` remains sample-specific, including event offsets, latency, tail and reset.
