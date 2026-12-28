@@ -1,10 +1,10 @@
-# Current task — prevent mismatched CLAP audio port declarations
+# Current task — project absolute parameter steps into bounded blocks
 
-[Milestone](roadmap.md#active-milestone--clap-audio-port-declarations) · [Authoring contract](design/authoring-api.md) · [Upgrade witness](design/validation.md#sdk-upgrade-rehearsal)
+[Milestone](roadmap.md#active-milestone--bounded-step-projection) · [Block delivery](design/composition.md#block-delivery) · [Ordered mixed steps](design/composition.md#ordered-mixed-steps)
 
-A main-only stereo effect must currently override `ClapExport::CLAP_AUDIO_PORTS`. Otherwise the default references an undeclared sidechain and the host sees initialization fail. An existing sidechain-capable consumer relies on that same default.
+The [embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) scans all wet edits per block. The [export](../crates/chassis-runtime/examples/support/source_tails.rs) consumes prepared gain points and fills a fixed array. Both translate absolute frame positions into parameter sets. `RenderBlock::offset` handles one point and `Ramp::project` handles one segment; neither selects an ordered batch or checks destination capacity.
 
-1. Trace the [export declaration](../crates/chassis-clap/src/lib.rs), [mapping validation](../crates/chassis-clap/src/audio.rs) and [main-only failure](../crates/chassis-clap/tests/host_main_only.rs). Identify what a developer can learn before loading a package and what information is lost during setup.
-2. Compare explicit declarations, a safe default for known schemas and earlier actionable validation. Keep one source of truth for port validation. Preserve explicit mappings, stable host IDs and reciprocal in-place pairs. Do not infer host IDs from labels, dense positions or declaration order. Check compatibility with the unchanged M4 consumer before deciding on any source break.
-3. Demonstrate the improvement for a main-only author. Check sidechain, instrument, event-only and invalid custom mappings. Keep format policy in the adapter; no runtime schema change merely to accommodate CLAP.
-4. Run affected tests, workspace gates and the unchanged consumer upgrade check. Follow the packaged conformance workflow for adapter changes. Record what changed for authors and which mistakes still require setup validation. Reassess the next priority against concrete callers.
+1. Trace both callers and identify the smallest reusable operation for ordered plain sets in `chassis-runtime`. Compare a borrowed window of prepared points with a consuming cursor. Avoid repeatedly scanning the whole timeline and avoid callback allocation. Preserve source order at equal offsets. Keep seek restoration, coalescing, parameter semantics and routing with callers.
+2. Cover half-open boundaries, nonzero origins, adjacent blocks, empty input and drains, position overflow and insufficient scratch. Specify what changes on rejection and how to retry without losing or duplicating points. Do not assume downstream DSP failure can be retried.
+3. Migrate both callers if the shared operation simplifies them. Check rendered samples, held values, partition independence and heap behavior, including rejection. Keep existing ramp and mixed-destination ordering contracts. If the callers need incompatible semantics, document the evidence rather than imposing a scheduler.
+4. Run focused release tests, the isolated offline consumer and workspace gates. Record the user-visible result and remaining limits before advancing the task.

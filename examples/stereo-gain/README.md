@@ -56,12 +56,15 @@ stereo-gain = { path = "dsp" }
 chassis-clap = { git = "https://github.com/nijaru/chassis", rev = "$rev" }
 EOF
 cargo generate-lockfile
+cargo test --release --locked --lib
 cargo build --release --locked
 ```
 
 Keep both lockfiles. The two Cargo roots can build independently. Pin both SDK dependencies to the same revision. If the processor appears not to implement a trait it implements in source, check `cargo tree -d` for two copies of the runtime.
 
-The export maps one stereo input to one stereo output with `STEREO_MAIN_AUDIO_PORTS`. Omitting that override selects the sidechain-capable default, which is incompatible with this schema. `77` is the stable host ID for gain, not its dense index. The export budgets 512 parameter events per block; the direct demo needs only one. Choose limits for your workload.
+The test runs `chassis_clap::validate_audio_ports::<Export>()` without a host. The export maps one stereo input to one stereo output with `STEREO_MAIN_AUDIO_PORTS`. If you omit that override, the test reports the undeclared `audio.sidechain` and names the main-only mapping. This checks the audio declaration, not the packaged binary.
+
+`77` is the stable host ID for gain, not its dense index. The export budgets 512 parameter events per block; the direct demo needs only one. Choose limits for your workload.
 
 ## 3. Package and validate
 

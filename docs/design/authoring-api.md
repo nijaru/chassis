@@ -147,6 +147,17 @@ const CLAP_PARAMETER_IDS: &'static [(&'static str, u32)] = &[(GAIN.key(), 77)];
 
 The main ports retain ID 0 in each direction and reciprocal in-place pairing. Leaving the default CLAP mapping on a main-only schema fails setup: it references an undeclared sidechain. Existing sidechain-capable exports keep their original mapping.
 
+Run the [walkthrough’s test](../../examples/stereo-gain/plugin.rs) in the export crate before packaging:
+
+```rust,ignore
+#[test]
+fn audio_ports_match_component() {
+    chassis_clap::validate_audio_ports::<Export>().unwrap_or_else(|error| panic!("{error}"));
+}
+```
+
+This creates one definition and obtains its schema, so run it off audio on a thread suitable for the factory. The check returns a non-exhaustive `AudioMappingError`. For example, `UnknownMappedPort` carries the undeclared key; the message for `audio.sidechain` points to `STEREO_MAIN_AUDIO_PORTS`. The [same mapping and policy checks](audio-ports.md#default-effect-convention) run again on the actual instance. This is not compile-time validation and does not test defaults, parameter or event mappings, activation, package loading or a host.
+
 The layering is:
 
 ```text

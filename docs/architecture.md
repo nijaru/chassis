@@ -58,7 +58,7 @@ The application chooses the render range, latency trimming, tail cutoff and canc
 
 ### Integration boundaries
 
-The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. See [plug-in deployment](roadmap.md#plug-in-deployment) for format priorities. The [wrapper screen](research/vst3-wrapper-screen.md) found timing and failure mismatches. The [native VST3 experiment](design/validation.md#two-vst3-exports) remains outside the SDK.
+The CLAP adapter uses pinned Clack as its ABI/lifetime trust boundary. Authors can [check audio mappings](design/audio-ports.md#default-effect-convention) without a host; initialization validates the actual instance independently. See [plug-in deployment](roadmap.md#plug-in-deployment) for format priorities. The [wrapper screen](research/vst3-wrapper-screen.md) found timing and failure mismatches. The [native VST3 experiment](design/validation.md#two-vst3-exports) remains outside the SDK.
 
 Keep format, toolkit, device, codec, and OS concepts at their integration boundaries. Do not wrap a dependency merely to hide its name; wrap where Chassis must own stronger semantic or lifecycle guarantees.
 

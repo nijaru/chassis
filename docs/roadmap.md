@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — CLAP audio port declarations
+## Active milestone — bounded step projection
 
-A [main-only component](design/authoring-api.md) can compile with the default sidechain mapping and fail at initialization. The [unchanged M4 consumer](design/validation.md#sdk-upgrade-rehearsal) relies on the default. [Next task](next-runtime-slice.md): make this mistake easier to prevent or diagnose without silently changing host port IDs or breaking the existing consumer.
+The [embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) scans absolute wet controls for each block. The [export](../crates/chassis-runtime/examples/support/source_tails.rs) advances a prepared gain cursor and fills fixed scratch. Both need ordered, block-local sets, but only the export coalesces edits and restores a held value after seeking. [Next task](next-runtime-slice.md): isolate the shared projection and capacity checks without taking over those application decisions.
+
+## Completed — CLAP audio port declarations
+
+[Host-free audio validation](design/authoring-api.md#effect-conventions-belong-above-neutral-core) reports the offending key and a main-only mapping hint before packaging. The [walkthrough and upgrade checks](design/validation.md#clap-audio-port-preflight) retain the sidechain default and explicit host IDs.
 
 ## Completed — external compressor detection
 
@@ -32,13 +36,13 @@ The [mixed-rate checks](design/validation.md#mixed-rate-clip-boundaries) establi
 
 | Boundary | Evidence and decision |
 | --- | --- |
-| Standalone DSP and analysis | [EQ](design/equalization.md), [dynamics](design/dynamics.md), [meters](design/measurement.md) and optional [spectral processing](design/spectral.md) have distinct state and delivery rules. Keep direct slice and frame calls. A mandatory processor trait would make whole-program measurement and variable-output transforms imitate an insert. Improve the actual missing operations below. |
+| Standalone DSP and analysis | [EQ](design/equalization.md), [dynamics](design/dynamics.md), [meters](design/measurement.md) and optional [spectral processing](design/spectral.md) have distinct state and delivery rules. Keep direct slice and frame calls. A mandatory processor trait would make whole-program measurement and variable-output transforms imitate an insert. Require a concrete caller for new operations. |
 | Runtime and composition | [Admission and failure](design/runtime.md#processing) distinguish retryable input from damaged DSP. [Prepared resources](design/runtime-services.md) have separate publication and reclamation rules. Keep one owner of active history. An export checkpoint of a known kernel does not justify serializing live components or moving timeline and file policy into the runtime. |
 | Authoring | [Typed controls and stereo traversal](design/validation.md#linked-stereo-transform) reduce repeated validation and lane handling. Absolute event windows still require caller code in the [embedded compressor](../crates/chassis-runtime/examples/embedded_compressor.rs) and [export](../crates/chassis-runtime/examples/support/source_tails.rs). The latter coalesces plain sets; the [mixed router](design/composition.md#ordered-mixed-steps) preserves destination order. Share offset calculation only where ordering, overflow and retry semantics agree. |
 | Realtime and performance | Heap probes and [useful-DSP benchmarks](design/validation.md#realtime-allocation-and-performance) cover specific workloads. They do not establish worst-case deadlines. The [layout trial](design/validation.md#planar-stereo-chain) and [routing measurements](design/validation.md#mixed-execution-cost-isolation) do not justify a new buffer model or scheduler. Profile a failing workload before changing either. |
 | Media and devices | [Independent schedules](design/media-execution.md#independent-schedules) demonstrate why skipping a display update must not skip audio. Keep time conversion independent of transport and device clocks. These simulations do not qualify a live device, graphics backend or host. |
 
-## After the active milestone
+## Choosing subsequent work
 
 Review the remaining gaps against real callers before choosing the next task. Prioritize reproduced defects, missing operations and measured consumer costs over more variations of existing examples. Keep the [foundation review](design/validation.md#sdk-foundation-review) as historical evidence.
 

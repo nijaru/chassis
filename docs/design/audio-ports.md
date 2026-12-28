@@ -160,6 +160,8 @@ sidechain:    stereo, optional/inactive
 
 `ComponentSchema::stereo_effect(...)` and `stereo_effect_with_state(...)` construct this schema/policy combination. The default CLAP mapping includes the sidechain. For a main-only effect, pair `ComponentSchema::stereo_main_with_state` with `chassis_clap::STEREO_MAIN_AUDIO_PORTS`. Both use the same main keys and direction-local CLAP IDs. Activating the main pair alone does not change a host's advertised ports.
 
+[`validate_audio_ports::<Export>()`](../../crates/chassis-clap/src/audio.rs) builds the same direction-local bindings, reciprocal pair checks and process slots as initialization, then checks the complete configuration against the schema policy. It discards that setup plan. Initialization uses its own bound schema, which can differ for a dynamic factory. A missing sidechain is an error, not permission to drop a port: the adapter cannot distinguish an inherited mapping from an explicit declaration of the same slice.
+
 ## Qualification and remaining limits
 
 Direct runtime fixtures already exercise an output-only instrument, multiple outputs, sidechain/layout reactivation, and runtime-owned metadata. See the [validation guide](validation.md) for executable evidence.

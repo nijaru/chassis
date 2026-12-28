@@ -785,6 +785,14 @@ The [compressor](../../crates/chassis-runtime/examples/embedded_compressor.rs) r
 
 All nine release compressor tests passed, including standalone history, wet automation, reset and reordered split/separate views. The heap probe detected no allocation or release during the measured processing calls. The release endpoint and realtime allocation suites also passed. These checks do not establish callback deadline headroom. Both workspace suites passed (509 default, 533 all features), as did formatting, all-target all-feature Clippy, cargo-deny and cargo-machete.
 
+### CLAP audio port preflight
+
+At `a3a32a8` on macOS arm64 with Rust 1.98.0, the [main-only test](../../crates/chassis-clap/tests/host_main_only.rs) omitted the mapping override. Host-free validation returned `UnknownMappedPort` for `audio.sidechain` with a `STEREO_MAIN_AUDIO_PORTS` hint. The test host rejected the same export. The corrected [walkthrough](../../examples/stereo-gain/plugin.rs) passed before packaging in an isolated Cargo project. Host-free checks also accepted the default sidechain, output-only instrument and event-only MIDI declarations. [Custom mapping tests](../../crates/chassis-clap/src/audio.rs) preserved reciprocal IDs 17 and 42, rejected nonreciprocal pairs and rejected structurally valid mono ports under the stereo-only policy.
+
+The adapter library and four focused integration suites passed 107 release tests. Workspace tests passed (560 default, 587 all features), as did warning-denied runtime and adapter rustdoc, Ruff, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on Rust 1.98.0 and 1.101.0. The [unchanged M4 consumer](#sdk-upgrade-rehearsal) built and packaged against the new revision, restored its baseline state and produced identical canonical bytes.
+
+The [pinned validator](../../.github/workflows/clap-conformance.yml) reported no failures. Passed/skipped: conformance 35/9, delayed 32/11 with one warning, note 37/7, MIDI 34/10, isolated conformance and stereo gain each 35/9. The delayed probe’s `process-audio-denormals` timing ratio was 3.89× during concurrent qualification. Five isolated repeats each reported 33/11 without warnings. The cause was not established. Bounded fuzz passed on the four workspace packages and stereo gain; the walkthrough’s four deterministic seeds also passed. No DAW or deadline qualification.
+
 ### Main-only stereo effect
 
 The [gain](../../crates/chassis-clap/tests/host_main_only.rs) and [compressor](../../crates/chassis-runtime/examples/embedded_compressor.rs) now use one schema constructor instead of selecting port descriptors and building an enumerated policy separately. The gain export selects a shared two-port mapping instead of spelling out two reciprocal bindings. The adapter rejected the default mapping's undeclared sidechain. Existing sidechain and dynamic schema tests remained green.
