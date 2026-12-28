@@ -4,7 +4,9 @@
 #[path = "../../test-support/heap.rs"]
 mod heap;
 
-use chassis_dsp::spectral::{Analyzer, ChannelAnalyzer, Complex64, Spectrum, Transform};
+use chassis_dsp::spectral::{
+    Analyzer, ChannelAnalyzer, Complex64, Spectrum, Transform, WindowTiming,
+};
 
 #[test]
 fn window_support_and_edit_positions_include_partial_and_final_hops() {
@@ -200,6 +202,95 @@ fn complementary_bin_edits_recombine() {
     assert!(removed.iter().any(|x| x.abs() > 0.5));
     for ((x, a), b) in input.iter().zip(kept).zip(removed) {
         assert!((x - a - b).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn fallible_output_preserves_edits_timing_and_samples_across_partitions() {
+    let input: Vec<_> = (0..97).map(|k| (f64::from(k) * 0.37).cos()).collect();
+    let mut reference = Transform::new(64).unwrap();
+    let mut windows = Vec::new();
+    let mut hops = Vec::new();
+    let mut edit = |time, bins: &mut [Complex64]| {
+        windows.push(time);
+        bins[3] *= 0.25;
+    };
+    let mut collect = |hop: &[f64]| hops.push(hop.to_vec());
+    reference.push(&input, &mut edit, &mut collect);
+    reference.finish(edit, collect);
+
+    let mut plan = Transform::new(64).unwrap();
+    for chunk in [1, 17, 32, 97] {
+        let mut times = windows.iter();
+        let mut expected = hops.iter();
+        let mut edit = |time, bins: &mut [Complex64]| {
+            assert_eq!(times.next(), Some(&time));
+            bins[3] *= 0.25;
+        };
+        let mut check = |hop: &[f64]| {
+            let samples = expected.next().ok_or("extra hop")?;
+            assert_eq!(hop.len(), samples.len());
+            for (x, y) in hop.iter().zip(samples) {
+                assert_eq!(x.to_bits(), y.to_bits());
+            }
+            Ok::<_, &'static str>(())
+        };
+        let probe = heap::HeapProbe::start();
+        for block in input.chunks(chunk) {
+            plan.try_push(block, &mut edit, &mut check).unwrap();
+        }
+        plan.try_finish(edit, check).unwrap();
+        probe.assert_empty();
+        assert!(times.next().is_none() && expected.next().is_none());
+    }
+}
+
+#[test]
+fn sink_error_stops_at_each_hop_and_discards_the_stream() {
+    // H = 4. Push emits three hops. The partial frame and final overlap
+    // emit four and three samples respectively during finish.
+    for fail_at in 1..=5 {
+        let mut plan = Transform::new(8).unwrap();
+        let failure = String::from("sink failed");
+        let edits = std::cell::Cell::new(0);
+        let mut outputs = 0;
+        let mut edit = |time: WindowTiming, _: &mut [Complex64]| {
+            assert_eq!(time.center(), edits.get() * 4);
+            edits.set(edits.get() + 1);
+        };
+        let mut sink = |hop: &[f64]| {
+            outputs += 1;
+            assert_eq!(edits.get(), outputs + 1);
+            assert_eq!(hop.len(), if outputs == 5 { 3 } else { 4 });
+            if outputs == fail_at {
+                Err(&failure)
+            } else {
+                Ok(())
+            }
+        };
+        let probe = heap::HeapProbe::start();
+        let pushed = plan.try_push(&[1.; 19], &mut edit, &mut sink);
+        let error = if fail_at <= 3 {
+            pushed.unwrap_err()
+        } else {
+            pushed.unwrap();
+            plan.try_finish(edit, sink).unwrap_err()
+        };
+        assert!(std::ptr::eq(error, &raw const failure));
+        assert_eq!(outputs, fail_at);
+        assert_eq!(edits.get(), fail_at + 1);
+
+        // Reuse directly, without a manual reset or an intervening drain.
+        plan.push(
+            &[0.; 4],
+            |t, _| assert_eq!(t.center(), 0),
+            |_| panic!("stale hop"),
+        );
+        plan.finish(
+            |t, _| assert_eq!(t.center(), 4),
+            |x| assert_eq!(x, &[0.; 4]),
+        );
+        probe.assert_empty();
     }
 }
 

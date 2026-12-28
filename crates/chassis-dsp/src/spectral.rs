@@ -23,7 +23,7 @@
 //! assert_eq!(output.len(), input.len());
 //! ```
 
-use std::{f64::consts::PI, sync::Arc};
+use std::{convert::Infallible, f64::consts::PI, sync::Arc};
 
 pub use rustfft::num_complex::Complex64;
 use rustfft::{Fft, FftPlanner};
@@ -270,11 +270,18 @@ impl History {
     }
 
     fn push(&mut self, work: &mut Workspace, input: &[f64], mut visit: impl FnMut(Spectrum<'_>)) {
-        self.feed(work, input, |w, timing| visit(w.spectrum(timing)));
+        let Ok(()) = self.feed::<Infallible>(work, input, |w, timing| {
+            visit(w.spectrum(timing));
+            Ok(())
+        });
     }
 
     fn finish(&mut self, work: &mut Workspace, mut visit: impl FnMut(Spectrum<'_>)) {
-        self.drain(work, |w, timing| visit(w.spectrum(timing)));
+        let Ok(()) = self.drain::<Infallible>(work, |w, timing| {
+            visit(w.spectrum(timing));
+            Ok(())
+        });
+        self.reset();
     }
 
     fn reset(&mut self) {
@@ -284,12 +291,12 @@ impl History {
         self.previous = 0;
     }
 
-    fn feed(
+    fn feed<E>(
         &mut self,
         work: &mut Workspace,
         mut input: &[f64],
-        mut visit: impl FnMut(&mut Workspace, WindowTiming),
-    ) {
+        mut visit: impl FnMut(&mut Workspace, WindowTiming) -> Result<(), E>,
+    ) -> Result<(), E> {
         let hop = self.input.len() / 2;
         while !input.is_empty() {
             let take = input.len().min(hop - self.pending);
@@ -298,26 +305,31 @@ impl History {
             self.pending += take;
             input = &input[take..];
             if self.pending == hop {
-                self.frame(work, &mut visit);
+                self.frame(work, &mut visit)?;
             }
         }
+        Ok(())
     }
 
-    fn drain(&mut self, work: &mut Workspace, mut visit: impl FnMut(&mut Workspace, WindowTiming)) {
-        if self.pending != 0 {
-            self.frame(work, &mut visit);
-        }
-        if self.previous != 0 {
-            self.frame(work, &mut visit);
-        }
-        self.reset();
-    }
-
-    fn frame(
+    fn drain<E>(
         &mut self,
         work: &mut Workspace,
-        visit: &mut impl FnMut(&mut Workspace, WindowTiming),
-    ) {
+        mut visit: impl FnMut(&mut Workspace, WindowTiming) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if self.pending != 0 {
+            self.frame(work, &mut visit)?;
+        }
+        if self.previous != 0 {
+            self.frame(work, &mut visit)?;
+        }
+        Ok(())
+    }
+
+    fn frame<E>(
+        &mut self,
+        work: &mut Workspace,
+        visit: &mut impl FnMut(&mut Workspace, WindowTiming) -> Result<(), E>,
+    ) -> Result<(), E> {
         let hop = self.input.len() / 2;
         self.input[hop + self.pending..].fill(0.);
         for ((bin, x), w) in work
@@ -346,7 +358,7 @@ impl History {
         self.previous = self.pending;
         self.pending = 0;
         self.input.copy_within(hop.., 0);
-        visit(work, timing);
+        visit(work, timing)
     }
 }
 
@@ -387,13 +399,53 @@ impl Transform {
         &mut self,
         input: &[f64],
         edit: impl FnMut(WindowTiming, &mut [Complex64]),
-        output: impl FnMut(&[f64]),
+        mut output: impl FnMut(&[f64]),
     ) {
-        self.analysis.history.feed(
+        let Ok(()) = self.try_push::<Infallible>(input, edit, |hop| {
+            output(hop);
+            Ok(())
+        });
+    }
+
+    /// Like [`push`](Self::push), but the output sink can stop synthesis.
+    /// Use [`try_finish`](Self::try_finish) to deliver the final overlap.
+    ///
+    /// # Errors
+    /// Returns the first sink error without invoking further edits or outputs.
+    /// Discards the stream, including pending overlap, so the next input starts
+    /// at sample zero. Edits and writes (even part of the failed hop) are not
+    /// rolled back. Do not retry this block as a continuation.
+    ///
+    /// ```
+    /// use chassis_dsp::spectral::Transform;
+    /// let mut transform = Transform::new(8).unwrap();
+    /// let mut storage = [0.; 8];
+    /// let mut remaining = &mut storage[..];
+    /// let mut store = |hop: &[f64]| {
+    ///     let dst = remaining.split_off_mut(..hop.len()).ok_or("output full")?;
+    ///     dst.copy_from_slice(hop);
+    ///     Ok(())
+    /// };
+    /// transform.try_push(&[1.; 9], |_, _| {}, &mut store)?;
+    /// assert_eq!(transform.try_finish(|_, _| {}, store), Err("output full"));
+    /// assert!(remaining.is_empty()); // The first eight samples were written.
+    /// # Ok::<(), &'static str>(())
+    /// ```
+    pub fn try_push<E>(
+        &mut self,
+        input: &[f64],
+        edit: impl FnMut(WindowTiming, &mut [Complex64]),
+        output: impl FnMut(&[f64]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let result = self.analysis.history.feed(
             &mut self.analysis.work,
             input,
             self.synthesis.processor(edit, output),
         );
+        if result.is_err() {
+            self.reset();
+        }
+        result
     }
 
     /// Apply the same edit to remaining frames, output exactly the outstanding
@@ -401,13 +453,32 @@ impl Transform {
     pub fn finish(
         &mut self,
         edit: impl FnMut(WindowTiming, &mut [Complex64]),
-        output: impl FnMut(&[f64]),
+        mut output: impl FnMut(&[f64]),
     ) {
-        self.analysis.history.drain(
+        let Ok(()) = self.try_finish::<Infallible>(edit, |hop| {
+            output(hop);
+            Ok(())
+        });
+    }
+
+    /// Like [`finish`](Self::finish), but the output sink can stop synthesis.
+    /// Resets the stream on both success and error.
+    ///
+    /// # Errors
+    /// Returns the first sink error and discards any remaining frames without
+    /// further callbacks. As with [`try_push`](Self::try_push), caller-side
+    /// effects are not rolled back.
+    pub fn try_finish<E>(
+        &mut self,
+        edit: impl FnMut(WindowTiming, &mut [Complex64]),
+        output: impl FnMut(&[f64]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let result = self.analysis.history.drain(
             &mut self.analysis.work,
             self.synthesis.processor(edit, output),
         );
-        self.synthesis.overlap.fill(0.);
+        self.reset();
+        result
     }
 
     /// Discard history and pending output.
@@ -423,11 +494,11 @@ struct Synthesis {
 }
 
 impl Synthesis {
-    fn processor(
+    fn processor<E>(
         &mut self,
         mut edit: impl FnMut(WindowTiming, &mut [Complex64]),
-        mut output: impl FnMut(&[f64]),
-    ) -> impl FnMut(&mut Workspace, WindowTiming) {
+        mut output: impl FnMut(&[f64]) -> Result<(), E>,
+    ) -> impl FnMut(&mut Workspace, WindowTiming) -> Result<(), E> {
         move |work, timing| {
             let completed = timing.before;
             let hop = self.overlap.len();
@@ -445,11 +516,12 @@ impl Synthesis {
                 *x += sample(i);
             }
             if completed != 0 {
-                output(&self.overlap[..completed]);
+                output(&self.overlap[..completed])?;
             }
             for (i, x) in self.overlap.iter_mut().enumerate() {
                 *x = sample(hop + i);
             }
+            Ok(())
         }
     }
 }
