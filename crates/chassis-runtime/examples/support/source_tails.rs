@@ -281,6 +281,7 @@ enum Failure {
     Incomplete(RenderReport),
     Input(io::Error),
     Output(io::Error),
+    Flush(io::Error),
     Processing,
 }
 
@@ -599,7 +600,7 @@ fn render_from(
     }
     let report = report?;
     let completion = scope.complete(report, &plan, frames, selection.len())?;
-    sink.flush().map_err(Failure::Output)?;
+    sink.flush().map_err(Failure::Flush)?;
     Ok(Summary {
         checkpoint: insert.and_then(|insert| insert.candidate),
         completion,
@@ -608,8 +609,8 @@ fn render_from(
     })
 }
 
-struct RejectFlush<'a>(&'a mut [u8]);
-impl Write for RejectFlush<'_> {
+struct RejectFlush<W>(W);
+impl<W: Write> Write for RejectFlush<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.0.write(buf)
     }
@@ -672,9 +673,13 @@ fn check_failures(expected: &[u8]) {
         assert_eq!(&bytes[..capacity], &expected[..capacity]);
 
         bytes.fill(0xff);
-        let Err(Failure::Output(error)) =
-            inputs::fixture(&mut RejectFlush(&mut bytes), &[], 0..end, scope, || false)
-        else {
+        let Err(Failure::Flush(error)) = inputs::fixture(
+            &mut RejectFlush(bytes.as_mut_slice()),
+            &[],
+            0..end,
+            scope,
+            || false,
+        ) else {
             panic!("expected flush failure");
         };
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);

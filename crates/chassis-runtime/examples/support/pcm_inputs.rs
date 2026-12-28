@@ -2,6 +2,9 @@
 
 #[path = "compressor_seek.rs"]
 mod compressor_seek;
+#[cfg(test)]
+#[path = "staged_export.rs"]
+mod staged_export;
 
 use super::{A, A_AUDIO, B, B_AUDIO, Clip, Completion, EXPECTED, Failure, Scope, Summary, export};
 use chassis_dsp::meter::{estimated_true_peak, sample_peak};

@@ -261,8 +261,8 @@ impl Project {
         assert!(matches!(attempt(next, false, false, &mut short),
             Err(Failure::Output(error)) if error.kind() == io::ErrorKind::WriteZero));
         assert!(
-            matches!(attempt(next, false, false, &mut RejectFlush(&mut bytes)),
-            Err(Failure::Output(error)) if error.kind() == io::ErrorKind::BrokenPipe)
+            matches!(attempt(next, false, false, &mut RejectFlush(bytes.as_mut_slice())),
+            Err(Failure::Flush(error)) if error.kind() == io::ErrorKind::BrokenPipe)
         );
         assert_eq!(self.saved.as_ref().unwrap().next, earlier);
         self.compare(earlier, &self.reference());
