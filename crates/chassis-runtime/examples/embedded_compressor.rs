@@ -180,6 +180,12 @@ where
     let component = BoundComponent::new(Insert).unwrap();
     let mut runtime = component.instantiate();
     let index = MIX.resolve(runtime.parameters()).unwrap().index();
+    let steps = FloatSteps::new(&CHANGES).unwrap();
+    // The busiest 64-frame window contains three mix edits. Check both
+    // the local scratch and the instance budget before activation.
+    let mut scratch = [ParameterEvent::set(0, index, ParameterEventValue::Float(0.)); 3];
+    let required = steps.max_events(MAX_FRAMES);
+    assert!(required <= scratch.len() && required <= MAX_EVENTS as usize);
     let config =
         ProcessConfig::new(RATE, None, NonZeroU32::new(MAX_FRAMES).unwrap(), MAX_EVENTS).unwrap();
     runtime
@@ -195,9 +201,6 @@ where
     let expected = direct(&left, &right, sample);
     let bits = |x: S| x.into().to_bits();
 
-    let steps = FloatSteps::new(&CHANGES).unwrap();
-    let mut scratch =
-        [ParameterEvent::set(0, index, ParameterEventValue::Float(0.)); CHANGES.len()];
     for start in (0..LENGTH).step_by(chunk) {
         let end = (start + chunk).min(LENGTH);
         #[cfg(test)]

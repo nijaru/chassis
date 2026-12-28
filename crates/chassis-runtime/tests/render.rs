@@ -23,15 +23,17 @@ fn steps_preserve_coincident_order_across_retries_and_seeks() {
     let untouched = set(99, -1.);
     let mut scratch = [untouched; 4];
     let probe = heap::HeapProbe::start();
+    let required = steps.max_events(3);
+    assert_eq!(required, 3);
     assert_eq!(steps.before(8), None);
     assert_eq!(steps.before(10), Some(1.));
     assert_eq!(steps.before(11), Some(3.));
     assert_eq!(
-        steps.project(10..13, index, &mut scratch[..2]),
+        steps.project(10..13, index, &mut scratch[..required - 1]),
         Err(StepError::InsufficientSpace { required: 3 })
     );
     assert_eq!(scratch, [untouched; 4]);
-    for capacity in [3, 4] {
+    for capacity in [required, 4] {
         assert_eq!(
             steps
                 .project(10..13, index, &mut scratch[..capacity])
@@ -53,8 +55,52 @@ fn steps_preserve_coincident_order_across_retries_and_seeks() {
 }
 
 #[test]
+fn maximum_step_count_matches_every_small_projection() {
+    let index = ParameterIndex::new(0);
+    let mut scratch = [ParameterEvent::set(0, index, ParameterEventValue::Float(0.)); 10];
+    // All five-frame timelines with zero, one or two sets per frame.
+    for mut pattern in 0..3_usize.pow(5) {
+        let mut points = Vec::new();
+        for at in 0..5 {
+            points.extend(std::iter::repeat_n((at, 1.), pattern % 3));
+            pattern /= 3;
+        }
+        let steps = FloatSteps::new(points).unwrap();
+        let probe = heap::HeapProbe::start();
+        for width in 0..=6_u32 {
+            let mut observed = 0;
+            for start in 0..=5 {
+                for len in 0..=width as usize {
+                    let events = steps
+                        .project(start..start + len, index, &mut scratch)
+                        .unwrap();
+                    observed = observed.max(events.len());
+                }
+            }
+            assert_eq!(steps.max_events(width), observed);
+        }
+        probe.assert_empty();
+    }
+}
+
+#[test]
+fn step_capacity_counts_ties_without_scanning_sparse_gaps() {
+    let mut points = Vec::new();
+    for at in (0..1_000_000_000).step_by(100_000) {
+        points.extend([(at, 0.), (at, 1.)]);
+    }
+    let steps = FloatSteps::new(points.as_slice()).unwrap();
+    let probe = heap::HeapProbe::start();
+    assert_eq!(steps.max_events(1), 2);
+    assert_eq!(steps.max_events(100_000), 2);
+    assert_eq!(steps.max_events(100_001), 4);
+    assert_eq!(steps.max_events(u32::MAX), points.len());
+    probe.assert_empty();
+}
+
+#[test]
 fn step_windows_do_not_wrap_at_the_end_of_the_timeline() {
-    let points = [(usize::MAX - 1, 2.), (usize::MAX, 3.)];
+    let points = [(usize::MAX - 1, 2.), (usize::MAX, 3.), (usize::MAX, 4.)];
     let steps = FloatSteps::new(&points).unwrap();
     let index = ParameterIndex::new(0);
     let event = ParameterEvent::set(1, index, ParameterEventValue::Float(2.));
@@ -67,6 +113,10 @@ fn step_windows_do_not_wrap_at_the_end_of_the_timeline() {
         &[event]
     );
     assert_eq!(steps.before(usize::MAX), Some(2.));
+    assert_eq!(steps.max_events(0), 0);
+    assert_eq!(steps.max_events(1), 1);
+    assert_eq!(steps.max_events(u32::MAX), 1);
+    assert_eq!(FloatSteps::new(&points[1..]).unwrap().max_events(1), 0);
     #[cfg(target_pointer_width = "64")]
     {
         assert_eq!(

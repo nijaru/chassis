@@ -96,6 +96,43 @@ impl<'a> FloatSteps<'a> {
         Ok(Self(points))
     }
 
+    /// Maximum scratch length needed by [`project`](Self::project) for any
+    /// input range of at most `max_frames` frames. Counts every set, including
+    /// ties, for this parameter only. Other streams need their own budget.
+    ///
+    /// Zero frames or no points require no slots. A point at `usize::MAX`
+    /// cannot belong to any representable half-open input range.
+    /// Call at setup: linear time in the number of points, constant extra space.
+    ///
+    /// ```
+    /// use chassis_runtime::render::FloatSteps;
+    /// let steps = FloatSteps::new(&[(7, 0.), (8, 1.), (8, 0.5), (10, 0.)])?;
+    /// assert_eq!(steps.max_events(1), 2);
+    /// assert_eq!(steps.max_events(2), 3); // 7..9 spans a block boundary at 8.
+    /// # Ok::<(), chassis_runtime::render::StepError>(())
+    /// ```
+    #[must_use]
+    pub fn max_events(&self, max_frames: u32) -> usize {
+        if max_frames == 0 {
+            return 0;
+        }
+        let width = usize::try_from(max_frames).unwrap_or(usize::MAX);
+        let mut first = 0;
+        let mut maximum = 0;
+        for (last, &(at, _)) in self.0.iter().enumerate() {
+            if at == usize::MAX {
+                break;
+            }
+            // Both points fit iff their distance is less than the width.
+            // Subtraction avoids overflowing a window end near usize::MAX.
+            while at - self.0[first].0 >= width {
+                first += 1;
+            }
+            maximum = maximum.max(last + 1 - first);
+        }
+        maximum
+    }
+
     /// Last set strictly before `frame`, excluding any offset-zero edits there.
     #[must_use]
     pub fn before(&self, frame: usize) -> Option<f64> {
