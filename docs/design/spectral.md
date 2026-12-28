@@ -12,6 +12,14 @@ Choose a power-of-two length `N` from 2 through 65,536 and let `H = N/2`. Frame 
 
 `push` accepts arbitrary partitions. Call `finish` with the same visitor or edit to include a partial hop and the final overlap. It then resets the plan. `reset` alone abandons pending work. A zero-padded selection is not a preview of a larger transform: cropping the latter requires the same frame grid and surrounding signal.
 
+## Fallible output
+
+Use `Transform::try_push(input, edit, output)` and `try_finish(edit, output)` when the sink returns `Result<(), E>`. The edit remains infallible. Successful delivery has the same timing, hop sizes and samples as `push` and `finish`. Both interfaces use the same history and synthesis path.
+
+The first sink error stops the operation. The transform performs no more edits or output calls, clears input history and overlap, and returns the original error. Clearing takes work proportional to the FFT size, not the remaining input length. The next stream starts at sample zero with the same setup and scratch. Successful finalization also resets the stream.
+
+Input history has advanced before delivery. An edit may have mutated external state and a sink may have written part of the failed hop. There is no rollback or resume offset. Do not retry just the failed block. To reproduce the selection, restore caller state and replay from the appropriate origin into a clean destination. A panic is different from a returned error: reset or discard the transform after an unwind.
+
 ## Window positions
 
 `Spectrum::timing()` and the first argument to each `Transform` edit expose the same `WindowTiming`. Do not count visitor calls. Each channel starts its own sample origin at zero after construction, reset or finish. The center advances by `H`; the signed logical window includes padding. The half-open input range excludes padding and may end before the final center. If `requires_finish()` is true, reaching that range's end alone is insufficient: the caller must signal EOF. A stream must fit the next hop position in `u64`; overflow panics rather than wrapping.

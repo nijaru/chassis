@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — fallible spectral output
+## Active milestone — external compressor detection
 
-A single [Transform](../crates/chassis-dsp/src/spectral.rs) call can deliver multiple hops. A sink that captures a write error can suppress later writes but cannot stop further edits and transforms. [Next task](next-runtime-slice.md): let the caller return the original error immediately during input or final overlap, with a defined way to discard the failed stream.
+A caller ducking a stereo track needs the level of a separate signal to control the gain. The runtime can [route a sidechain](../crates/chassis-runtime/tests/support/linked_composition.rs), but the [standalone compressor](design/dynamics.md) always detects the signal it processes. [Next task](next-runtime-slice.md): let a DSP-only caller use an independent key without duplicating detector history or adopting runtime routing.
+
+## Completed — fallible spectral output
+
+[`Transform::try_push` and `try_finish`](design/spectral.md#fallible-output) stop on the first sink error and reset the stream for reuse. [Checks](design/validation.md#fallible-spectral-output) cover partial endings, final overlap and unchanged successful output across partitions.
 
 ## Completed — CLAP failure recovery
 
@@ -34,8 +38,7 @@ The [mixed-rate checks](design/validation.md#mixed-rate-clip-boundaries) establi
 
 Work on one outcome at a time. A reproduced correctness defect takes precedence. The priorities below are ordered by consequence and reuse; the implementation choices remain open.
 
-1. **Extend reusable dynamics beyond self-detection.** The runtime can [route a sidechain](../crates/chassis-runtime/tests/support/linked_composition.rs), but the standalone compressor derives its detector from the samples it changes. Assess a keyed compressor with independent program and detector signals. Require one detector update per frame, agreement with self-detection when inputs match, preserved stereo balance and a direct caller that needs no component. Keep routing outside DSP.
-2. **Reduce export setup mistakes without silently breaking consumers.** A [main-only declaration](design/authoring-api.md) can compile with the default sidechain mapping and fail at initialization. Compare explicit mapping against earlier validation. The [unchanged M4 consumer](design/validation.md#sdk-upgrade-rehearsal) relies on the default. Preserve it or make a deliberate compatibility decision; never change stable host IDs to infer a topology. Check main-only, sidechain, instrument and event-only exports.
+**Reduce export setup mistakes without silently breaking consumers.** A [main-only declaration](design/authoring-api.md) can compile with the default sidechain mapping and fail at initialization. Compare explicit mapping against earlier validation. The [unchanged M4 consumer](design/validation.md#sdk-upgrade-rehearsal) relies on the default. Preserve it or make a deliberate compatibility decision; never change stable host IDs to infer a topology. Check main-only, sidechain, instrument and event-only exports.
 
 At each milestone, record what a caller can now do, what it costs and which failure cases remain. Re-rank the next outcome against actual callers. Do not turn every uncovered edge case into another example project.
 

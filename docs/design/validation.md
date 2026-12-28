@@ -405,6 +405,12 @@ At N=2,048, seven of eight 128-sample pushes complete no window (median 41 ns in
 
 The SIMD-enabled configuration reduced median batch time by about 35–38% here. That comparison does not identify dispatched instructions, qualify other targets or justify a default feature change. Push size changed the concentration of work more than the sustained cost.
 
+### Fallible spectral output
+
+At `53f92a9` on macOS arm64 with Rust 1.98.0, the [spectral tests](../../crates/chassis-dsp/tests/spectral.rs) failed each of five successive sink calls in separate runs (FFT size 8, 19 samples). Three hops came from input, one from the partial frame and three final samples from the last overlap. Each run returned the same borrowed error, stopped at the expected edit and output counts, then processed silence from center zero without a manual reset. A separate 97-sample bin edit at FFT size 64 matched the infallible window timings, hop lengths and sample bits for partitions of 1, 17, 32 and 97. The thread-local heap probe observed no allocations or frees during the measured successful and failing operations with nonallocating callbacks.
+
+Both `spectral` and `spectral-simd` passed nine release spectral tests, three preview and audiovisual example tests, three spectral doctests and the eight analyzer preflights from the [baseline](#standalone-spectral-baseline). Workspace tests (552 default, 579 all features), warning-denied DSP rustdoc, cargo-deny and cargo-machete passed. Formatting and warning-denied all-target all-feature Clippy passed on Rust 1.98.0 and 1.101.0. No throughput or realtime deadline measurement was made.
+
 ### Planar stereo chain
 
 At `f537224` on Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, Cargo bench profile, default features, no core pinning:
