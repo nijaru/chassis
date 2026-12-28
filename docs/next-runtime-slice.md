@@ -1,10 +1,12 @@
-# Current task — evaluate fixed-rate conversion for offline clips
+# Current task — read compressor gain reduction through silence
 
-[Milestone](roadmap.md#active-milestone--fixed-rate-audio-conversion) · [Timing rule](design/media-execution.md#mixed-rate-clip-boundaries) · [Frame counts](design/validation.md#mixed-rate-clip-boundaries)
+[Milestone](roadmap.md#active-milestone--observable-dynamics) · [Detector contract](design/dynamics.md) · [Existing consumer](../crates/chassis-dsp/examples/linked_compressor.rs)
 
-Can a standalone Rust converter supply project-rate stereo PCM to an offline caller without changing the runtime or requiring a whole-file buffer?
+A meter should be able to report the linked compressor’s current reduction without dividing output by input, feeding a probe sample or duplicating the detector. This is an observation of one DSP instance, not an audio-thread publication protocol.
 
-1. Read the [dependency policy](dependencies.md) and [licensing constraints](licensing.md). Screen one existing Rust option for both distribution models, default features, transitives and processing requirements. Use an isolated disposable consumer, not a workspace dependency or copied implementation.
-2. Exercise generated impulses and asymmetric stereo signals at 44.1 ↔ 48 kHz. Include a final partial input block and a short clip. Account for converter delay, padding and drain separately. Compare the retained frame count and impulse placement with the absolute timing rule.
-3. Vary input partitions while holding converter settings fixed. Check for lost end samples, channel leakage and changed output. Record required storage and any block-size constraints. Distinguish these checks from filter quality, performance and realtime bounds.
-4. Record the tested version, configuration, commands, limits and whether this approach warrants further qualification. No public converter API, production dependency, device or codec work in this step.
+1. Add a read-only `Compressor::gain_reduction_db(&self) -> f64` in `chassis-dsp`. Return the existing nonnegative smoothed reduction in dB, not the target, a linear multiplier, a block maximum or the level after mixing. Use the stored value directly. Do not change processing arithmetic, storage, dependencies or the fixed ratio and time constants.
+2. Specify the observation point: zero at construction and reset, the state after the most recent complete frame otherwise. Empty blocks, reads and accepted or rejected threshold edits do not advance history. Clones start with the same reading and evolve independently. The existing finite-input contract applies.
+3. Extend the [dynamics tests](../crates/chassis-dsp/tests/dynamics.rs). Check attack and linked release analytically, including a right-only peak followed by actual stereo silence. At 48 kHz, 10 dB initial reduction and 10 ms release, expect `10 × exp(−0.5)` dB after 240 silent frames. Check unity ratio, edit boundaries, reset, partitions and repeated reads. Compare sample bits with an unobserved clone and include reads in the heap probe.
+4. Update the existing DSP-only consumer to read the value directly. Retain an independent output-based check on nonzero audio and the analytical reference. Document units and timing in Rustdoc and `docs/design/dynamics.md`. Run release dynamics tests, the committed external consumer check and workspace gates. Record evidence and advance the task.
+
+No new example, telemetry channel, plug-in parameter, GUI, smoothing policy or resampler is needed. Do not expose mutable detector state.

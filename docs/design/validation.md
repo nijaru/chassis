@@ -68,6 +68,20 @@ At `7932723` on macOS arm64 with Rust 1.98.0, `cargo test --release --locked -p 
 
 Workspace tests passed (551 default, 575 all features), as did formatting and warning-denied workspace Clippy on 1.98.0 and stable. These checks qualify timing only, not resampling or synchronization.
 
+## SDK foundation review
+
+At `5704ae1` on macOS arm64, the 23 commits in `013e787..5704ae1` changed no files under `crates/*/src`. The changes covered the [offline export](#offline-export-walkthrough), [external consumer](#independent-offline-application), [mixed-rate timing](#mixed-rate-clip-boundaries), tests, CI and documentation. `cargo +1.98.0 tree --locked --edges normal -p chassis-time -p chassis-dsp -p chassis-runtime` showed no normal dependencies for any of the three default packages. Optional features and adapters are separate.
+
+Targeted release checks on Rust 1.98.0:
+
+```sh
+cargo +1.98.0 test --release --locked -p chassis-dsp --all-features --test dynamics --test true_peak --test spectral
+cargo +1.98.0 test --release --locked -p chassis-runtime --all-features --example embedded_compressor --test lifecycle_negative --test semantic_state --test realtime_alloc
+cargo +1.98.0 test --release --locked -p chassis-clap --test host_panic_containment --test host_main_only --test host_restart
+```
+
+All 111 passed (24 DSP, 79 runtime and 8 CLAP). These protect existing behavior. The [dynamics tests](../../crates/chassis-dsp/tests/dynamics.rs) infer reduction from nonzero audio, the [spectral checks](../../crates/chassis-dsp/tests/spectral.rs) cover successful synthesis and reset, and the [panic fixture](../../crates/chassis-clap/tests/host_panic_containment.rs) ignores restart requests. The separate [restart fixture](../../crates/chassis-clap/tests/host_restart.rs) counts ordinary latency and state restart requests. None establishes a failure-triggered recovery policy. No packaged validator, live host, device or callback timing run formed part of this review.
+
 ## Pre-release qualification scope
 
 The [SDK baseline](sdk-baseline.md) is qualified at `90dd4b6` for the declared targets and headless workflows. The crates and CHSS bytes remain pre-alpha; no version, release or host-session compatibility is approved. A host run qualifies only the named integration. It cannot replace the headless checks.
