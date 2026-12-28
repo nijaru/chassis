@@ -4,7 +4,7 @@
 
 ## Signal path
 
-`new(sample_rate, threshold_db, ratio, attack_ms, release_ms)` accepts 1,000–768,000 Hz (including fractional rates), −120 to +24 dBFS, ratios from 1:1 to 100:1 and times from 0 to 60,000 ms inclusive. Reject non-finite and out-of-range settings. Unit magnitude is 0 dBFS. There is no lookahead, added latency, clipping or makeup gain. A nonzero attack can pass transients; this is not a limiter.
+`new(sample_rate, threshold_db, ratio, attack_ms, release_ms)` accepts 1,000–768,000 Hz (including fractional rates), −120 to +24 dBFS, ratios from 1:1 to 100:1 and times from 0 to 60,000 ms inclusive. Reject non-finite and out-of-range settings. Unit magnitude is 0 dBFS under the shared [amplitude conversions](gain.md#amplitude-conversions). There is no lookahead, added latency, clipping or makeup gain. A nonzero attack can pass transients; this is not a limiter.
 
 These bounds cover low-rate streams and oversampled audio. They are a tested operating range, not a runtime or device restriction. The detector uses the rate only to convert a time constant into a per-frame step. At 768 kHz even the longest time spans just 46,080,000 frames: `-expm1(-1 / 46_080_000)` is about 2.17 × 10⁻⁸. Short times approach an immediate step. No resampling, rounding of the rate or rate-dependent storage is needed.
 

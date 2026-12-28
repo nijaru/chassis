@@ -14,7 +14,7 @@ The [biquad filter API](https://docs.rs/biquad/latest/biquad/coefficients/enum.T
 
 ## Frequency response
 
-Call `band.response(hz / sample_rate)` with the same rate used at setup. The argument is in cycles per sample, so the section need not store a rate. Finite values in `0..=0.5` return `Some((real, imaginary))`; other inputs return `None`, even in bypass. DC, Nyquist and bypass give exactly `(1, 0)`. Use `20.0 * real.hypot(imaginary).log10()` for dB and `imaginary.atan2(real)` for phase in radians.
+Call `band.response(hz / sample_rate)` with the same rate used at setup. The argument is in cycles per sample, so the section need not store a rate. Finite values in `0..=0.5` return `Some((real, imaginary))`; other inputs return `None`, even in bypass. DC, Nyquist and bypass give exactly `(1, 0)`. Use [`gain::amplitude_to_db(real.hypot(imaginary))`](gain.md#amplitude-conversions) for dB and `imaginary.atan2(real)` for phase in radians.
 
 This is the steady-state response of the stored coefficients, independent of channel history. It does not predict a transient or replace replay. At ω = 2πf, the correction to unity is
 

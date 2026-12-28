@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — convert amplitude and decibels
+## Active milestone — edit compressor ratio during release
 
-The [gain envelope](../crates/chassis-dsp/src/gain.rs), [compressor](../crates/chassis-dsp/src/dynamics.rs) and EQ callers repeat amplitude conversions. [Next task](next-runtime-slice.md): make the conversions available independently and define their behavior at silence and numerical limits.
+[Threshold edits](design/dynamics.md#threshold-changes) preserve detector history. Changing the ratio still requires a fresh detector. [Next task](next-runtime-slice.md): support ratio edits and define how existing reduction releases when the ratio reaches 1:1.
+
+## Completed — convert amplitude and decibels
+
+[Standalone conversions](design/gain.md#amplitude-conversions) serve the envelope, compressor and EQ response example. [Checks](design/validation.md#amplitude-conversions) cover silence, numerical limits and unchanged compressor release.
 
 ## Completed — inspect a prepared EQ band
 

@@ -2,6 +2,12 @@
 
 [`GainEnvelope`](../../crates/chassis-dsp/src/gain.rs) converts a borrowed series of frame positions and dB offsets into linear amplitude. It needs no sample rate, component or runtime. Use `GainPoint` directly or implement `From<LocalPoint> for GainPoint` for a copyable point type. Conversion must be deterministic and allocation-free. The cursor retains the slice, not a second point array.
 
+## Amplitude conversions
+
+Use [`gain::db_to_amplitude(db)` and `gain::amplitude_to_db(ratio)`](../../crates/chassis-dsp/src/gain.rs) without constructing an envelope. These functions use `10^(db / 20)` and `20 log10(ratio)`. Unity is 0 dB and a factor of two is about +6.02 dB. Supply a nonnegative magnitude ratio, not a power ratio. For signed PCM take the absolute value and divide by the chosen reference amplitude first.
+
+Either signed zero maps to −∞ dB. Negative ratios, including −∞, give NaN. From dB, −∞ maps to zero. Both conversions propagate NaN and +∞. [Extreme finite levels](validation.md#amplitude-conversions) can produce subnormal, zero or infinite amplitudes. Do not rely on exact round trips. Callers choose display floors and validation rules. The envelope below still rejects zero and nonfinite multipliers.
+
 ## Signal and coordinates
 
 `new(trim_db, points)` rejects non-increasing positions and requires the trim alone and the trim plus each offset to convert to finite, strictly positive amplitudes. There is no implicit mute, clipping, smoothing or saturation of output samples. An empty series applies trim alone. A single point applies everywhere. Otherwise hold the nearest endpoint outside the series.
