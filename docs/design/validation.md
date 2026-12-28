@@ -68,6 +68,14 @@ At `7932723` on macOS arm64 with Rust 1.98.0, `cargo test --release --locked -p 
 
 Workspace tests passed (551 default, 575 all features), as did formatting and warning-denied workspace Clippy on 1.98.0 and stable. These checks qualify timing only, not resampling or synchronization.
 
+## Automation alongside routed notes
+
+At `46454fe` on macOS arm64, the [routing tests](../../crates/chassis-runtime/tests/routing.rs) compared direct delivery to translation from note port 7. The source ordered a gain set, note-on and MIDI message at offset 1, then a second set at 3. Both paths invoked DSP once, retained buffered realtime mode and playing transport, and produced stereo levels [0, 0.25, 0.25, 0.125] with held gain 0.25. Withheld controls yielded [0, 0.5, 0.5, 0.5] and retained unity gain. Captured note output matched; both paths also ran without a sink.
+
+Mismatched frames, excess parameter events and an invalid withheld value reached neither DSP nor sink. A corrected retry ran once; a subsequent zero-frame call preserved gain. Note capacity, unmapped ports, reset and terminal sink failure remain covered. Thread-local probes observed no heap activity on the measured routed paths, including rejection and retry. This does not qualify callback deadlines.
+
+Rust 1.98.0 passed the five release suites (routing, native notes, MIDI, realtime allocation and automation: 85 default, 91 all features), workspace tests (564/591), warning-denied runtime rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on 1.98.0 and 1.101.0. All three [isolated consumers](#isolated-core-consumers) passed as regressions; they do not call the changed routing API.
+
 ## Bounded float step projection
 
 At `6b83a6b` on macOS arm64, [render tests](../../crates/chassis-runtime/tests/render.rs) checked decreasing positions, coincident sets, strict predecessor lookup, adjacent and repeated windows, empty input and positions near `usize::MAX`. Two slots for three points reported three required without writing. Exact and larger retries reproduced all three sets. An oversized frame range left scratch unchanged. Thread-local probes observed no heap activity during lookup, projection or rejection. This does not establish deadlines or a speedup over a forward cursor.

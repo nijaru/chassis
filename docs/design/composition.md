@@ -72,7 +72,14 @@ Block-shape rejection or wet failure leaves caller audio unchanged and does not 
 
 `ParameterRoutes` maps source `ParameterIndex` streams to explicit target stages and parameters. `SerialChain::with_routes` validates stage and target parameter indices at setup and allocates bounded per-stage event scratch. `process_routed` preserves source offsets and order, supports explicit fan-out, rejects duplicate or ambiguous routes, and rejects unrouted events or exhausted stage capacity before any stage runs. Manual per-stage contexts remain available.
 
-`RoutedInstance` borrows one active runtime and maps explicit source note ports (including a `None` wildcard route) to a validated `Notes` input port. It preserves offsets, source order and note identity in fixed scratch. `process` and `process_with_output` reject unrouted or over-capacity notes before runtime processing. MIDI streams remain on the runtime's native process context.
+`RoutedInstance` borrows one active runtime and maps explicit source note ports (including a `None` wildcard route) to a validated `Notes` input port. It preserves offsets, source order and note identity in fixed scratch. Both [processing methods](../../crates/chassis-runtime/src/composition/routing.rs) now take a `ProcessContext` in place of separate mode, transport and note arguments. For a note-only caller, use `ProcessContext::with_note_events(mode, transport, ParameterEvents::empty_for_block(frames), notes)`. For an automated instrument, supply destination-local controls instead:
+
+```rust,ignore
+let context = ProcessContext::with_note_events(mode, transport, controls, notes);
+route.process_with_output(frames, context, buffers, sink)?;
+```
+
+Use `with_events` for destination-local MIDI as well. Only note ports are translated. Each note keeps its index and offset, so an explicit `with_input_order` still names the same events. Independent families acquire no order. Withheld parameters remain hidden from DSP but subject to admission. The route rejects mismatched note frames, unmapped addresses and insufficient note scratch before calling the runtime. The runtime checks the other streams and activation bounds before DSP. [Direct and routed delivery](validation.md#automation-alongside-routed-notes) share the same retry and terminal failure rules.
 
 `RoutedInstance::reset()` forwards runtime reset while retaining the validated destinations, event limit and scratch allocation. It does not synthesize note-offs or seek transport. The processor owns voice reset and its new tail bound. The next block remaps only its own notes. A failed activation cannot be revived.
 
@@ -96,7 +103,7 @@ For each block, supply `input` (absolute source frames) or silence for an empty 
 
 Check `RenderReport::status` before accepting an export. Cancellation between calls, cutoff, an infinite tail or a bound exceeding the original drain budget leave a valid prefix with consumed, drained and written counts. Processing and sink errors propagate immediately without rollback. See the [offline edit](../../examples/clap-conformance/dsp/examples/offline_edit.rs) for an in-place zero-latency caller and the [delayed preview](../../crates/chassis-runtime/tests/support/linked_composition/chain.rs) for separate input and output positions.
 
-Keep manual contexts for callers with their own scheduler. Prepared routing translates addresses and checks capacity; it does not choose edits. Share block validation, stage execution and failure handling between manual and routed delivery. Do not add a method for each combination of streams. In particular, the current note adapter supplies empty parameter events; a caller needing simultaneous notes and automation must be able to preserve both in one runtime call, never advance the same block twice.
+Keep manual contexts for callers with their own scheduler. Prepared routing translates addresses and checks capacity; it does not choose edits. Share block validation, stage execution and failure handling between manual and routed delivery. Do not add a method for each combination of streams. Pass simultaneous notes and automation in one context. A second process call would advance the same history twice.
 
 Use `RenderBlock::offset` for points and `RenderBlock::ramp` for inclusive plain or normalized segments. The latter delegates to `Ramp::project(source_start, offsets, segment, value)`. An independently scheduled caller passes a half-open range of valid offsets inside its block. The first offset maps to `source_start`; padding outside that range receives no points. For example, a source starting at frame 12 in offsets `5..8` maps frames 12–14 to offsets 5–7. Empty intersections emit nothing. A single covered sample emits one set; a longer intersection adds one linear endpoint. Projection uses constant storage and at most two source evaluations. Callers bound the evaluator, reserve event space and merge multiple segments in order.
 

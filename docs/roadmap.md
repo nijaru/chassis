@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — automation alongside routed notes
+## Active milestone — preserve note payloads when changing ports
 
-[`RoutedInstance`](../crates/chassis-runtime/src/composition/routing.rs) currently constructs empty parameter streams even though the runtime accepts notes and automation together. [Next task](next-runtime-slice.md): deliver both in one processing call, with or without an output sink.
+The [runtime route](../crates/chassis-runtime/src/composition/routing.rs) and [instrument](../crates/chassis-runtime/tests/routing.rs) both reconstruct every note kind to change one port. [Next task](next-runtime-slice.md): give authors a lossless note port edit analogous to `MidiEvent::with_port`.
+
+## Completed — automation alongside routed notes
+
+[`RoutedInstance`](design/composition.md#control-note-and-sidechain-routes) now accepts the caller’s block context. [Direct comparisons](design/validation.md#automation-alongside-routed-notes) cover destination-local controls and MIDI, source order, withholding and retry.
 
 ## Completed — bounded step projection
 
