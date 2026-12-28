@@ -31,9 +31,8 @@ fn measured_impulse_response_matches_prewarped_prototype() {
     ] {
         let mut impulse = vec![0.; 8192];
         impulse[0] = 1.;
-        PeakingEq::new(rate, center, q, db)
-            .unwrap()
-            .process(&mut impulse);
+        let mut band = PeakingEq::new(rate, center, q, db).unwrap();
+        band.process(&mut impulse);
         for hz in [0., center * 0.5, center, center * 1.25, rate * 0.5] {
             let mut measured = (0., 0.);
             for (n, &sample) in (0_u32..).zip(&impulse) {
@@ -42,11 +41,75 @@ fn measured_impulse_response_matches_prewarped_prototype() {
                 measured.1 += sample * sin;
             }
             let expected = reference(rate, center, q, db, hz);
+            let (re, im) = band.response(hz / rate).unwrap();
+            assert!((re - expected.0).hypot(im - expected.1) < 1e-10);
+            assert!((re - measured.0).hypot(im - measured.1) < 1e-10);
             assert!(
                 (measured.0 - expected.0).hypot(measured.1 - expected.1) < 1e-10,
                 "{center} Hz, {db} dB at {hz} Hz: {measured:?} vs {expected:?}"
             );
         }
+    }
+}
+
+#[test]
+fn center_gain_and_inverse_responses() {
+    for center in [1., 1_000., 25_000., 49_999.] {
+        for q in [0.05, 1., 100.] {
+            let boost = PeakingEq::new(100_000., center, q, 48.).unwrap();
+            let cut = PeakingEq::new(100_000., center, q, -48.).unwrap();
+            let cycles = center / 100_000.;
+            // Coefficient rounding shifts narrow resonances near the endpoints.
+            let tolerance = if (10.0..=49_990.).contains(&center) {
+                1e-9
+            } else {
+                5e-4
+            };
+            for (band, db) in [(&boost, 48.), (&cut, -48.)] {
+                let (re, im) = band.response(cycles).unwrap();
+                let gain = 10_f64.powf(db / 20.);
+                assert!((re - gain).hypot(im) < tolerance * gain);
+            }
+            for frequency in [cycles / 2., cycles, cycles.midpoint(0.5)] {
+                let (a, b) = boost.response(frequency).unwrap();
+                let (c, d) = cut.response(frequency).unwrap();
+                assert!((a * c - b * d - 1.).hypot(a * d + b * c) < tolerance);
+            }
+        }
+    }
+}
+
+#[test]
+fn response_checks_domain_without_touching_history_or_heap() {
+    for db in [0., 12.] {
+        let mut band = PeakingEq::new(48_000., 500., 1., db).unwrap();
+        let before = band.response(0.125);
+        band.process(&mut [1., -0.25, 0.]);
+        let mut uninterrupted = band.clone();
+        let probe = HeapProbe::start();
+        for bad in [
+            -f64::EPSILON,
+            0.5_f64.next_up(),
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            assert_eq!(band.response(bad), None);
+        }
+        for f in [0., 0.5] {
+            assert_eq!(band.response(f), Some((1., 0.)));
+        }
+        if db == 0. {
+            assert_eq!(before, Some((1., 0.)));
+        }
+        for sample in [0., 0.25, -0.5, 0.] {
+            assert_eq!(band.response(0.125), before);
+            assert_eq!(
+                band.process_sample(sample).to_bits(),
+                uninterrupted.process_sample(sample).to_bits()
+            );
+        }
+        probe.assert_empty();
     }
 }
 
