@@ -7,12 +7,13 @@ use std::sync::LazyLock;
 const RADIUS: u32 = 32;
 const FACTOR: u32 = 8;
 const TAPS: usize = 2 * RADIUS as usize;
-const PHASES: usize = FACTOR as usize - 1;
-type Weights = [[f64; PHASES]; TAPS];
+// Seven fractional phases plus a zero column for a full vector row.
+const LANES: usize = FACTOR as usize;
+type Weights = [[f64; LANES]; TAPS];
 
 // Force initialization during construction, never in the sample loop.
 static WEIGHTS: LazyLock<Weights> = LazyLock::new(|| {
-    let mut weights = [[0.0; PHASES]; TAPS];
+    let mut weights = [[0.0; LANES]; TAPS];
     for (phase, fraction) in (1..FACTOR)
         .map(|i| f64::from(i) / f64::from(FACTOR))
         .enumerate()
@@ -84,12 +85,14 @@ impl TruePeakMeter {
         self.peak.observe_sample(sample);
         self.history.copy_within(1.., 0);
         self.history[TAPS - 1] = if sample.is_finite() { sample } else { 0.0 };
-        let mut interpolated = [0.0; PHASES];
+        let mut interpolated = [0.0; LANES];
         for (&value, row) in self.history.iter().zip(self.weights) {
             for (out, weight) in interpolated.iter_mut().zip(row) {
                 *out += value * weight;
             }
         }
+        // History is finite, so the zero column cannot raise the peak.
+        // Reducing the full row lets the compiler vectorize the last pair.
         self.peak.observe(&interpolated);
     }
 

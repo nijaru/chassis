@@ -188,32 +188,31 @@ fn measure<S: Copy + Into<f64>>(samples: &[S], narrow: &Table<7>, wide: &Table<8
 }
 
 pub fn run(single: &[f32], double: &[f64], expected: f64, verify_only: bool) {
-    let narrow = source::rows();
-    let wide = narrow.map(|row| {
-        let mut padded = [0.; 8];
-        padded[..7].copy_from_slice(&row);
-        padded
+    let wide = source::rows();
+    let narrow = &wide.map(|row| {
+        assert_eq!(row[7].to_bits(), 0);
+        std::array::from_fn(|i| row[i])
     });
-    verify::<7, _>(single, narrow, &wide);
-    verify::<7, _>(double, narrow, &wide);
-    verify::<8, _>(single, narrow, &wide);
-    verify::<8, _>(double, narrow, &wide);
+    verify::<7, _>(single, narrow, wide);
+    verify::<7, _>(double, narrow, wide);
+    verify::<8, _>(single, narrow, wide);
+    verify::<8, _>(double, narrow, wide);
     println!(
         "phase checks passed; table bytes {} {}",
         size_of_val(narrow),
-        size_of_val(&wide)
+        size_of_val(wide)
     );
     if !verify_only {
         println!("trial type block round seven_ns stride_ns full_ns");
-        measure(single, narrow, &wide, expected);
-        measure(double, narrow, &wide, expected);
+        measure(single, narrow, wide, expected);
+        measure(double, narrow, wide, expected);
         compare(
             "finish",
             256,
             [
                 &|| complete::<7, 7>(narrow, expected),
-                &|| complete::<7, 8>(&wide, expected),
-                &|| complete::<8, 8>(&wide, expected),
+                &|| complete::<7, 8>(wide, expected),
+                &|| complete::<8, 8>(wide, expected),
             ],
         );
     }
