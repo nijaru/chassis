@@ -30,7 +30,7 @@ Input history has advanced before delivery. An edit may have mutated external st
 
 ## Window positions
 
-`Spectrum::timing()` and the first argument to each `Transform` edit expose the same `WindowTiming`. Do not count visitor calls. Each channel starts its own sample origin at zero after construction, reset or finish. The center advances by `H`; the signed logical window includes padding. The half-open input range excludes padding and may end before the final center. If `requires_finish()` is true, reaching that range's end alone is insufficient: the caller must signal EOF. A stream must fit the next hop position in `u64`; overflow panics rather than wrapping.
+`Spectrum::timing()` and the first argument to each `Transform` edit expose the same `WindowTiming`. Use `WindowTiming::frame_index()` for the zero-based frame number on this stream’s grid, including the final padded frame. Do not count visitor calls. Each channel starts its own sample origin at zero after construction, reset or finish. The center advances by `H`; the signed logical window includes padding. The half-open input range excludes padding and may end before the final center. If `requires_finish()` is true, reaching that range's end alone is insufficient: the caller must signal EOF. A stream must fit the next hop position in `u64`; overflow panics rather than wrapping.
 
 See [media execution](media-execution.md) for how a presentation uses completed measurements without looking ahead.
 
@@ -54,6 +54,10 @@ The serial API removes that second workspace. [Tests](../../crates/chassis-dsp/t
 
 ## Bounded previews
 
+Call [`Transform::preview(selection, source_len)`](../../crates/chassis-dsp/src/spectral.rs) with a half-open range of sample positions. Planning uses constant work and storage and neither reads nor changes pending samples. It returns `None` if the selection is reversed, extends beyond the source, or the local hop clock cannot advance past the last padded frame. Only the local stream needs to fit that clock, even near the end of a long source.
+
+Start with a clean transform on the same grid. Feed the returned `input` range, use `first_frame + timing.frame_index()` for the original frame number, finish and keep `crop` from the reconstructed samples. Timing and padding still describe the local stream. Do not use its artificial edges as the original signal boundaries.
+
 The [preview example](../../crates/chassis-dsp/examples/spectral_preview.rs) applies attenuation based on the original frame number. For a nonempty selection `[a,b)`, let `p = floor(a/H)` and `q = floor((b−1)/H)`. Output hop k combines frames k and k+1, which together read hops k−1 through k+1. The smallest whole-hop input covering all required windows is therefore:
 
 ```text
@@ -61,9 +65,9 @@ start = max(0, (p−1)H)
 end   = min(source_length, (q+2)H)
 ```
 
-Start the visitor at frame `start/H`, finish the transform, then keep local output `[a−start,b−start)`. The artificial outer overlaps cannot affect that crop. Empty selections need no input. At most two additional hops beyond the intersected output hops are read, regardless of source duration. This only works for edits that depend on each frame and its absolute coordinates. A stateful edit or earlier IIR stage needs its own history or replay.
+The frame origin is `start/H` and the local crop is `[a−start,b−start)`. The artificial outer overlaps cannot affect that crop. Empty selections need no input. At most two additional hops beyond the intersected output hops are read, regardless of source duration. This only works for edits that depend on each frame and its absolute coordinates. A stateful edit or earlier IIR stage needs its own history or replay.
 
-Run `cargo run --locked -p chassis-dsp --features spectral --example spectral_preview`. With H=32 the selection `[391,478)` needs only `[352,512)`. Five partitions match the full crop exactly. Omitting either neighboring transient, restarting frame numbering or transforming the isolated selection changes the result. Tests also compare every interval of short sources and verify constant span length after shifting the selection by up to one million hops. Release example tests and workspace checks passed (454 default, 478 all-feature tests, formatting, Clippy, rustdoc, cargo-deny and cargo-machete).
+Run `cargo run --locked -p chassis-dsp --features spectral --example spectral_preview`. With H=32 the selection `[391,478)` needs only `[352,512)`. Five partitions match the full crop exactly. Omitting either neighboring transient, restarting frame numbering or transforming the isolated selection changes the result. Tests also compare every interval of short sources and verify constant span length after shifting the selection by up to one million hops. [Planner checks](validation.md#spectral-preview-planning) also cover the smallest FFT and the end of the sample clock.
 
 ## Evidence
 

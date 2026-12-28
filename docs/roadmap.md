@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — bounded spectral previews
+## Active milestone — spectral visitor capacity
 
-The [preview caller](../crates/chassis-dsp/examples/spectral_preview.rs) calculates neighboring input hops, absolute frame numbers and crop offsets by hand. [Next task](next-runtime-slice.md): expose these calculations for frame-local edits on an existing transform’s grid.
+A [fallible visitor](design/spectral.md#fallible-analysis) can stop analysis but loses that stream’s history. [Next task](next-runtime-slice.md): let a bounded feature writer check the number of visits before accepting input, including partial hops and finalization.
+
+## Completed — bounded spectral previews
+
+[`Transform::preview`](design/spectral.md#bounded-previews) returns the required input, first frame number and local crop for a frame-local edit. [Checks](design/validation.md#spectral-preview-planning) cover full-render equivalence and clock limits.
 
 ## Completed — fallible spectral analysis
 

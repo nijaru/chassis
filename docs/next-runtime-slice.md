@@ -1,9 +1,9 @@
-# Current task — plan bounded spectral previews on the original grid
+# Current task — preflight spectral visitor capacity
 
-[Milestone](roadmap.md#active-milestone--bounded-spectral-previews) · [Bounded previews](design/spectral.md#bounded-previews) · [Window positions](design/spectral.md#window-positions)
+[Milestone](roadmap.md#active-milestone--spectral-visitor-capacity) · [Fallible analysis](design/spectral.md#fallible-analysis) · [Finite selections](design/spectral.md#finite-selections)
 
-The [preview example](../crates/chassis-dsp/examples/spectral_preview.rs) duplicates the transform’s hop size and calculates the input range, frame origin and local crop separately. Restarting the frame count or omitting either neighboring transient changes the result.
+A [bounded feature writer](../crates/chassis-dsp/tests/spectral.rs) discovers insufficient storage after a window is computed. Returning an error discards that stream. A caller that can split input or drain its destination first needs a nonconsuming count. The [benchmark](../crates/chassis-dsp/benches/spectral.rs) currently derives counts from a separately tracked sample total and hop size.
 
-1. Add a small checked planning operation to [standalone spectral DSP](../crates/chassis-dsp/src/spectral.rs) for frame-local edits. Derive the grid from the prepared transform, keep planning independent of mutable history, and let callers own input, output and edit policy. Do not imply that a stateful edit can skip replay.
-2. Reject reversed and out-of-source ranges. Cover empty selections, both edges, partial hops, FFT size two, and arithmetic near the frame-index limit. Check bounded work and storage without allocating a long source.
-3. Migrate the example and retain its independent full-render comparisons, negative controls and short-source coverage. Verify portable and SIMD release tests, examples, doctests and benchmark correctness checks, then workspace gates. Record the contract and limits.
+1. Provide a small read-only operation on [Analyzer and ChannelAnalyzer](../crates/chassis-dsp/src/spectral.rs) to predict visits during a proposed push and separately during a subsequent finish. Use the selected channel’s current history, including partial input. Avoid allocating, running the FFT, or adding a second cursor.
+2. Exercise insufficient capacity followed by corrected delivery without replay. Compare expected and actual visits across arbitrary partitions, exact and partial hops, empty streams, repeated finishes, independent channels, reset and visitor failure. Handle count and clock overflow explicitly without allocating long input.
+3. Keep existing callback error semantics and independent numerical references. Run portable and SIMD release tests, examples, doctests and benchmark correctness checks, then workspace gates. Record the API and evidence.

@@ -32,7 +32,7 @@ These are entry points, not a mandatory stack. The design goal is to compose ord
 
 ### DSP and analysis
 
-[Short-time analysis and reconstruction](design/spectral.md) share finite-stream framing behind the optional `spectral` feature. Independent channels share immutable FFT setup and can reuse one workspace when processed serially. Each channel retains its own history. An [analysis visitor error](design/spectral.md#fallible-analysis) or [synthesis sink error](design/spectral.md#fallible-output) ends only the affected stream without rolling back caller-owned writes. Default DSP users do not need an FFT library.
+[Short-time analysis and reconstruction](design/spectral.md) share finite-stream framing behind the optional `spectral` feature. Independent channels share immutable FFT setup and can reuse one workspace when processed serially. Each channel retains its own history. A [spectral preview](design/spectral.md#bounded-previews) can bound reads for frame-local edits; it cannot restore stateful processing. An [analysis visitor error](design/spectral.md#fallible-analysis) or [synthesis sink error](design/spectral.md#fallible-output) ends only the affected stream without rolling back caller-owned writes. Default DSP users do not need an FFT library.
 
 [Short-gap interpolation](design/repair.md) reconstructs only the supplied PCM interval. The caller identifies damage and decides whether to accept a replacement.
 

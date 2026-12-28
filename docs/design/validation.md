@@ -68,6 +68,14 @@ At `7932723` on macOS arm64 with Rust 1.98.0, `cargo test --release --locked -p 
 
 Workspace tests passed (551 default, 575 all features), as did formatting and warning-denied workspace Clippy on 1.98.0 and stable. These checks qualify timing only, not resampling or synchronization.
 
+## Spectral preview planning
+
+At `2194bbe` on macOS arm64 with Rust 1.98.0, the [preview example](../../crates/chassis-dsp/examples/spectral_preview.rs) matched full-render crops for all 6,940 intervals across source lengths 1, 31, 32, 33 and 101. The 87-sample selection [391,478) used [352,512), first frame 11 and local crop [39,126). Shifting by one million hops kept the read length and crop unchanged. Restarting the frame count, removing either neighboring transient or processing the isolated selection changed the result.
+
+[Planner tests](../../crates/chassis-dsp/tests/spectral.rs) covered rejection, pending history, partial final hops and last-sample selections near `usize::MAX` with FFT sizes 2, 8 and 65,536. At size 2 only two input samples were needed to reach absolute frame `u64::MAX`. The tests exercised both sides of the local clock limit without allocating the long source. Heap probes observed no allocation or release during planning.
+
+Both `spectral` and `spectral-simd` passed 13 release spectral tests, three example tests, five spectral doctests and eight [benchmark preflights](../../crates/chassis-dsp/benches/spectral.rs) each. Workspace tests passed (567 default, 600 all features), as did warning-denied DSP rustdoc, cargo-deny, cargo-machete and three isolated default-feature regressions. Formatting and warning-denied all-target all-feature Clippy passed on 1.98.0 and 1.101.0. No timing comparison or stateful edit equivalence is claimed.
+
 ## Fallible spectral analysis
 
 At `bdb29b1` on macOS arm64 with Rust 1.98.0, the [spectral tests](../../crates/chassis-dsp/tests/spectral.rs) filled a bounded feature destination at each of six windows for 19 samples and an eight-point FFT. Four windows completed during input; finalization supplied a partial hop and the trailing overlap. Both analyzers returned the same borrowed error, made no later visits and immediately accepted silence from center zero. A second channel with six samples already supplied retained its complete hop and partial input. Its window timings and complex bin bits matched independent analysis. Successful visits also matched across four input partitions. Thread-local probes observed no allocation or release during the measured visits, rejection and reuse.
