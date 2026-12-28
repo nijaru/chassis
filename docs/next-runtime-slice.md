@@ -1,10 +1,10 @@
-# Current task — restore held gain on finite-history seeks
+# Current task — seek through a stateful insert
 
-[Milestone](roadmap.md#active-milestone--control-history-on-seek) · [Finite echo preroll](design/composition.md#finite-echo-preroll) · [Block delivery](design/composition.md#block-delivery)
+[Milestone](roadmap.md#active-milestone--stateful-selection-replay) · [Held gain](design/composition.md#held-gain-on-seek) · [Checkpoint precedent](design/composition.md#stateful-preview-checkpoints)
 
-A fixed echo forgets earlier audio, but an input gain change can remain in force indefinitely. Exercise that difference using the aligned example's existing pre-delay gain controls.
+Put a standalone linked stereo compressor ahead of one automated echo path. Determine how much history a late selection needs when the compressor’s release outlasts the echo.
 
-1. Provide independent ordered gain steps for the two placed sources on the common input clock. Restore the last accepted value strictly before the chosen replay origin. Apply steps at the origin and later at their normal source offsets. Preserve equal-time ordering and respect the configured per-block event budget.
-2. Compare seeked audio, meters and work counts against replay from zero. Include a step before preroll, one exactly at the origin, one inside the history window and a tail-only selection. Show a counterexample where starting at the default gain gives the wrong echo despite sufficient audio history.
-3. Preserve sequential readers, full-project export, failure checks and fixed processing storage. Use existing runtime controls and driver timing. Keep ramps, modulation, general processor snapshots and new SDK APIs outside this step.
-4. Record the evidence and decide whether any repeated admission or projection logic warrants a shared helper.
+1. Compare a sequential export with a fresh compressor started at the seven-frame preroll boundary. Choose a transient and release that make the missing history audible in the selected samples.
+2. Save a caller-owned compressor clone at a known earlier input boundary. Start replay there, restore held gains at that same boundary and rebuild the downstream delays. Use origin replay when no valid checkpoint precedes or coincides with the earliest required echo input.
+3. Check bytes, channel readings, actual reads and processing counts across partitions. Include an edit before the checkpoint that requires invalidation. Preserve the existing fixed-echo path, bounded processing storage and failure behavior.
+4. Account for checkpoint construction and storage separately from warm replay. Record whether the existing APIs suffice. Avoid a general cache, runtime snapshot protocol or new SDK interface.

@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — control history on seek
+## Active milestone — stateful selection replay
 
-The [streamed export](design/validation.md#streamed-placed-sources) bounds storage, [selection mode](design/validation.md#bounded-presentation-selections) stops at the requested end and [finite echo preroll](design/validation.md#finite-echo-preroll) skips earlier audio with fixed gains. [Next](next-runtime-slice.md), verify that a seek also restores gain steps that precede the audio history window.
+The [streamed export](design/validation.md#streamed-placed-sources) can skip earlier audio for [fixed echoes](design/validation.md#finite-echo-preroll) and [restore held gain](design/validation.md#held-gain-on-seek). A compressor can retain reduction from much earlier input. [Next](next-runtime-slice.md), test whether a caller-owned compressor checkpoint and finite echo preroll together reproduce a sequential export.
 
 ### Foundation review
 

@@ -492,6 +492,19 @@ For the last two frames of the 65,533-frame presentation, replay from zero consu
 
 An invalid range left both cursors unchanged. A rejected second seek and a premature EOF after seeking failed before any selected bytes were written. The bounded render loop still passed its heap probe; seeking and activation occur outside that loop. Focused release tests passed (60 default, 66 all features), as did the workspace suites (533/557), formatting and warning-denied workspace Clippy (1.98.0 and stable). These [finite-history results](composition.md#finite-echo-preroll) cover generated seekable PCM and fixed settings, not arbitrary processors, files or codecs.
 
+### Held gain on seek
+
+At `a0de0d6` on macOS arm64, Rust 1.98.0, the [aligned example](../../crates/chassis-runtime/examples/support/pcm_inputs.rs) compared two automated selections with sequential replay and independently placed samples. In the final period beginning at frame 65,520, A’s simultaneous sets at relative frame 1 ended at 0.5. A changed to 0.25 at frame 5. B supplied a step at every frame from 1 through 9 and a pending step at the input end.
+
+| Absolute selection | Replay origin | Input + drain | PCM frames read A / B |
+| --- | ---: | ---: | ---: |
+| [65,528,65,533) | 65,521 | 9 + 6 | 5 / 9 |
+| [65,531,65,533) | 65,524 | 6 + 6 | 2 / 6 |
+
+Both sequential passes consumed 65,530 input frames and drained six. For each selection, three seek schedules matched both channels’ readings and output bytes, including a full eight-event block. Removing only A’s pre-origin edits doubled the first right echo of the tail-only selection from 0.25 to 0.5 despite unchanged audio preroll. A separate cursor check distinguished offset-zero delivery from restoration and verified no consumption on empty calls or drain. Invalid order, NaN and out-of-range edits failed preparation, even when a later set would mask the bad value.
+
+The [held-gain example](composition.md#held-gain-on-seek) retained the render-loop heap probe and the 420 fixed-gain comparisons. The [focused release checks](#metered-stereo-export) passed in both feature configurations (128 tests combined), as did workspace tests (534 default, 558 all features). Formatting and warning-denied workspace Clippy passed on 1.98.0 and stable. This covers plain gain steps, not ramps, modulation or arbitrary processor history.
+
 ### Delayed mixed path
 
 At `3cd59eb`, macOS arm64, Rust 1.98.0, reran the [mixed example commands](#mixed-stereo-path) with `--test compensation` added to the regression command. Six example tests and 81 focused regressions passed. All-feature release DSP/runtime tests (365), all-feature workspace tests (550), formatting and warning-denied runtime Clippy passed; formatting and Clippy also passed on stable.

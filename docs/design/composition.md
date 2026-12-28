@@ -140,11 +140,19 @@ The [range checks](validation.md#bounded-presentation-selections) reuse the driv
 
 ### Finite echo preroll
 
-After the common latency trim, the [fixed echo mix](../../crates/chassis-runtime/examples/support/source_tails.rs) at presentation frame t depends on A at t and t−7, and B at t and t−2. Both gains are constant. For a nonempty selection starting at s, fresh processors can start at origin = max(0, s−7). Compensation aligns the direct paths, so the common latency affects the stop and trim, not the seven-frame history. This bound comes from the taps, not the reported tail.
+After the common latency trim, the [fixed echo mix](../../crates/chassis-runtime/examples/support/source_tails.rs) at presentation frame t depends on A at t and t−7, and B at t and t−2. These are the inputs after applying each source’s gain at the corresponding input frame. For a nonempty selection starting at s, fresh processors can start at origin = max(0, s−7). Compensation aligns the direct paths, so the common latency affects the stop and trim, not the seven-frame history. This bound comes from the taps, not the reported tail.
 
 Position each raw PCM reader at the number of its clip frames strictly before origin, capped at the clip length, times 16 bytes. Use absolute input positions in `RenderPlan::source`. Add origin to the driver's pass-relative output positions before filtering the selection. Consumed counts are now relative to origin. The same driver, silent drain, metering and publication rules apply. Invalid selections move neither cursor. If a seek or read fails, either cursor may have advanced; reposition both on a fresh attempt.
 
 The [comparison](validation.md#finite-echo-preroll) needed no second rendering loop. Keep the proof of history and byte mapping with the caller. Arbitrary processors may need origin replay or a valid checkpoint; an earlier control edit can persist even after its audio has left a delay line.
+
+### Held gain on seek
+
+The two pre-delay gains start at unity. Each has its own ordered list of plain sets on the absolute input clock. Before rendering, reject decreasing positions and values outside [0,1], including nonfinite values. Keep the last set at each frame after validating every edit. This is specific to plain sets on one gain; intermediate values at the same frame have no effect on a sample.
+
+At setup, binary-search each prepared list for the first frame at or after the replay origin. Set the fresh instance’s gain to the preceding value if present. Leave edits at the origin for offset zero of the first nonempty input block. Each cursor advances only when `RenderBlock::offset` admits its next point. Empty calls and drain leave pending edits untouched. The runtime holds the last completed value across blocks.
+
+The prepared lists use storage proportional to the supplied edits. Each path has eight event slots for eight frames, with at most one effective set per frame. The [seek checks](validation.md#held-gain-on-seek) use existing runtime setters and block offsets. Keep coalescing and restoration local: the [mixed step router](#ordered-mixed-steps) preserves separate destinations and cannot assume all simultaneous edits are interchangeable.
 
 ### Stateful preview checkpoints
 
