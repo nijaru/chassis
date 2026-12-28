@@ -41,7 +41,7 @@ jobs:
           fetch-depth: 0
       - name: Install Rust 1.98.0
         run: rustup toolchain install 1.98.0 --profile minimal
-      - name: Run isolated DSP-only and runtime-only consumers
+      - name: Run isolated DSP, runtime and combined offline consumers
         env:
           RUSTUP_TOOLCHAIN: 1.98.0
         run: python3 .github/scripts/check-external-core.py
