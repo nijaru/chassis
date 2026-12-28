@@ -4,7 +4,7 @@ use std::{num::NonZeroU32, slice};
 use chassis_conformance_dsp::{ConformanceEffect, ConformanceProcessor};
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
-    automation::{ParameterEvent, ParameterEvents},
+    automation::ParameterEvents,
     parameters::{ParameterIndex, ParameterValue},
     process::{ProcessConfig, ProcessContext, ProcessMode},
     render::Ramp,
@@ -113,19 +113,14 @@ impl Run {
             channel.fill(0.0);
             channel[offset..offset + count].copy_from_slice(&dry[start..end]);
         }
-        let mut events = [ParameterEvent::normalized_set(0, self.parameter, 0.0); 2];
-        let mut len = 0;
-        for point in Ramp::Normalized(self.parameter).project(
+        let points = Ramp::Normalized(self.parameter).project(
             start,
             offset as u32..(offset + count) as u32,
             0..=trim::RAMP_END,
             trim::coordinate,
-        ) {
-            events[len] = point;
-            len += 1;
-        }
+        );
         let frames = frames as u32;
-        let events = ParameterEvents::new(&events[..len], frames, 2).map_err(|_| ())?;
+        let events = ParameterEvents::new(points.as_slice(), frames, 2).map_err(|_| ())?;
         let context = ProcessContext::new(mode, &TransportSnapshot::UNKNOWN, events);
         self.runtime
             .process_stereo_in_place(context, &mut audio)

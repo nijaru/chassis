@@ -231,6 +231,45 @@ fn empty_input_and_processing_failure_do_not_trigger_drain() {
 }
 
 #[test]
+fn projected_slices_track_iteration_without_re_evaluating_the_source() {
+    let index = ParameterIndex::new(1);
+    for ramp in [Ramp::Plain(index), Ramp::Normalized(index)] {
+        let expected = match ramp {
+            Ramp::Plain(_) => [
+                ParameterEvent::set(4, index, ParameterEventValue::Float(0.25)),
+                ParameterEvent::linear(6, index, 0.75),
+            ],
+            Ramp::Normalized(_) => [
+                ParameterEvent::normalized_set(4, index, 0.25),
+                ParameterEvent::normalized_linear(6, index, 0.75),
+            ],
+        };
+        for (segment, count) in [(14..=18, 0), (11..=11, 1), (11..=18, 2)] {
+            let probe = heap::HeapProbe::start();
+            let mut calls = 0;
+            let mut points = ramp.project(10, 3..7, segment, |frame| {
+                calls += 1;
+                match frame {
+                    11 => 0.25,
+                    13 => 0.75,
+                    _ => panic!("unexpected source evaluation"),
+                }
+            });
+            assert_eq!(calls, count);
+            for consumed in 0..=count {
+                let remaining = &expected[consumed..count];
+                assert_eq!(points.as_slice(), remaining);
+                assert_eq!(points.len(), remaining.len());
+                assert_eq!(points.next(), remaining.first().copied());
+            }
+            assert_eq!(points.next(), None);
+            assert_eq!(points.as_slice(), []);
+            probe.assert_empty();
+        }
+    }
+}
+
+#[test]
 fn projection_respects_padding_and_coordinate_bounds() {
     let index = ParameterIndex::new(1);
     let ramp = Ramp::Normalized(index);
@@ -238,10 +277,12 @@ fn projection_respects_padding_and_coordinate_bounds() {
     let points = ramp.project(top - 2, 7..13, top - 1..=top, |i| {
         if i == top { 1. } else { 0.5 }
     });
-    assert!(points.eq([
+    let expected = [
         ParameterEvent::normalized_set(8, index, 0.5),
         ParameterEvent::normalized_linear(9, index, 1.),
-    ]));
+    ];
+    assert_eq!(points.as_slice(), expected);
+    assert!(points.eq(expected));
     let high = u32::MAX;
     assert!(
         ramp.project(12, high - 1..high, 0..=99, |_| 0.25)

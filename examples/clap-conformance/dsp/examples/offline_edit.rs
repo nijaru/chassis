@@ -70,19 +70,17 @@ fn render(
         .iter()
         .map(|&n| u32::try_from(n))
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    let mut points = Vec::with_capacity(2);
     let report = plan.run(
         &sizes,
         || false,
         |block| -> Result<_> {
-            points.clear();
-            points.extend(block.ramp(0..=RAMP_END, Ramp::Normalized(trim), coordinate));
+            let points = block.ramp(0..=RAMP_END, Ramp::Normalized(trim), coordinate);
             // Negative control: remove the source anchor but retain the endpoint.
             let omit = usize::from(points.len() == 2 && omit_anchor_at == Some(block.input.start));
             let context = ProcessContext::new(
                 ProcessMode::Offline,
                 &TransportSnapshot::UNKNOWN,
-                ParameterEvents::new(&points[omit..], block.frames, 2)?,
+                ParameterEvents::new(&points.as_slice()[omit..], block.frames, 2)?,
             );
             let mut stereo = audio
                 .each_mut()

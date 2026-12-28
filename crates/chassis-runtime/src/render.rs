@@ -185,6 +185,64 @@ pub enum Ramp {
     Normalized(ParameterIndex),
 }
 
+/// Inline events from [`Ramp::project`] or [`RenderBlock::ramp`]. Borrow the
+/// remaining events for admission or iterate by value to merge streams.
+#[derive(Debug, Clone)]
+pub struct ProjectedRamp(RampEvents);
+
+#[derive(Debug, Clone)]
+enum RampEvents {
+    Empty,
+    One(ParameterEvent),
+    Pair([ParameterEvent; 2]),
+}
+
+impl ProjectedRamp {
+    /// The unconsumed events in offset order, without evaluating the source again.
+    ///
+    /// ```
+    /// use chassis_runtime::{automation::ParameterEvents, parameters::ParameterIndex, render::Ramp};
+    /// let ramp = Ramp::Plain(ParameterIndex::new(0));
+    /// let points = ramp.project(10, 0..4, 10..=13, |_| 0.5);
+    /// let events = ParameterEvents::new(points.as_slice(), 4, 2).unwrap();
+    /// assert_eq!(points.len(), 2);
+    /// ```
+    #[must_use]
+    pub fn as_slice(&self) -> &[ParameterEvent] {
+        match &self.0 {
+            RampEvents::Empty => &[],
+            RampEvents::One(event) => core::slice::from_ref(event),
+            RampEvents::Pair(events) => events,
+        }
+    }
+}
+
+impl Iterator for ProjectedRamp {
+    type Item = ParameterEvent;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self.0 {
+            RampEvents::Empty => None,
+            RampEvents::One(event) => {
+                self.0 = RampEvents::Empty;
+                Some(event)
+            }
+            RampEvents::Pair([anchor, end]) => {
+                self.0 = RampEvents::One(end);
+                Some(anchor)
+            }
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.as_slice().len();
+        (len, Some(len))
+    }
+}
+
+impl ExactSizeIterator for ProjectedRamp {}
+impl core::iter::FusedIterator for ProjectedRamp {}
+
 impl RenderBlock {
     /// Translate a point (including a note) exactly once across adjacent blocks.
     #[must_use]
@@ -203,7 +261,7 @@ impl RenderBlock {
         segment: RangeInclusive<usize>,
         ramp: Ramp,
         value: impl FnMut(usize) -> f64,
-    ) -> impl Iterator<Item = ParameterEvent> {
+    ) -> ProjectedRamp {
         let count = u32::try_from(self.input.len())
             .unwrap_or(u32::MAX)
             .min(self.frames);
@@ -226,34 +284,36 @@ impl Ramp {
         offsets: Range<u32>,
         segment: RangeInclusive<usize>,
         mut value: impl FnMut(usize) -> f64,
-    ) -> impl Iterator<Item = ParameterEvent> {
+    ) -> ProjectedRamp {
+        if offsets.is_empty() || segment.is_empty() {
+            return ProjectedRamp(RampEvents::Empty);
+        }
         let first = source_start.max(*segment.start());
         let last = source_start
-            .saturating_add(offsets.len().saturating_sub(1))
+            .saturating_add(offsets.len() - 1)
             .min(*segment.end());
-        let offset = |position: usize| {
-            let delta = u32::try_from(position.checked_sub(source_start)?).ok()?;
-            offsets
-                .start
-                .checked_add(delta)
-                .filter(|&i| i < offsets.end)
-        };
-        let covered = !segment.is_empty() && first <= last;
-        let anchor = offset(first).filter(|_| covered).map(|at| match self {
+        if first > last {
+            return ProjectedRamp(RampEvents::Empty);
+        }
+        // Both positions are within offsets.len() frames of source_start.
+        #[allow(clippy::cast_possible_truncation)]
+        let offset = |position: usize| offsets.start + (position - source_start) as u32;
+        let at = offset(first);
+        let anchor = match self {
             Self::Plain(index) => {
                 ParameterEvent::set(at, index, ParameterEventValue::Float(value(first)))
             }
             Self::Normalized(index) => ParameterEvent::normalized_set(at, index, value(first)),
-        });
-        let end = offset(last)
-            .filter(|_| covered && first < last)
-            .map(|at| match self {
-                Self::Plain(index) => ParameterEvent::linear(at, index, value(last)),
-                Self::Normalized(index) => {
-                    ParameterEvent::normalized_linear(at, index, value(last))
-                }
-            });
-        anchor.into_iter().chain(end)
+        };
+        if first == last {
+            return ProjectedRamp(RampEvents::One(anchor));
+        }
+        let at = offset(last);
+        let end = match self {
+            Self::Plain(index) => ParameterEvent::linear(at, index, value(last)),
+            Self::Normalized(index) => ParameterEvent::normalized_linear(at, index, value(last)),
+        };
+        ProjectedRamp(RampEvents::Pair([anchor, end]))
     }
 }
 

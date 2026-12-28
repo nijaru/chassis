@@ -1,8 +1,8 @@
 //! The same insert under a sequential renderer and an independent callback schedule.
 
 use super::{
-    LENGTH, MAX_FRAMES, ParameterEvent, ParameterEventValue, ParameterEvents, ProcessContext,
-    ProcessMode, RATE, TransportSnapshot, fixed, heap::HeapProbe, prepared,
+    LENGTH, MAX_FRAMES, ParameterEventValue, ParameterEvents, ProcessContext, ProcessMode, RATE,
+    TransportSnapshot, fixed, heap::HeapProbe, prepared,
 };
 use chassis_runtime::{
     composition::StereoCompensation,
@@ -35,23 +35,17 @@ fn run(offline: bool, omit_anchor: bool) -> [[f64; LENGTH]; 2] {
     let mut process = |start: usize, frames: u32, render: Option<&RenderBlock>| {
         let probe = HeapProbe::start();
         let end = start + frames as usize;
-        let mut points = [ParameterEvent::set(0, mix, ParameterEventValue::Float(0.)); 2];
-        let mut count = 0;
-        let mut record = |event| {
-            points[count] = event;
-            count += 1;
-        };
-        let mode = if let Some(block) = render {
-            block.ramp(START..=END, ramp, level).for_each(&mut record);
-            ProcessMode::Offline
+        let (mode, points) = if let Some(block) = render {
+            (ProcessMode::Offline, block.ramp(START..=END, ramp, level))
         } else {
-            ramp.project(start, 0..frames, START..=END, level)
-                .for_each(&mut record);
-            ProcessMode::Realtime
+            (
+                ProcessMode::Realtime,
+                ramp.project(start, 0..frames, START..=END, level),
+            )
         };
         // Keep the endpoint but interpolate from the previous block's held value.
-        let skip = usize::from(omit_anchor && start == 20 && count == 2);
-        let events = ParameterEvents::new(&points[skip..count], frames, 2).unwrap();
+        let skip = usize::from(omit_anchor && start == 20 && points.len() == 2);
+        let events = ParameterEvents::new(&points.as_slice()[skip..], frames, 2).unwrap();
         let ctx = ProcessContext::new(mode, &TransportSnapshot::UNKNOWN, events);
         let [left, right] = &mut audio;
         runtime
@@ -136,12 +130,7 @@ where
         let frames = requested.min(u32::try_from(LENGTH - start).unwrap());
         let end = start + frames as usize;
         let probe = HeapProbe::start();
-        let mut events = [ParameterEvent::set(0, mix, ParameterEventValue::Float(0.)); 2];
-        let mut count = 0;
-        for event in Ramp::Plain(mix).project(start, 0..frames, START..=END, level) {
-            events[count] = event;
-            count += 1;
-        }
+        let events = Ramp::Plain(mix).project(start, 0..frames, START..=END, level);
         let [left, right] = &mut rendered;
         let mut views = [(0, left), (1, right)].map(|(channel, lane)| {
             ChannelBuffer::separate(
@@ -154,7 +143,11 @@ where
             .unwrap()
         });
         runtime
-            .process(frames, super::context(frames, &events[..count]), &mut views)
+            .process(
+                frames,
+                super::context(frames, events.as_slice()),
+                &mut views,
+            )
             .unwrap();
         probe.assert_empty();
         start = end;
@@ -217,13 +210,8 @@ fn playback(
         let end = (start + size).min(LENGTH);
         let frames = u32::try_from(end - start).unwrap();
         let probe = HeapProbe::start();
-        let mut points = [ParameterEvent::set(0, mix, ParameterEventValue::Float(0.)); 2];
-        let mut count = 0;
-        for point in Ramp::Plain(mix).project(start, 0..frames, START..=END, level) {
-            points[count] = point;
-            count += 1;
-        }
-        let events = ParameterEvents::new(&points[..count], frames, 2).unwrap();
+        let points = Ramp::Plain(mix).project(start, 0..frames, START..=END, level);
+        let events = ParameterEvents::new(points.as_slice(), frames, 2).unwrap();
         let context =
             ProcessContext::new(ProcessMode::Realtime, &TransportSnapshot::UNKNOWN, events);
         runtime

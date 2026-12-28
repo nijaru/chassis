@@ -1,8 +1,8 @@
 //! Render a selection by replaying the source on the same zero-latency, tail-free insert.
 
 use super::{
-    Active, MAX_FRAMES, MIX, ParameterEvent, ParameterEventValue, ParameterEvents, ProcessContext,
-    ProcessMode, TransportSnapshot, prepared,
+    Active, MAX_FRAMES, MIX, ParameterEvents, ProcessContext, ProcessMode, TransportSnapshot,
+    prepared,
 };
 use chassis_runtime::{
     render::{Ramp, RenderPlan, RenderReport, RenderStatus},
@@ -50,15 +50,10 @@ fn run(
                 left[i] = f64::from(u8::try_from(frame % 31).unwrap() + 1) / 512.;
                 right[i] = if frame == RISE - 1 { -1. } else { -0.025 };
             }
-            let mut points = [ParameterEvent::set(0, mix, ParameterEventValue::Float(0.)); 2];
-            let mut count = 0;
-            for point in block.ramp(RISE..=RISE + 64, Ramp::Plain(mix), |frame| {
+            let points = block.ramp(RISE..=RISE + 64, Ramp::Plain(mix), |frame| {
                 f64::from(u32::try_from(frame - RISE).unwrap()) / 64.
-            }) {
-                points[count] = point;
-                count += 1;
-            }
-            let events = ParameterEvents::new(&points[..count], block.frames, 2).unwrap();
+            });
+            let events = ParameterEvents::new(points.as_slice(), block.frames, 2).unwrap();
             let context =
                 ProcessContext::new(ProcessMode::Offline, &TransportSnapshot::UNKNOWN, events);
             let n = block.frames as usize;
