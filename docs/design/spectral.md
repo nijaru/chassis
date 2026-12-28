@@ -12,6 +12,14 @@ Choose a power-of-two length `N` from 2 through 65,536 and let `H = N/2`. Frame 
 
 `push` accepts arbitrary partitions. Call `finish` with the same visitor or edit to include a partial hop and the final overlap. It then resets the plan. `reset` alone abandons pending work. A zero-padded selection is not a preview of a larger transform: cropping the latter requires the same frame grid and surrounding signal.
 
+## Visitor capacity
+
+Use [`Analyzer::visits(samples)` or `ChannelAnalyzer::visits(channel, samples)`](../../crates/chassis-dsp/src/spectral.rs) before handing input to a bounded destination. The returned `VisitCounts` has two fields: `push` counts windows completed by that many additional samples, and `finish` counts windows delivered if the caller immediately finishes afterward. Pass zero to check the current ending. These are visitor calls, not synthesized sample counts.
+
+A partial hop needs two final visits, an exact nonempty ending needs one, and an empty stream needs none. The query uses the selected history in constant work and storage. It runs no FFT and changes no state. It returns `None` if the combined count cannot fit `usize` or the stream clock cannot advance through the final window. Counts assume every visit succeeds and no intervening change to the stream.
+
+If one record per visit will not fit, split the input or free space before processing. [Retrying the query](validation.md#spectral-visitor-capacity) needs no replay. A visitor that actually returns an error ends the stream as described below.
+
 ## Fallible analysis
 
 Use [`Analyzer::try_push(input, visit)` and `try_finish(visit)`](../../crates/chassis-dsp/src/spectral.rs) when the visitor returns `Result<(), E>`. For `ChannelAnalyzer`, pass the channel index first. For example, a feature writer can reject the first frame that does not fit its destination instead of computing the rest of the block. The ordinary `push` and `finish` calls use the same framing with an infallible visitor.

@@ -68,6 +68,12 @@ At `7932723` on macOS arm64 with Rust 1.98.0, `cargo test --release --locked -p 
 
 Workspace tests passed (551 default, 575 all features), as did formatting and warning-denied workspace Clippy on 1.98.0 and stable. These checks qualify timing only, not resampling or synchronization.
 
+## Spectral visitor capacity
+
+At `c2ac61e` on macOS arm64 with Rust 1.98.0, [spectral tests](../../crates/chassis-dsp/tests/spectral.rs) buffered three samples of an eight-point transform. Six more samples required two input visits and two final visits. The caller declined a three-slot destination without writing, retried only the six proposed samples with four slots and recovered the full nine-sample energy of 285 within 1e−12. Counts agreed with actual visits through empty, exact and partial endings. Checks covered channel isolation, reset, visitor errors and both count and remaining clock limits. Heap probes saw no allocation or release in the measured paths.
+
+The [benchmark preflight](../../crates/chassis-dsp/benches/spectral.rs) compares predicted visits with actual deliveries while retaining its independent full-stream count and bin comparisons. Both `spectral` and `spectral-simd` passed eight preflights, 15 release spectral tests, three example tests and six spectral doctests each. Workspace tests passed (567 default, 603 all features), along with warning-denied DSP rustdoc, cargo-deny, cargo-machete and the isolated default-feature consumers. Formatting and warning-denied all-target all-feature Clippy passed on 1.98.0 and 1.101.0. No throughput or deadline claim.
+
 ## Spectral preview planning
 
 At `2194bbe` on macOS arm64 with Rust 1.98.0, the [preview example](../../crates/chassis-dsp/examples/spectral_preview.rs) matched full-render crops for all 6,940 intervals across source lengths 1, 31, 32, 33 and 101. The 87-sample selection [391,478) used [352,512), first frame 11 and local crop [39,126). Shifting by one million hops kept the read length and crop unchanged. Restarting the frame count, removing either neighboring transient or processing the isolated selection changed the result.

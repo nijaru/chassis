@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — spectral visitor capacity
+## Active milestone — spectral reconstruction into caller storage
 
-A [fallible visitor](design/spectral.md#fallible-analysis) can stop analysis but loses that stream’s history. [Next task](next-runtime-slice.md): let a bounded feature writer check the number of visits before accepting input, including partial hops and finalization.
+The [preview renderer](../crates/chassis-dsp/examples/spectral_preview.rs) appends hops to a vector. The [fallible output example](../crates/chassis-dsp/src/spectral.rs) discovers insufficient space after writes. [Next task](next-runtime-slice.md): offer direct slice delivery that rejects short buffers before edits or history changes.
+
+## Completed — spectral visitor capacity
+
+[Analyzer visit counts](design/spectral.md#visitor-capacity) let a bounded feature writer check capacity before consuming input. [Retry checks](design/validation.md#spectral-visitor-capacity) preserve partial hops without replay.
 
 ## Completed — bounded spectral previews
 
