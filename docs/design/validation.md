@@ -466,6 +466,16 @@ The [export loop](composition.md#metered-stereo-export) uses two eight-frame ste
 
 At `97af2a3` the default and all-feature workspace suites passed (533/557), as did 65 release render, compensation and realtime allocation tests and 16 release meter tests. After refining the cancellation check, the release example passed with default and all features; formatting and warning-denied workspace Clippy passed on 1.98.0 and stable.
 
+### Streamed placed sources
+
+At `8c46aab` on macOS arm64, Rust 1.98.0, reran the [metered export commands](#metered-stereo-export). The [two readers](../../crates/chassis-runtime/examples/support/pcm_inputs.rs) delivered at most three and eleven bytes per read, splitting both samples and frames. All 16 schedule/selection pairs still matched the separately rendered resident reference in bytes, counts and channel readings. Cutoff, drain cancellation, short writes and failed flushes retained their previous behavior.
+
+- Cancellation at input frame three consumed two frames from A and none from B. In separate runs B ended three bytes short or returned `InvalidData` there. Both readers had advanced into the second block. The export propagated `UnexpectedEof` or `InvalidData`, left exactly the first two presentation frames in the sink and returned no summary. Fresh attempts passed.
+- A generated run repeated each pattern 4,096 times at 16-frame intervals, with read caps of 17 and 29 bytes. It consumed 65,530 timeline frames, drained six and trimmed three. A checking writer matched all 1,048,528 bytes (65,533 stereo frames) to the repeated short reference with silence between periods. Sample peaks matched one period, RMS matched summed period energy divided by the actual frame count then square-rooted within 1e−12, and completed inter-sample peaks matched a 93-frame reference covering both edges and all interior 64-tap windows.
+- Each generated reader retained one 256-byte period. The [export](composition.md#metered-stereo-export) uses an eight-frame input staging buffer per read alongside fixed planar scratch, output staging and meter state. The heap probe saw no allocation or release during the render loop with these fixtures. This is a storage check, not a filesystem, decoder, throughput or realtime I/O qualification.
+
+On 1.98.0, focused release example, render, compensation and realtime allocation checks passed (60 default, 66 all features), as did workspace tests (533/557). Formatting and warning-denied workspace Clippy passed on 1.98.0 and stable.
+
 ### Delayed mixed path
 
 At `3cd59eb`, macOS arm64, Rust 1.98.0, reran the [mixed example commands](#mixed-stereo-path) with `--test compensation` added to the regression command. Six example tests and 81 focused regressions passed. All-feature release DSP/runtime tests (365), all-feature workspace tests (550), formatting and warning-denied runtime Clippy passed; formatting and Clippy also passed on stable.

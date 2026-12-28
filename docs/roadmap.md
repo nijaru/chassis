@@ -2,9 +2,9 @@
 
 Chassis should be useful for signal processing without a plug-in, component or engine. See the [architecture](architecture.md) for boundaries, the [workspace](../README.md#workspace) for available packages and [validation](design/validation.md) for measured results.
 
-## Active milestone — stream placed sources
+## Active milestone — bounded selection rendering
 
-The [metered export](design/validation.md#metered-stereo-export) writes a delayed mix with fixed scratch, but both clips are resident. [Next](next-runtime-slice.md), exercise bounded input from independently paced readers without confusing short reads with silence or a completed source.
+The [streamed export](design/validation.md#streamed-placed-sources) uses fixed input and output storage, but a short crop still processes the full project. [Next](next-runtime-slice.md), stop a selection render once its last presentation frame is available. Preserve earlier history and keep complete-project export semantics intact.
 
 ### Foundation review
 

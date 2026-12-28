@@ -1,10 +1,10 @@
-# Current task — stream placed PCM sources into a metered export
+# Current task — stop after a requested presentation range
 
-[Milestone](roadmap.md#active-milestone--stream-placed-sources) · [Source timing](design/composition.md#independent-source-tails) · [Export evidence](design/validation.md#metered-stereo-export)
+[Milestone](roadmap.md#active-milestone--bounded-selection-rendering) · [Block delivery](design/composition.md#block-delivery) · [Streamed sources](design/validation.md#streamed-placed-sources)
 
-Replace the export example's assumption that every input sample is resident. Keep declared clip lengths, placement, a common sample rate and finite effects. This is offline work: no background worker, live device, codec or new SDK I/O interface.
+The metered export can crop its output but still reads and processes the full source. Demonstrate a distinct selection-only operation for these fixed-latency paths. Preserve the existing complete-project export and its failure rules.
 
-1. Feed two independently chunked stereo PCM readers through fixed scratch. Read only each clip's intersection with the current input interval. Silence outside a clip or during drain must not consume input. A short read within a sample or frame does not imply silence.
-2. Verify audio, counts and meters against the resident reference across uneven reads and render schedules. Include a generated long stream with bounded source and destination storage. Check heap activity separately from I/O behavior.
-3. Reject premature EOF and explicit read failures without publishing a completed summary. Check retained output prefixes and fresh replay. Preserve cancellation, cutoff, short-write and flush failure coverage.
-4. Record which placement or buffering rules recur before proposing shared helpers. Leave sample-rate conversion and unknown-length sources for separate decisions.
+1. Replay from the common origin for history, then stop at the exact processing boundary needed for the requested presentation end. Keep input, trim and drain counts distinct. Do not read later blocks just to fill a partition. Handle empty ranges and requests beyond the known presentation end explicitly.
+2. Compare bytes and per-channel measurements with crops of the full reference. Test early selections, overlap and tail-only ranges under uneven schedules. Use reader positions and an injected failure just past the required input to prove that a short selection avoids unrelated work.
+3. Require every requested frame and a successful flush before publishing a selection. Preserve cancellation, read errors, sink failures and bounded storage. A completed selection must not masquerade as a completed full drain.
+4. Start with caller-owned scheduling. Record any duplicated timing logic or missing driver capability before proposing an SDK contract change. Leave random access, checkpointing, codecs and changing latency outside this step.

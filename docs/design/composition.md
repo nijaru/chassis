@@ -122,11 +122,13 @@ For these **fixed** finite paths, add each aligned tail (including latency) to t
 
 ### Metered stereo export
 
+The [offline export](../../crates/chassis-runtime/examples/support/source_tails.rs) borrows two sequential readers at their clip origins. Both clips have declared lengths on the same frame clock. For each reader, intersect its placed interval with `block.input`, read exactly that many interleaved little-endian f64 stereo frames and place them at the overlap's offset in a zeroed planar block. Empty intersections, including drain, consume no bytes. A short read can split a sample; premature EOF is an error, not silence. Both inputs are read before processing either path. An error may already have advanced both readers, so retry from fresh readers and processors, not from the failed block.
+
 The caller selects frames in presentation coordinates. Pair `block.output` with the valid scratch indices `block.skip..block.frames`. Sum both channels once per selected frame and use those same values for the per-channel meters and interleaved little-endian f64 bytes. Trimming, silence used to drain the effects and padding used to finish the [inter-sample estimate](measurement.md#inter-sample-peak-estimate) have different meanings. Meter only selected output, including selected tails. Finish the estimator once at the selection boundary, so readings describe the exported signal with zero edges, not its surrounding context.
 
 `RenderReport::written` counts the full presentation prefix, not the selected frames or accepted bytes. Only publish readings after `Complete` and a successful sink flush. A write failure may leave part of a frame; a flush failure may leave every byte. The caller owns staging, disposal and retry. A successful flush alone does not imply atomic replacement or durable storage.
 
-Keep this offline policy local. The driver already supplies valid spans, latency trim and completion status; the caller chooses the crop, encoding and destination. The bounded scratch and heap checks do not make arbitrary `Write` implementations safe for a realtime callback.
+Keep this offline policy local. The driver already supplies valid spans, latency trim and completion status; the caller chooses the crop, encoding and destination. The [bounded reader and writer checks](validation.md#streamed-placed-sources) do not make arbitrary I/O safe for a realtime callback. Selection currently filters the output only: the entire input and finite drain still run.
 
 ### Stateful preview checkpoints
 
