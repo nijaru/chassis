@@ -456,6 +456,14 @@ All 10 dynamics and 11 insert tests passed, along with 359 release DSP/runtime t
 
 The [setter](dynamics.md#threshold-changes) is additive. No constructor, fixed-setting arithmetic, component parameter, serialized state or deployment identity changed. Heap probes covered valid and rejected edits with processing. The preflights check correctness, not timing.
 
+### Compressor gain reduction
+
+At `a5a64aa` on macOS arm64, all 11 [release dynamics tests](../../crates/chassis-dsp/tests/dynamics.rs) passed on Rust 1.98.0. A right-only unit peak at −20 dBFS threshold, 2:1 ratio and zero attack produced 10 dB reduction. After 240 silent frames at 48 kHz with 10 ms release, the reading matched `10 × exp(−0.5)` within 10⁻¹¹ dB. Repeated reads between 17-frame chunks preserved sample bits and final reduction against an uninterrupted clone. The thread-local heap probe recorded no allocations or frees during the measured reads, processing and reset.
+
+All three [isolated consumers](#isolated-core-consumers) passed. The DSP-only example matched 721 stereo frames bitwise against frame processing. Its 4.127663 dB reading agreed with the nonzero output/input ratio and the analytical release curve. Another 5 ms of silence reduced it to 2.503554 dB.
+
+Workspace tests passed (552 default, 576 all features), as did formatting and warning-denied all-target, all-feature Clippy on Rust 1.98.0 and 1.101.0, cargo-deny and cargo-machete. The accessor reads the existing scalar; no processing arithmetic or storage changed. No timing or host qualification was run.
+
 ### Mixed stereo path
 
 At `ab2001b`, macOS arm64, Rust 1.98.0:

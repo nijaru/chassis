@@ -1,12 +1,12 @@
-# Current task — read compressor gain reduction through silence
+# Current task — CLAP terminal failure recovery
 
-[Milestone](roadmap.md#active-milestone--observable-dynamics) · [Detector contract](design/dynamics.md) · [Existing consumer](../crates/chassis-dsp/examples/linked_compressor.rs)
+[Milestone](roadmap.md#active-milestone--clap-failure-recovery) · [Failure rules](design/runtime.md#failure-rules) · [Pinned adapter audit](research/clack-pinned-adapter-audit.md)
 
-A meter should be able to report the linked compressor’s current reduction without dividing output by input, feeding a probe sample or duplicating the detector. This is an observation of one DSP instance, not an audio-thread publication protocol.
+An invalid input block can be corrected. Once processor history may be damaged, only deactivation and fresh activation can restore processing. Decide how the [adapter](../crates/chassis-clap/src/lib.rs) should communicate that distinction, including when reset has no return status.
 
-1. Add a read-only `Compressor::gain_reduction_db(&self) -> f64` in `chassis-dsp`. Return the existing nonnegative smoothed reduction in dB, not the target, a linear multiplier, a block maximum or the level after mixing. Use the stored value directly. Do not change processing arithmetic, storage, dependencies or the fixed ratio and time constants.
-2. Specify the observation point: zero at construction and reset, the state after the most recent complete frame otherwise. Empty blocks, reads and accepted or rejected threshold edits do not advance history. Clones start with the same reading and evolve independently. The existing finite-input contract applies.
-3. Extend the [dynamics tests](../crates/chassis-dsp/tests/dynamics.rs). Check attack and linked release analytically, including a right-only peak followed by actual stereo silence. At 48 kHz, 10 dB initial reduction and 10 ms release, expect `10 × exp(−0.5)` dB after 240 silent frames. Check unity ratio, edit boundaries, reset, partitions and repeated reads. Compare sample bits with an unobserved clone and include reads in the heap probe.
-4. Update the existing DSP-only consumer to read the value directly. Retain an independent output-based check on nonzero audio and the analytical reference. Document units and timing in Rustdoc and `docs/design/dynamics.md`. Run release dynamics tests, the committed external consumer check and workspace gates. Record evidence and advance the task.
+1. Trace pre-DSP rejection, returned processor errors, contained process panics and reset or tail panics in both precision wrappers. Check where the adapter can safely observe failure. Distinguish publication faults and ordinary latency or state restart requests.
+2. Choose and document when to request reactivation and when to stay failed without a request. Account for ignored or deferred requests and a processor that fails again after each activation. Do not call the host during unwinding or treat a request as recovery.
+3. Extend the [panic](../crates/chassis-clap/tests/host_panic_containment.rs) and [restart](../crates/chassis-clap/tests/host_restart.rs) checks with a counting host. Verify corrected input succeeds after rejection, terminal failure prevents further DSP entry, repeated calls do not flood requests and teardown reclaims the processor off audio before a fresh activation succeeds.
+4. Verify deterministic error paths separately for heap activity and logging. Keep the audited Clack pin. Run affected runtime and adapter tests and workspace checks; follow the packaged conformance workflow for adapter changes. Record evidence separately from live-host support.
 
-No new example, telemetry channel, plug-in parameter, GUI, smoothing policy or resampler is needed. Do not expose mutable detector state.
+Keep host policy out of the runtime. Do not change DSP history semantics to make retry appear safe.

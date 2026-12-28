@@ -18,6 +18,12 @@ Silence targets zero. The knee is hard. A 4:1 ratio leaves 3 dB above threshold 
 
 [JUCE's compressor](https://docs.juce.com/master/classjuce_1_1dsp_1_1Compressor.html) exposes the same four controls. [FFmpeg's acompressor](https://ffmpeg.org/ffmpeg-filters.html#acompressor) also offers RMS detection and average linking. Here peak detection, maximum linking and dB smoothing are fixed; equal knob settings do not imply matching other processors. The implementation uses no external code or dependency.
 
+## Gain reduction
+
+`gain_reduction_db()` reads the nonnegative smoothed reduction used for the most recent mono sample or linked stereo frame. After a block this is the last frame’s value, not a maximum. It starts at zero, stays zero at 1:1 and returns to zero on reset. Reading copies one scalar without advancing history. Empty blocks and threshold edits leave it unchanged. Clones initially agree and then evolve independently.
+
+The reading describes the compressor before any wet/dry mix. It follows release through processed silence even though both output samples are zero. The [standalone example](../../crates/chassis-dsp/examples/linked_compressor.rs) checks the reading against nonzero audio, then follows it through silence.
+
 ## Threshold changes
 
 Call `set_threshold_db(db)` immediately before the affected mono sample or linked stereo frame. For a block, split the slices at the edit and process the two parts with the same instance. The setter checks the same inclusive −120 to +24 dBFS range as construction, then writes one scalar. Invalid or non-finite edits return `CompressorError::Threshold` without changing settings or history. The last accepted edit before processing wins. Rate, ratio and time constants remain fixed.
