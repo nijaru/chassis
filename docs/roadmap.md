@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — spectral reconstruction into caller storage
+## Active milestone — inspect a prepared EQ band
 
-The [preview renderer](../crates/chassis-dsp/examples/spectral_preview.rs) appends hops to a vector. The [fallible output example](../crates/chassis-dsp/src/spectral.rs) discovers insufficient space after writes. [Next task](next-runtime-slice.md): offer direct slice delivery that rejects short buffers before edits or history changes.
+The [EQ response checks](../crates/chassis-dsp/tests/eq.rs) process a long impulse to estimate gain and phase. [Next task](next-runtime-slice.md): let callers inspect the fixed band’s response without rendering audio or disturbing channel history.
+
+## Completed — spectral reconstruction into caller storage
+
+[Slice output](design/spectral.md#slice-output) rejects short destinations before editing or advancing history. [Corrected retries](design/validation.md#spectral-slice-output) matched callback synthesis.
 
 ## Completed — spectral visitor capacity
 

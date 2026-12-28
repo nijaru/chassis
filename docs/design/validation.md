@@ -68,6 +68,12 @@ At `7932723` on macOS arm64 with Rust 1.98.0, `cargo test --release --locked -p 
 
 Workspace tests passed (551 default, 575 all features), as did formatting and warning-denied workspace Clippy on 1.98.0 and stable. These checks qualify timing only, not resampling or synchronization.
 
+## Spectral slice output
+
+At `a0a3ea5` on macOS arm64 with Rust 1.98.0, [slice tests](../../crates/chassis-dsp/tests/spectral.rs) compared each push and finish with uninterrupted callback synthesis at FFT sizes 2, 8 and 32. For every nonempty output, one fewer slot rejected the call before any edit or write. Corrected retries matched window timings and sample bits, and unused capacity retained its sentinel. Tests covered empty calls, partial hops, repeated finish, reset and switching from callback to slice delivery. Thread-local probes saw no heap activity during measured calls. A [clock boundary test](../../crates/chassis-dsp/src/spectral.rs) checked admission through the last padded window. The [preview example](../../crates/chassis-dsp/examples/spectral_preview.rs) retained its full-render crop comparisons.
+
+Both `spectral` and `spectral-simd` passed two library tests, 17 spectral integration tests, three example tests and seven spectral doctests in release, plus eight benchmark correctness preflights each. Workspace tests passed (567 default, 607 all features), as did warning-denied DSP rustdoc, cargo-deny, cargo-machete and three isolated default-feature consumers. Formatting and warning-denied all-target all-feature Clippy passed on 1.98.0 and 1.101.0. No timing or callback deadline claim.
+
 ## Spectral visitor capacity
 
 At `c2ac61e` on macOS arm64 with Rust 1.98.0, [spectral tests](../../crates/chassis-dsp/tests/spectral.rs) buffered three samples of an eight-point transform. Six more samples required two input visits and two final visits. The caller declined a three-slot destination without writing, retried only the six proposed samples with four slots and recovered the full nine-sample energy of 285 within 1e−12. Counts agreed with actual visits through empty, exact and partial endings. Checks covered channel isolation, reset, visitor errors and both count and remaining clock limits. Heap probes saw no allocation or release in the measured paths.

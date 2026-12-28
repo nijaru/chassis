@@ -28,6 +28,14 @@ The first error stops analysis immediately and returns the visitor’s error. Th
 
 For a live display that may skip updates, keep consuming audio and replace stale measurements as in [audio_visual](../../crates/chassis-dsp/examples/audio_visual.rs). Returning an error abandons the stream, not just one update.
 
+## Slice output
+
+Use [`Transform::push_into(input, edit, output)` and `finish_into(edit, output)`](../../crates/chassis-dsp/src/spectral.rs) for a known-size destination. Both return the number of mono samples written to the start of the slice and leave any suffix untouched. The [preview renderer](../../crates/chassis-dsp/examples/spectral_preview.rs) advances through one output buffer by those counts and keeps the crop in the same allocation.
+
+Each new window completes the preceding hop. The first window of a fresh stream writes nothing. Later windows write a full hop during input, so a small input that completes a pending hop can produce more samples than it supplies. Finishing writes the previous unreturned hop and any partial input, then resets. A stream of nine samples at FFT size eight writes four samples during input and five at finish.
+
+Both methods check the stream clock through finalization and the space needed for this call before any edits, writes or history changes. `OutputError::InsufficientSpace { required }` reports the full count for this call. Supply enough room and [retry the same call](validation.md#spectral-slice-output). `PositionOverflow` indicates a frame count or clock limit, not a storage shortage. Neither guarantee covers an edit panic or a callback sink that fails after processing begins.
+
 ## Fallible output
 
 Use `Transform::try_push(input, edit, output)` and `try_finish(edit, output)` when the sink returns `Result<(), E>`. The edit remains infallible. Successful delivery has the same timing, hop sizes and samples as `push` and `finish`. Both interfaces use the same history and synthesis path.
@@ -38,7 +46,7 @@ Input history has advanced before delivery. An edit may have mutated external st
 
 ## Window positions
 
-`Spectrum::timing()` and the first argument to each `Transform` edit expose the same `WindowTiming`. Use `WindowTiming::frame_index()` for the zero-based frame number on this stream’s grid, including the final padded frame. Do not count visitor calls. Each channel starts its own sample origin at zero after construction, reset or finish. The center advances by `H`; the signed logical window includes padding. The half-open input range excludes padding and may end before the final center. If `requires_finish()` is true, reaching that range's end alone is insufficient: the caller must signal EOF. A stream must fit the next hop position in `u64`; overflow panics rather than wrapping.
+`Spectrum::timing()` and the first argument to each `Transform` edit expose the same `WindowTiming`. Use `WindowTiming::frame_index()` for the zero-based frame number on this stream’s grid, including the final padded frame. Do not count visitor calls. Each channel starts its own sample origin at zero after construction, reset or finish. The center advances by `H`; the signed logical window includes padding. The half-open input range excludes padding and may end before the final center. If `requires_finish()` is true, reaching that range's end alone is insufficient: the caller must signal EOF. A stream must fit the next hop position in `u64`. The slice methods check this before processing; unchecked callback delivery panics on clock overflow rather than wrapping.
 
 See [media execution](media-execution.md) for how a presentation uses completed measurements without looking ahead.
 
