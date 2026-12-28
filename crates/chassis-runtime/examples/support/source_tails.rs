@@ -1,33 +1,49 @@
 //! Export a latency-trimmed stereo mix as interleaved little-endian f64 PCM.
 
-#[path = "pcm_inputs.rs"]
-mod inputs;
+#[cfg(test)]
+#[path = "export_checks.rs"]
+mod checks;
 
-use super::{
-    Delay, MAX, ProcessMode, RenderPlan, RenderStatus, StereoCompensation, TailLength, activate,
-    context,
-};
-use chassis_dsp::dynamics::Compressor;
-use chassis_dsp::meter::{
-    PeakMeter, RmsMeter, TruePeakMeter, estimated_true_peak, rms, sample_peak,
+use super::stereo::{Delay, DelayProcessor, context};
+use chassis_dsp::{
+    dynamics::Compressor,
+    meter::{PeakMeter, RmsMeter, TruePeakMeter},
 };
 use chassis_runtime::{
+    audio::DEFAULT_EFFECT_CONFIGURATION,
     automation::{ParameterEvent, ParameterEventValue},
+    composition::StereoCompensation,
     parameters::{ParameterIndex, ParameterValue},
-    render::{RenderBlock, RenderReport},
-    runtime::InstanceRuntime,
+    process::{ProcessConfig, ProcessMode},
+    render::{RenderBlock, RenderPlan, RenderReport, RenderStatus},
+    runtime::{BoundComponent, InstanceRuntime, TailLength},
 };
 use std::{
     io::{self, Read, Seek, SeekFrom, Write},
+    num::NonZeroU32,
     ops::Range,
 };
 
+pub(super) const MAX: usize = 8;
+
+pub(super) fn activate(delay: Delay) -> InstanceRuntime<DelayProcessor> {
+    let effect = BoundComponent::new(delay).unwrap();
+    let mut instance = effect.instantiate();
+    // The export admits at most one effective gain step per input frame.
+    let frames = NonZeroU32::new(u32::try_from(MAX).unwrap()).unwrap();
+    let config = ProcessConfig::new(48_000.0, None, frames, frames.get()).unwrap();
+    instance
+        .activate(&effect, config, DEFAULT_EFFECT_CONFIGURATION)
+        .unwrap();
+    instance
+}
+
 // Prepare once, outside rendering. Only the final plain set at a frame can
 // affect this gain. Never discard a malformed edit by coalescing it first.
-struct GainSteps(Vec<(usize, f64)>);
+pub(super) struct GainSteps(Vec<(usize, f64)>);
 
 impl GainSteps {
-    fn prepare(steps: &[(usize, f64)]) -> Result<Self, Failure> {
+    pub(super) fn prepare(steps: &[(usize, f64)]) -> Result<Self, Failure> {
         let mut ordered = Vec::with_capacity(steps.len());
         for &(frame, value) in steps {
             if !(0.0..=1.0).contains(&value) {
@@ -49,7 +65,7 @@ impl GainSteps {
 
     fn resume(
         &self,
-        instance: &mut InstanceRuntime<super::DelayProcessor>,
+        instance: &mut InstanceRuntime<DelayProcessor>,
         origin: usize,
     ) -> GainCursor<'_> {
         let split = self.0.partition_point(|&(frame, _)| frame < origin);
@@ -92,41 +108,16 @@ impl GainCursor<'_> {
     }
 }
 
-// Output alone cannot distinguish an offset-zero step from a restored value,
-// or expose an edit mistakenly consumed during silent drain.
-#[test]
-fn only_input_consumes_gain_steps() {
-    let mut instance = activate(A.effect());
-    let steps = GainSteps::prepare(&[(1, 0.25), (4, 0.5), (4, 0.75), (5, 0.0)]).unwrap();
-    let mut cursor = steps.resume(&mut instance, 4);
-    let mut block = RenderBlock {
-        input: 4..4,
-        frames: 0,
-        skip: 0,
-        output: 0..0,
-    };
-    assert_eq!(cursor.events(&block), []);
-    block.input = 4..5;
-    block.frames = 1;
-    block.skip = 1;
-    let expected = ParameterEvent::set(0, cursor.index, ParameterEventValue::Float(0.75));
-    assert_eq!(cursor.events(&block), &[expected]);
-    block.input = 5..5;
-    assert_eq!(cursor.events(&block), []);
-    assert_eq!(cursor.pending.len(), 1);
-    instance.deactivate().unwrap();
-}
-
-struct Clip {
-    gain: GainSteps,
+pub(super) struct Clip {
+    pub(super) gain: GainSteps,
     start: usize,
     frames: usize,
     latency: usize,
     echo_after: usize,
 }
 
-const A_AUDIO: [[f64; 2]; 5] = [[2., 0.], [0., 0.], [0., 0.], [0., 1.], [4., 1.]];
-const B_AUDIO: [[f64; 2]; 7] = [
+pub(super) const A_AUDIO: [[f64; 2]; 5] = [[2., 0.], [0., 0.], [0., 0.], [0., 1.], [4., 1.]];
+pub(super) const B_AUDIO: [[f64; 2]; 7] = [
     [8., 0.],
     [0., -1.],
     [0., -1.],
@@ -135,32 +126,26 @@ const B_AUDIO: [[f64; 2]; 7] = [
     [16., 0.],
     [32., 0.],
 ];
-const A: Clip = Clip {
+pub(super) const A: Clip = Clip {
     gain: GainSteps(Vec::new()),
     start: 1,
     frames: A_AUDIO.len(),
     latency: 1,
     echo_after: 7,
 };
-const B: Clip = Clip {
+pub(super) const B: Clip = Clip {
     gain: GainSteps(Vec::new()),
     start: 3,
     frames: B_AUDIO.len(),
     latency: 3,
     echo_after: 2,
 };
-// Left: direct A: 1,5; echo A: 8,12. Direct B: 3,8,9; echo B: 5,10,11.
-// Right: B cancels A's direct pair. The last two echoes crest between samples.
-const EXPECTED: [[f64; 13]; 2] = [
-    [0., 2., 0., 8., 0., 8., 0., 0., 17., 32., 8., 16., 2.],
-    [0., 0., 0., 0., 0., 0., 0., 0., 0.25, 0.25, 0., 0.5, 0.5],
-];
 
 impl Clip {
     fn effect(&self) -> Delay {
         Delay {
-            latency: self.latency,
             echo_after: self.echo_after,
+            ..Delay::pure(self.latency)
         }
     }
 
@@ -203,51 +188,11 @@ fn finite(tail: TailLength) -> usize {
     usize::try_from(n).unwrap()
 }
 
-// Reference: render one insert at a time, trimming its own delay before placement.
-fn isolated(clip: &Clip, samples: &[[f64; 2]]) -> [Vec<f64>; 2] {
-    let mut instance = activate(clip.effect());
-    let plan = RenderPlan {
-        source: clip.start..clip.end(),
-        max_frames: instance.active_config().unwrap().process().max_frames(),
-        latency: instance.active_latency().unwrap(),
-        trim_latency: true,
-        tail_limit: finite(instance.active_tail().unwrap()),
-    };
-    let mut output = [Vec::new(), Vec::new()];
-    let report = plan
-        .run(
-            &[2, 3, 1],
-            || false,
-            |block| {
-                let mut audio = [[0.; MAX]; 2];
-                for (i, frame) in block.input.clone().enumerate() {
-                    [audio[0][i], audio[1][i]] = samples[frame - clip.start];
-                }
-                let n = block.frames as usize;
-                instance
-                    .process_stereo_in_place(
-                        context(ProcessMode::Offline, block.frames, &[]),
-                        &mut audio.each_mut().map(|c| &mut c[..n]),
-                    )
-                    .unwrap();
-                for (out, lane) in output.iter_mut().zip(audio) {
-                    out.extend_from_slice(&lane[block.skip..n]);
-                }
-                Ok::<_, ()>(instance.active_tail().unwrap())
-            },
-        )
-        .unwrap();
-    instance.deactivate().unwrap();
-    assert_eq!(report.status, RenderStatus::Complete);
-    assert_eq!(output[0].len(), samples.len() + clip.echo_after);
-    output
-}
-
 #[derive(Debug, PartialEq)]
-struct Reading {
-    peak: f64,
-    rms: f64,
-    true_peak: f64,
+pub(super) struct Reading {
+    pub(super) peak: f64,
+    pub(super) rms: f64,
+    pub(super) true_peak: f64,
 }
 
 #[derive(Default)]
@@ -274,7 +219,7 @@ impl Channel {
 }
 
 #[derive(Debug)]
-enum Failure {
+pub(super) enum Failure {
     InvalidGain,
     InvalidCheckpoint,
     InvalidSelection,
@@ -285,8 +230,20 @@ enum Failure {
     Processing,
 }
 
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Incomplete(report) => write!(f, "render stopped: {report:?}"),
+            Self::Input(error) => write!(f, "reading PCM: {error}"),
+            Self::Output(error) => write!(f, "writing PCM: {error}"),
+            Self::Flush(error) => write!(f, "flushing PCM: {error}"),
+            other => write!(f, "{other:?}"),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
-enum Scope {
+pub(super) enum Scope {
     Project { tail_limit: usize },
     Selection,
 }
@@ -348,27 +305,27 @@ impl Scope {
 }
 
 #[derive(Debug, PartialEq)]
-enum Completion {
+pub(super) enum Completion {
     Project(RenderReport),
     Selection { consumed: usize, drained: usize },
 }
 
 #[derive(Debug)]
-struct Summary {
-    checkpoint: Option<Checkpoint>,
-    completion: Completion,
-    frames: usize,
-    channels: [Reading; 2],
+pub(super) struct Summary {
+    pub(super) checkpoint: Option<Checkpoint>,
+    pub(super) completion: Completion,
+    pub(super) frames: usize,
+    pub(super) channels: [Reading; 2],
 }
 
 #[derive(Clone, Debug)]
-struct Checkpoint {
-    next: usize,
-    state: Compressor,
+pub(super) struct Checkpoint {
+    pub(super) next: usize,
+    pub(super) state: Compressor,
 }
 
 // Only path A has an optional insert, upstream of its gain and delay.
-enum Replay {
+pub(super) enum Replay {
     Echoes(usize),
     Compressed(Checkpoint),
     Capture { initial: Compressor, next: usize },
@@ -439,17 +396,7 @@ impl Checkpoint {
     }
 }
 
-fn seek_selection<R: Read + Seek>(
-    sources: [(&Clip, &mut R); 2],
-    sink: &mut impl Write,
-    partitions: &[u32],
-    selection: Range<usize>,
-    cancel: impl FnMut() -> bool,
-) -> Result<Summary, Failure> {
-    seek_with(Replay::Echoes, sources, sink, partitions, selection, cancel)
-}
-
-fn seek_with<R: Read + Seek>(
+pub(super) fn seek_with<R: Read + Seek>(
     prepare: impl FnOnce(usize) -> Replay,
     [(first, a), (second, b)]: [(&Clip, &mut R); 2],
     sink: &mut impl Write,
@@ -484,30 +431,8 @@ fn seek_with<R: Read + Seek>(
     )
 }
 
-fn export(
-    sources: [(&Clip, &mut dyn Read); 2],
-    sink: &mut impl Write,
-    partitions: &[u32],
-    selection: Range<usize>,
-    scope: Scope,
-    cancel: impl FnMut() -> bool,
-) -> Result<Summary, Failure> {
-    if matches!(scope, Scope::Selection) {
-        validate_selection(sources[0].0, sources[1].0, &selection)?;
-    }
-    render_from(
-        Replay::Echoes(0),
-        sources,
-        sink,
-        partitions,
-        selection,
-        scope,
-        cancel,
-    )
-}
-
 // The caller owns the destination, including any partial frame on failure.
-fn render_from(
+pub(super) fn render_from(
     replay: Replay,
     [(first, reader_a), (second, reader_b)]: [(&Clip, &mut dyn Read); 2],
     sink: &mut impl Write,
@@ -607,187 +532,4 @@ fn render_from(
         frames,
         channels: meters.map(Channel::finish),
     })
-}
-
-struct RejectFlush<W>(W);
-impl<W: Write> Write for RejectFlush<W> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Err(io::ErrorKind::BrokenPipe.into())
-    }
-}
-
-fn check_failures(expected: &[u8]) {
-    let project = Scope::Project { tail_limit: 32 };
-    let mut bytes = [0xff; 13 * 16];
-    let mut sink = bytes.as_mut_slice();
-    let Err(Failure::Incomplete(short)) = inputs::fixture(
-        &mut sink,
-        &[],
-        0..13,
-        Scope::Project { tail_limit: 5 },
-        || false,
-    ) else {
-        panic!("expected a truncated drain");
-    };
-    assert_eq!(
-        (short.status, short.drained, short.written),
-        (RenderStatus::Cutoff, 5, 12)
-    );
-    assert_eq!(sink.len(), 16);
-    assert_eq!(&bytes[..12 * 16], &expected[..12 * 16]);
-
-    for (scope, end) in [(project, 13), (Scope::Selection, 12)] {
-        let mut calls = 0;
-        bytes.fill(0xff);
-        let mut sink = bytes.as_mut_slice();
-        let Err(Failure::Incomplete(cancelled)) =
-            inputs::fixture(&mut sink, &[8, 2, 2, 4], 3..end, scope, || {
-                calls += 1;
-                calls == 4
-            })
-        else {
-            panic!("expected cancellation during drain");
-        };
-        assert_eq!(
-            (cancelled.status, cancelled.drained, cancelled.written),
-            (RenderStatus::Cancelled, 2, 9)
-        );
-        // Nine presentation frames reached the driver; only six belong to this crop.
-        assert_eq!(sink.len(), 7 * 16);
-        assert_eq!(&bytes[..6 * 16], &expected[3 * 16..9 * 16]);
-
-        // A short destination accepts the left sample of the last frame, then fails.
-        bytes.fill(0xff);
-        let capacity = end * 16 - 8;
-        let mut sink = &mut bytes[..capacity];
-        let Err(Failure::Output(error)) = inputs::fixture(&mut sink, &[], 0..end, scope, || false)
-        else {
-            panic!("expected a short write");
-        };
-        assert_eq!(error.kind(), io::ErrorKind::WriteZero);
-        assert_eq!(sink.len(), 0);
-        assert_eq!(&bytes[..capacity], &expected[..capacity]);
-
-        bytes.fill(0xff);
-        let Err(Failure::Flush(error)) = inputs::fixture(
-            &mut RejectFlush(bytes.as_mut_slice()),
-            &[],
-            0..end,
-            scope,
-            || false,
-        ) else {
-            panic!("expected flush failure");
-        };
-        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
-        assert_eq!(&bytes[..end * 16], &expected[..end * 16]);
-    }
-
-    for range in [12..14, 14..14, 1..usize::MAX, Range { start: 5, end: 2 }] {
-        let mut sink = bytes.as_mut_slice();
-        assert!(matches!(
-            inputs::fixture(&mut sink, &[], range, Scope::Selection, || panic!(
-                "invalid range started processing"
-            )),
-            Err(Failure::InvalidSelection)
-        ));
-        assert_eq!(sink.len(), bytes.len());
-    }
-}
-
-#[allow(clippy::float_cmp, reason = "exact dyadic samples and silence")]
-pub(super) fn verify() {
-    let mut reference = [[0.; 13]; 2];
-    for (clip, audio) in [(&A, A_AUDIO.as_slice()), (&B, B_AUDIO.as_slice())] {
-        for (lane, samples) in reference.iter_mut().zip(isolated(clip, audio)) {
-            for (out, x) in lane[clip.start..].iter_mut().zip(samples) {
-                *out += x;
-            }
-        }
-    }
-    assert_eq!(reference, EXPECTED);
-
-    // No fractional crest is available yet after just 13 input frames.
-    let mut pending = TruePeakMeter::new();
-    pending.observe(&reference[1]);
-    assert_eq!(pending.peak(), 0.5);
-    let completed = pending.finish_and_reset();
-    assert!(completed > 0.6);
-
-    let pcm: Vec<_> = reference[0]
-        .iter()
-        .zip(reference[1])
-        .flat_map(|(&left, right)| [left, right])
-        .flat_map(f64::to_le_bytes)
-        .collect();
-    check_failures(&pcm);
-    inputs::verify(&pcm);
-
-    // Every retry starts with fresh activations, meters and destination.
-    for schedule in [
-        &[4, 5, 1, 2, 3, 1][..],
-        &[1; 16],
-        &[8, 8, 8],
-        &[0, 2, 0, 5, 3, 0, 6],
-    ] {
-        let check = |range: Range<usize>, scope| {
-            let mut bytes = [0xff; 13 * 16];
-            let mut sink = bytes.as_mut_slice();
-            let summary =
-                inputs::fixture(&mut sink, schedule, range.clone(), scope, || false).unwrap();
-            assert_eq!(summary.frames, range.len());
-            assert_eq!(sink.len(), (13 - range.len()) * 16);
-            if matches!(scope, Scope::Selection) {
-                inputs::check_seek(schedule, range.clone(), &summary, &bytes);
-            }
-            assert_eq!(
-                &bytes[..summary.frames * 16],
-                &pcm[range.start * 16..range.end * 16]
-            );
-            let readings = reference.each_ref().map(|lane| {
-                let selected = &lane[range.clone()];
-                Reading {
-                    peak: sample_peak(selected),
-                    rms: rms(selected),
-                    true_peak: estimated_true_peak(selected),
-                }
-            });
-            assert_eq!(summary.channels, readings);
-            summary.completion
-        };
-        for range in [0..13, 3..9, 10..13, 13..13] {
-            let Completion::Project(report) = check(range, Scope::Project { tail_limit: 32 })
-            else {
-                panic!("expected project completion");
-            };
-            assert_eq!(
-                (report.consumed, report.drained, report.written),
-                (10, 6, 13)
-            );
-        }
-        // The first seven presentation frames come from source processing.
-        // Each subsequent frame requires one more silent drain step.
-        for end in 0..=13 {
-            for start in 0..=end {
-                let (consumed, drained) = if start == end {
-                    (0, 0)
-                } else if end <= 7 {
-                    (end + 3, 0)
-                } else {
-                    (10, end - 7)
-                };
-                assert_eq!(
-                    check(start..end, Scope::Selection),
-                    Completion::Selection { consumed, drained }
-                );
-            }
-        }
-    }
-    println!("Seek and origin replay matched for 105 ranges under four schedules.");
-    println!(
-        "Stereo export: 13 frames, right sample peak 0.5, estimated true peak {completed:.6}."
-    );
 }

@@ -1,5 +1,5 @@
-//! Two independent PCM sources, one clock. The caller owns placement and summing.
-
+//! Mix two placed stereo clips, then replay the final two frames from saved state.
+//! Run the regression cases separately with `cargo test -p chassis-runtime --example aligned_inputs`.
 #[cfg(test)]
 #[path = "../../test-support/heap.rs"]
 mod heap;
@@ -7,172 +7,102 @@ mod heap;
 mod source_tails;
 #[path = "support/stereo.rs"]
 mod stereo;
+#[cfg(test)]
+#[path = "support/aligned_stream.rs"]
+mod streaming;
 
-use chassis_runtime::{
-    audio::DEFAULT_EFFECT_CONFIGURATION,
-    automation::{ParameterEvent, ParameterEventValue},
-    composition::StereoCompensation,
-    parameters::ParameterValue,
-    process::{ProcessConfig, ProcessMode},
-    render::{RenderPlan, RenderStatus},
-    runtime::{BoundComponent, InstanceRuntime, TailLength},
+use chassis_dsp::dynamics::Compressor;
+use source_tails::{
+    A, A_AUDIO, B, B_AUDIO, Checkpoint, Completion, Failure, GainSteps, Replay, Scope, render_from,
+    seek_with,
 };
-use std::num::NonZeroU32;
-use stereo::{Delay, DelayProcessor, context};
+use std::io::Cursor;
 
-const MAX: usize = 8;
-const A: [f64; 10] = [1., 0., 0., 2., 4., 6., 8., 0., 2., 4.];
-const B: [f64; 7] = [10., 20., 30., 0., -1., 2., 3.];
-// B starts at 3. A's gain halves at 4, before its delay.
-const EXPECTED: [f64; 10] = [1., 0., 0., 12., 22., 33., 4., -1., 3., 5.];
-
-fn delayed(samples: usize) -> InstanceRuntime<DelayProcessor> {
-    activate(Delay::pure(samples))
-}
-
-fn activate(delay: Delay) -> InstanceRuntime<DelayProcessor> {
-    let effect = BoundComponent::new(delay).unwrap();
-    let mut instance = effect.instantiate();
-    // The export admits at most one effective gain step per input frame.
-    let frames = NonZeroU32::new(u32::try_from(MAX).unwrap()).unwrap();
-    let config = ProcessConfig::new(48_000.0, None, frames, frames.get()).unwrap();
-    instance
-        .activate(&effect, config, DEFAULT_EFFECT_CONFIGURATION)
-        .unwrap();
-    instance
-}
-
-fn offline(
-    plan: &RenderPlan,
-    mut process: impl FnMut(usize, &mut [f64]) -> TailLength,
-) -> Vec<f64> {
-    let mut output = vec![0.; plan.source.len()];
-    let report = plan
-        .run(
-            &[4, 5],
-            || false,
-            |block| {
-                let mut scratch = [0.; MAX];
-                let samples = &mut scratch[..block.frames as usize];
-                let tail = process(block.input.start, samples);
-                output[block.output.clone()].copy_from_slice(&samples[block.skip..]);
-                Ok::<_, ()>(tail)
-            },
-        )
-        .unwrap();
-    assert_eq!(report.status, RenderStatus::Complete);
-    assert_eq!(
-        (report.consumed, report.written, report.drained),
-        (output.len(), output.len(), plan.tail_limit)
-    );
-    output
-}
-
-fn run(mode: ProcessMode, end: usize) -> Vec<f64> {
-    let mut fast = delayed(1);
-    let mut slow = delayed(3);
-    let gain = fast.schema().parameter_index("gain").unwrap();
-    // These fixtures have known, unequal fixed delays. Compensate the faster
-    // signal after its processor, not by moving the source or its edits.
-    let latency = slow.active_latency().unwrap();
-    let mut compensation =
-        StereoCompensation::new(fast.active_latency().unwrap(), latency).unwrap();
-    let max_frames = fast
-        .active_config()
-        .unwrap()
-        .process()
-        .max_frames()
-        .min(slow.active_config().unwrap().process().max_frames());
-    let delay = latency.get() as usize;
-    // Use the same block adapter from both schedulers. These two pure
-    // delays have identical post-alignment tails, including compensation.
-    let mut process = |start: usize, dest: &mut [f64]| {
-        let frames = u32::try_from(dest.len()).unwrap();
-        let mut a = [0.; MAX];
-        let mut b = [0.; MAX];
-        for (i, frame) in (start..start + dest.len())
-            .take_while(|&n| n < end)
-            .enumerate()
-        {
-            a[i] = A[frame];
-            if frame >= 3 {
-                b[i] = B[frame - 3];
-            }
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::ExitCode::FAILURE
         }
-        let event = (start..end.min(start + dest.len())).contains(&4).then(|| {
-            ParameterEvent::set(
-                u32::try_from(4 - start).unwrap(),
-                gain,
-                ParameterEventValue::Float(0.5),
-            )
-        });
-        let empty = context(mode, frames, &[]);
-        let mut left = [a; 2];
-        let mut right = [b; 2];
-        let mut planes = left.each_mut().map(|c| &mut c[..dest.len()]);
-        fast.process_stereo_in_place(context(mode, frames, event.as_slice()), &mut planes)
-            .unwrap();
-        compensation.process_in_place(planes).unwrap();
-        slow.process_stereo_in_place(empty, &mut right.each_mut().map(|c| &mut c[..dest.len()]))
-            .unwrap();
-        for (i, sample) in dest.iter_mut().enumerate() {
-            *sample = left[0][i] + right[0][i];
-        }
-        let tail = compensation.compensated_tail(fast.active_tail().unwrap());
-        assert_eq!(slow.active_tail(), Some(tail));
-        tail
-    };
-    let output = if mode == ProcessMode::Offline {
-        offline(
-            &RenderPlan {
-                source: 0..end,
-                max_frames,
-                latency,
-                trim_latency: true,
-                tail_limit: delay,
-            },
-            process,
-        )
-    } else {
-        let mut output = vec![0.; end + delay];
-        // Device-sized calls can span the source end. No render driver here.
-        for (i, chunk) in output.chunks_mut(3).enumerate() {
-            #[cfg(test)]
-            let probe = heap::HeapProbe::start();
-            assert_eq!(process(i * 3, chunk), TailLength::FiniteSamples(3));
-            #[cfg(test)]
-            probe.assert_empty();
-        }
-        assert_eq!(&output[..delay], &[0.; 3]);
-
-        output.drain(..delay);
-        output
-    };
-    assert_eq!(
-        fast.parameters().get("gain"),
-        Some(&ParameterValue::Float(0.5))
-    );
-    assert_eq!(
-        slow.parameters().get("gain"),
-        Some(&ParameterValue::Float(1.0))
-    );
-    for instance in [&mut fast, &mut slow] {
-        instance.deactivate().unwrap();
     }
-    output
 }
 
-fn main() {
-    let full = run(ProcessMode::Offline, A.len());
-    assert_eq!(full, EXPECTED);
-    assert_eq!(run(ProcessMode::Realtime, A.len()), full);
-    // Replay from the same origin, then keep the requested overlap.
-    assert_eq!(&run(ProcessMode::Offline, 8)[3..], &full[3..8]);
-    source_tails::verify();
-    println!("Aligned streaming, finite tails and previews match the reference.");
+fn run() -> Result<(), Failure> {
+    // Raw stereo f64 PCM, little endian. A starts at frame 1 and B at 3.
+    let pcm_a = A_AUDIO.map(|frame| frame.map(f64::to_le_bytes));
+    let pcm_b = B_AUDIO.map(|frame| frame.map(f64::to_le_bytes));
+    let mut a = Cursor::new(pcm_a.as_flattened().as_flattened());
+    let mut b = Cursor::new(pcm_b.as_flattened().as_flattened());
+    let mut first = A;
+    first.gain = GainSteps::prepare(&[(1, 0.5), (5, 0.25)])?;
+
+    // Capture the linked compressor immediately before frame 4. Downstream
+    // gain, delay and compensation still receive the original blocks.
+    let frame_bytes = size_of::<[f64; 2]>();
+    let mut mix = Vec::with_capacity(13 * frame_bytes);
+    let full = render_from(
+        Replay::Capture {
+            initial: fresh(),
+            next: 4,
+        },
+        [(&first, &mut a), (&B, &mut b)],
+        &mut mix,
+        &[8, 2],
+        0..13,
+        Scope::Project { tail_limit: 6 },
+        || false,
+    )?;
+    println!("Export: {} stereo frames, {} bytes", full.frames, mix.len());
+    for (side, reading) in ["Left", "Right"].into_iter().zip(full.channels) {
+        println!(
+            "{side}: peak {:.6}, RMS {:.6}, estimated true peak {:.6}",
+            reading.peak, reading.rms, reading.true_peak
+        );
+    }
+
+    // The seven-frame echo at 11 needs input 4. Reposition the same readers
+    // and rebuild the delays from that point, not from the selection start.
+    let range = 11..13;
+    let mut preview = Vec::with_capacity(range.len() * frame_bytes);
+    let selection = seek_with(
+        |earliest| resume(full.checkpoint.as_ref(), earliest),
+        [(&first, &mut a), (&B, &mut b)],
+        &mut preview,
+        &[3, 3],
+        range.clone(),
+        || false,
+    )?;
+    assert_eq!(
+        preview,
+        mix[range.start * frame_bytes..range.end * frame_bytes]
+    );
+    let Completion::Selection { consumed, drained } = selection.completion else {
+        unreachable!("requested a selection")
+    };
+    assert_eq!((consumed, drained), (6, 6));
+    println!("Frames {range:?} match the export: {consumed} input frames, {drained} drain frames.");
+    Ok(())
+}
+
+fn fresh() -> Compressor {
+    Compressor::new(48_000., 0., 2., 0., 10.).unwrap()
+}
+
+// A later checkpoint would skip required echo input. Fall back to frame zero.
+fn resume(saved: Option<&Checkpoint>, earliest: usize) -> Replay {
+    Replay::Compressed(
+        saved
+            .filter(|point| point.next <= earliest)
+            .cloned()
+            .unwrap_or_else(|| Checkpoint {
+                next: 0,
+                state: fresh(),
+            }),
+    )
 }
 
 #[test]
-fn independent_inputs_match() {
-    main();
+fn walkthrough_matches_full_export() {
+    run().unwrap();
 }

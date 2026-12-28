@@ -2,7 +2,6 @@
 
 #[path = "compressor_seek.rs"]
 mod compressor_seek;
-#[cfg(test)]
 #[path = "staged_export.rs"]
 mod staged_export;
 
@@ -14,6 +13,8 @@ use std::{
 };
 
 const PERIOD: usize = 16;
+const REPEATS: usize = 4096;
+const EXTRA: usize = (REPEATS - 1) * PERIOD;
 const FRAME: usize = 16; // Two little-endian f64 samples.
 
 struct Fragments {
@@ -290,7 +291,8 @@ fn check_late_selection(first: &Clip, second: &Clip, extra: usize) {
     assert_eq!(result.channels, reference.channels);
 }
 
-fn automated_clips(extra: usize) -> (Clip, Clip) {
+#[test]
+fn malformed_gain_steps_fail_before_coalescing() {
     use super::GainSteps;
     for invalid in [
         [(2, 0.0), (1, 1.0)],
@@ -303,6 +305,10 @@ fn automated_clips(extra: usize) -> (Clip, Clip) {
             Err(Failure::InvalidGain)
         ));
     }
+}
+
+fn automated_clips(extra: usize) -> (Clip, Clip) {
+    use super::GainSteps;
     let first = Clip {
         frames: A.frames + extra,
         gain: GainSteps::prepare(&[
@@ -335,7 +341,9 @@ fn automated_clips(extra: usize) -> (Clip, Clip) {
     (first, second)
 }
 
-fn check_gain_history(extra: usize) {
+#[test]
+fn held_gain_and_ordered_steps_survive_seek() {
+    let extra = EXTRA;
     let (first, second) = automated_clips(extra);
     // A's echoes at 8,11,12 add (0.5,0), (0,0.25), (0.5,0.125).
     // B's direct left pair is 4,16 and its echoes are 2,8.
@@ -421,7 +429,8 @@ fn check_gain_history(extra: usize) {
     assert_ne!(bytes[8..16], expected[3][1]);
 }
 
-fn check_preroll_failures() {
+#[test]
+fn short_preroll_changes_audio_and_bad_seeks_fail() {
     // Starting at 2 rather than 1 loses A's first echo at frame 8.
     let mut a = Fragments::new(&A_AUDIO, 3, A.frames);
     let mut b = Fragments::new(&B_AUDIO, 11, B.frames);
@@ -491,28 +500,42 @@ impl Write for CheckBytes<'_> {
     }
 }
 
-pub(super) fn verify(expected: &[u8]) {
-    const REPEATS: usize = 4096;
-    reject_incomplete_input(expected);
+#[test]
+fn incomplete_reads_and_cancellation_preserve_prefixes() {
+    let expected = super::expected_pcm();
+    reject_incomplete_input(&expected);
     cancel_before_second_clip();
-    check_read_boundary(expected);
-    check_preroll_failures();
-    let extra = (REPEATS - 1) * PERIOD;
-    let first = Clip {
-        frames: A.frames + extra,
-        ..A
-    };
-    let second = Clip {
-        frames: B.frames + extra,
-        ..B
-    };
-    check_late_selection(&first, &second, extra);
-    check_gain_history(extra);
-    compressor_seek::verify(extra);
+    check_read_boundary(&expected);
+}
+
+fn long_clips() -> (Clip, Clip) {
+    (
+        Clip {
+            frames: A.frames + EXTRA,
+            ..A
+        },
+        Clip {
+            frames: B.frames + EXTRA,
+            ..B
+        },
+    )
+}
+
+#[test]
+fn late_seek_reads_only_required_pcm() {
+    let (first, second) = long_clips();
+    check_late_selection(&first, &second, EXTRA);
+}
+
+#[test]
+fn long_export_uses_fixed_storage_and_no_render_heap() {
+    let expected = super::expected_pcm();
+    let extra = EXTRA;
+    let (first, second) = long_clips();
     let mut a = Fragments::new(&A_AUDIO, 17, first.frames);
     let mut b = Fragments::new(&B_AUDIO, 29, second.frames);
     let mut sink = CheckBytes {
-        expected,
+        expected: &expected,
         position: 0,
     };
     let summary = export(
@@ -550,8 +573,4 @@ pub(super) fn verify(expected: &[u8]) {
             estimated_true_peak(&short).to_bits()
         );
     }
-    println!(
-        "Checked {} stereo frames with fixed input and output storage.",
-        summary.frames
-    );
 }

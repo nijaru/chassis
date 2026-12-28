@@ -1,19 +1,13 @@
 //! Rebuild downstream echoes from an earlier linked compressor checkpoint.
 
-use super::super::{Checkpoint, GainSteps, Replay, render_from, seek_with};
-#[cfg(test)]
-use super::super::{Failure, MAX};
+use super::super::{Checkpoint, Failure, GainSteps, MAX, Replay, render_from, seek_with};
 use super::{
     A, B_AUDIO, Clip, Completion, FRAME, Fragments, PERIOD, Scope, Summary, automated_clips,
 };
+use crate::{fresh, resume};
 use chassis_dsp::dynamics::Compressor;
 
-fn fresh() -> Compressor {
-    Compressor::new(48_000., 0., 2., 0., 10.).unwrap()
-}
-
-// The independent prefix pass is a test oracle, not part of normal export.
-#[cfg(test)]
+// Independent detector pass, never used by the walkthrough.
 fn prefix(clip: &Clip, reader: &mut Fragments, next: usize) -> std::io::Result<Compressor> {
     let mut state = fresh();
     for start in (0..next).step_by(MAX) {
@@ -24,18 +18,6 @@ fn prefix(clip: &Clip, reader: &mut Fragments, next: usize) -> std::io::Result<C
         }
     }
     Ok(state)
-}
-
-fn resume(saved: Option<&Checkpoint>, earliest: usize) -> Replay {
-    Replay::Compressed(
-        saved
-            .filter(|point| point.next <= earliest)
-            .cloned()
-            .unwrap_or_else(|| Checkpoint {
-                next: 0,
-                state: fresh(),
-            }),
-    )
 }
 
 struct Project {
@@ -99,7 +81,6 @@ impl Project {
         assert_eq!(summary.channels, reference.1.channels);
         let point = summary.checkpoint.unwrap();
         assert_eq!(point.next, next);
-        #[cfg(test)]
         {
             let (mut a, _) = self.readers();
             let mut expected = prefix(&self.first, &mut a, next).unwrap();
@@ -174,7 +155,6 @@ impl Project {
     }
 }
 
-#[cfg(test)]
 impl Project {
     fn check_full_output(&self, next: usize) {
         // Preallocate both complete test destinations outside the render probe.
@@ -269,7 +249,8 @@ impl Project {
     }
 }
 
-pub(super) fn verify(extra: usize) {
+fn fixture() -> Project {
+    let extra = super::EXTRA;
     let (_, second) = automated_clips(extra);
     let mut project = Project {
         first: Clip {
@@ -287,6 +268,13 @@ pub(super) fn verify(extra: usize) {
     project.edit(transient, [10., 0.]);
     project.edit(extra + 4, [0., 1.]);
     project.edit(extra + 5, [1., 1.]);
+    project
+}
+
+#[test]
+fn stateful_replay_matches_export_at_checkpoint_boundaries() {
+    let extra = super::EXTRA;
+    let mut project = fixture();
     let reference = project.reference();
     let right = f64::from_le_bytes(reference.0[8..16].try_into().unwrap());
     // 10 dB initial reduction, 14 release steps, half gain and a half-level echo.
@@ -318,11 +306,24 @@ pub(super) fn verify(extra: usize) {
     // The five-frame first block moves this target to a block boundary.
     project.capture(earlier, &[5, 0, 8], &reference);
     project.compare(earlier, &reference);
-    #[cfg(test)]
-    {
-        project.check_full_output(earlier);
-        project.check_capture_failures(earlier);
-    }
+    project.check_full_output(earlier);
+}
+
+#[test]
+fn failed_capture_keeps_previous_checkpoint() {
+    let mut project = fixture();
+    let earlier = super::EXTRA - 3;
+    project.capture(earlier, &[], &project.reference());
+    project.check_capture_failures(earlier);
+}
+
+#[test]
+fn only_prefix_edits_invalidate_saved_history() {
+    let mut project = fixture();
+    let transient = project.first.start;
+    let earlier = super::EXTRA - 3;
+    let reference = project.reference();
+    project.capture(earlier, &[], &reference);
     // Editing the next input leaves the checkpoint valid. Editing its prefix does not.
     project.edit(earlier, [20., 0.]);
     let boundary = project.reference();
@@ -335,8 +336,4 @@ pub(super) fn verify(extra: usize) {
     let edited = project.reference();
     assert_ne!(project.seek(stale.as_ref(), earlier, &[]).0, edited.0);
     project.compare(0, &edited);
-    println!(
-        "Linked release: right echo {right:.6} vs 0.25 cold; captured {} bytes during export.",
-        size_of::<Checkpoint>()
-    );
 }
