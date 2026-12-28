@@ -1,9 +1,9 @@
-# Current task — inspect a prepared peaking EQ response
+# Current task — convert between linear amplitude and decibels
 
-[Milestone](roadmap.md#active-milestone--inspect-a-prepared-eq-band) · [Fixed peaking EQ](design/equalization.md) · [Independent response references](../crates/chassis-dsp/tests/eq.rs)
+[Milestone](roadmap.md#active-milestone--convert-amplitude-and-decibels) · [Gain](design/gain.md) · [EQ response](design/equalization.md#frequency-response)
 
-A caller inspecting the gain and phase of a configured [PeakingEq](../crates/chassis-dsp/src/eq.rs) currently has to repeat the design equations or render and analyze an impulse. The latter depends on settling time and must not disturb live history.
+The [gain envelope](../crates/chassis-dsp/src/gain.rs) has a private dB-to-amplitude conversion. The [compressor](../crates/chassis-dsp/src/dynamics.rs) repeats it and converts peaks back to dB. A caller inspecting EQ gain must also supply the conversion.
 
-1. Provide a small read-only response query using the prepared coefficients. Choose explicit frequency units and a representation usable without the optional FFT dependency. Specify the valid domain, endpoints, bypass and nonfinite input behavior. Keep this separate from sample processing, coefficient edits and UI policy.
-2. Compare against the existing independent analog prototype and measured impulse response. Test center gain, inverse pairs, DC, Nyquist, high Q and near-edge settings. Distinguish numerical conditioning from ordinary-case error bounds. Check state preservation and heap activity.
-3. Run focused release tests and EQ benchmark correctness checks, rustdoc and workspace gates. Document the API, numerical limits and evidence. Do not add a plotting framework or general filter family.
+1. Expose small standalone amplitude-ratio conversions in default DSP. Distinguish magnitude from signed PCM and power. Define silence, negative input, nonfinite values and representability limits. Keep display floors, reference levels and parameter validation with callers.
+2. Share the arithmetic where semantics agree, including the EQ usage example. Preserve independent test references, existing envelope rejection and compressor silence and release behavior. Do not change the EQ design’s 40 dB exponent convention.
+3. Check known ratios, numerical boundaries and round trips. Run focused release tests, doctests, relevant processing preflights and workspace gates. Record contracts and results.

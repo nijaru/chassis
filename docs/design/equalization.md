@@ -12,6 +12,18 @@ The implementation adds a filtered correction to the input. Subtracting unity fr
 
 The [biquad filter API](https://docs.rs/biquad/latest/biquad/coefficients/enum.Type.html) supports a broader filter family, and [SciPy SOS filtering](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.sosfilt.html) documents transposed sections. This single residual section needs neither a general filter backend nor a new dependency. Setup evaluates trigonometric and exponential functions; processing uses fixed arithmetic per sample, with no heap operations.
 
+## Frequency response
+
+Call `band.response(hz / sample_rate)` with the same rate used at setup. The argument is in cycles per sample, so the section need not store a rate. Finite values in `0..=0.5` return `Some((real, imaginary))`; other inputs return `None`, even in bypass. DC, Nyquist and bypass give exactly `(1, 0)`. Use `20.0 * real.hypot(imaginary).log10()` for dB and `imaginary.atan2(real)` for phase in radians.
+
+This is the steady-state response of the stored coefficients, independent of channel history. It does not predict a transient or replace replay. At ω = 2πf, the correction to unity is
+
+```text
+i 2 feed sin(ω) / (a₁ + (1 + a₂) cos(ω) + i (1 − a₂) sin(ω)).
+```
+
+The evaluator uses a half angle measured from the nearer endpoint to avoid subtracting nearly equal cosine terms. Rounding at setup can still shift a narrow resonance near either endpoint. The [edge checks](validation.md#prepared-eq-response) distinguish that shift from evaluation error. The query uses fixed storage and trigonometry, with no FFT or changes to sample processing.
+
 ## Evidence
 
 `cargo test --locked -p chassis-dsp --release --test eq` compares measured complex impulse responses with the independently evaluated prewarped analog prototype to `1e-10` absolute error at the tested frequencies. It also checks parameter corners, invalid settings, inverse pairs, bypass, reset, isolation, partition equivalence and heap activity. This is not a uniform error or throughput guarantee.

@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — inspect a prepared EQ band
+## Active milestone — convert amplitude and decibels
 
-The [EQ response checks](../crates/chassis-dsp/tests/eq.rs) process a long impulse to estimate gain and phase. [Next task](next-runtime-slice.md): let callers inspect the fixed band’s response without rendering audio or disturbing channel history.
+The [gain envelope](../crates/chassis-dsp/src/gain.rs), [compressor](../crates/chassis-dsp/src/dynamics.rs) and EQ callers repeat amplitude conversions. [Next task](next-runtime-slice.md): make the conversions available independently and define their behavior at silence and numerical limits.
+
+## Completed — inspect a prepared EQ band
+
+[PeakingEq::response](design/equalization.md#frequency-response) evaluates the prepared coefficients without advancing history. [Checks](design/validation.md#prepared-eq-response) distinguish evaluation accuracy from coefficient rounding near DC and Nyquist.
 
 ## Completed — spectral reconstruction into caller storage
 

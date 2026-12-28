@@ -368,6 +368,14 @@ Keep the padded row. In the linked `TruePeakMeter::observe_sample`, `otool -tvV`
 
 A disposable release application linked both local Git revisions. It compared running and completed peak bits over 65,536 deterministic samples in f64 and narrowed f32 with signed zeros, subnormals, infinities and NaNs. Blocks of 1, 31, 64, 257 and 2,048 samples included periodic completion and explicit reset. All comparisons matched. The retained preflight checks the zero column and compares the seven original phases against a narrow table. Default and all-feature preflights passed, as did seven release estimator tests (including heap, lookahead and independent accuracy checks), 65 release all-feature DSP tests, 533 default and 557 all-feature workspace tests, both isolated core consumers, formatting and warning-denied workspace Clippy.
 
+### Prepared EQ response
+
+At `06bdbd3` on macOS arm64 with Rust 1.98.0, [response tests](../../crates/chassis-dsp/tests/eq.rs) compared the complex result with both the prewarped analog prototype and an 8,192-sample impulse transform. Absolute error was below 1e−10 at all 15 ordinary test points. For ±48 dB at 100 kHz and Q of 0.05, 1 and 100, relative complex center error and absolute inverse-product error were below 1e−9 for 1 and 25 kHz centers and below 5e−4 for 1 and 49,999 Hz centers.
+
+For example, at Q 100 and +48 dB the ideal center response is real, but two [fixed rounded coefficient sets](../../crates/chassis-dsp/src/eq.rs) at the edge centers give imaginary components near −0.00720 and +0.00720. Evaluating those exact binary64 inputs independently with 60-digit decimal arithmetic and sine and cosine series gave complex references matched within 1e−9 absolute error. These are fixture bounds, not uniform guarantees. Invalid queries, endpoints, bypass and repeated reads left subsequent sample bits unchanged against an uninterrupted clone. Thread-local probes saw no heap activity on the measured paths.
+
+One unit test, seven integration tests and two EQ doctests passed in release, as did the preview executable and 40 EQ processing partition checks. Workspace totals were 571 default and 611 all features. Warning-denied DSP rustdoc, cargo-deny, cargo-machete and three isolated default-feature consumer regressions passed. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. The processing preflight measures neither query cost nor callback deadlines.
+
 ### Standalone EQ baseline
 
 At `c82cf83`, Apple M3 Max, macOS 26.7.5 arm64, AC power, Rust 1.98.0, default features and Cargo bench profile, no core pinning:
