@@ -4,11 +4,21 @@ These pre-alpha utilities in [`chassis-dsp`](../../crates/chassis-dsp) operate o
 
 For calibrated one-sided bin energy and finite selection boundaries, see [short-time spectral analysis](spectral.md#energy-and-phase). That path requires the optional `spectral` feature.
 
+## Probe alignment
+
+Call [`response::locate_probe(&probe, &capture)`](../../crates/chassis-dsp/src/response.rs) on one channel at a common sample rate. Use a distinctive, nonrepeating probe and include the full response to that probe in the recording. Pass a subslice to restrict the search. The returned `offset` is the **zero-based start within that slice**. For example, a match at 8 in `&recording[100..200]` starts at recording index 108.
+
+For every full window y the size of the probe x, score the normalized dot product `sum(x y) / sqrt(sum(x²) sum(y²))`. There is no mean subtraction. Each nonzero window and the probe are independently peak-scaled before compensated summation. The reported `correlation` is clamped to [−1, 1] for roundoff. The largest magnitude wins; a negative sign suggests inverted polarity. Exact ties favor the earliest offset.
+
+Compare `correlation.abs()` with `runner_up_magnitude`, the best magnitude at any other nonsilent offset, including adjacent windows. A tie or small gap indicates ambiguity. No runner-up means there was only one nonsilent window, not that the match is reliable. There is no acceptance threshold. DC, periodic content, drift, filtering or noise can make the strongest match misleading. This is a position estimate, not a fractional delay, [group delay](#group-delay) or a guarantee of processor latency.
+
+An empty or silent probe, a shorter recording, any non-finite sample, or no nonzero correlation returns `None`. Silent windows are skipped. For P probe frames and N ≥ P capture frames, the offline search costs O(P × (N − P + 1)) work and constant storage without an FFT. See [alignment checks](validation.md#probe-alignment).
+
 ## Gain reduction from audio
 
 Call [`gain::reduction_db(input, output)`](../../crates/chassis-dsp/src/gain.rs) on corresponding f32 or f64 samples from the same channel. The result is 20 log10(|input| / |output|) in dB. Attenuation is positive, boost negative. Equal magnitudes give zero even if polarity flips.
 
-Align the samples for path delay first. The ratio measures applied gain when the output is that input multiplied by a scalar. Filtering, additive signals, clipping or a timing mismatch can change the ratio without a gain change. A wet/dry mix measures the combined path, not the wet detector. For a frequency-specific complex ratio use [paired tone captures](#paired-captures).
+Align the samples for path delay first, for example with a [known probe](#probe-alignment). The ratio measures applied gain when the output is that input multiplied by a scalar. Filtering, additive signals, clipping or a timing mismatch can change the ratio without a gain change. A wet/dry mix measures the combined path, not the wet detector. For a frequency-specific complex ratio use [paired tone captures](#paired-captures).
 
 Silent input or any non-finite sample gives `None`. Multiplying silence by any finite gain still gives silence, so no detector history can be recovered. Nonzero input and zero output give positive infinity, which can also result from rounding to zero. Use a nonzero probe with enough headroom and resolution. Do not drop missing readings to make a [crossing](#step-crossings) or [settling](#observed-settling) query succeed: that changes the time axis. Both queries require finite readings.
 

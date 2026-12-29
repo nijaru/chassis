@@ -1,9 +1,9 @@
-# Current task — locate a probe in a delayed capture
+# Current task — measure gain and residual across an aligned capture
 
-[Milestone](roadmap.md#active-milestone--locate-a-probe-in-a-delayed-capture) · [Gain reduction from audio](design/measurement.md#gain-reduction-from-audio)
+[Milestone](roadmap.md#active-milestone--measure-gain-and-residual-across-an-aligned-capture) · [Probe alignment](design/measurement.md#probe-alignment)
 
-A caller measuring a gain stage from audio must align the captures before comparing samples. The [linked example](../crates/chassis-dsp/examples/linked_compressor.rs) knows its delay is zero. A recording may include unknown leading frames.
+A normalized probe match discards level. [Sample-pair reduction](design/measurement.md#gain-reduction-from-audio) measures local magnitudes but loses polarity and is undefined for silent inputs. A caller testing a constant gain stage needs a window-level estimate and a check of how well it explains the output.
 
-1. Locate a known finite probe in a longer recording using a bounded search over whole-frame offsets with full overlap. Report match strength and polarity so callers can judge the result. Define ambiguity, invalid input and silence. Keep this offline operation independent of a processor or FFT.
-2. Test known offsets, inversion, scale changes, noise, repeated probes and capture edges. Check an aligned gain measurement against an independent reference and verify heap behavior.
-3. Run focused release and workspace checks. Document search cost, probe assumptions and why the result is neither fractional delay nor a general latency guarantee.
+1. Fit one signed linear gain to aligned input and output slices by least squares through the origin. Measure the remaining RMS error directly rather than subtracting nearly equal energies. Define silence, invalid captures and representability limits.
+2. Test exact gain, inversion, zero crossings, noise orthogonal to the input, weak residuals and extreme scales. Check a delayed probe after alignment, independent numerical references and heap behavior.
+3. Run focused release and workspace checks. Document that the fit is a constant-gain model, not a time-varying detector trajectory or a frequency response.

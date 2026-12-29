@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Probe alignment
+
+At `f14c573` on macOS arm64 with Rust 1.98.0, [alignment tests](../../crates/chassis-dsp/tests/alignment.rs) compared all 4,096 pairs of four-frame bipolar probes and eight-frame bipolar recordings against an independent bit-agreement reference. Offset, signed correlation, runner-up magnitude, ties and absence of a nonzero match agreed.
+
+A seven-frame f32 probe in an f64 recording at offsets 0, 1, 8 and 16 recovered both polarities at gains of 0.1 and 10. Aligned sample reductions matched ±20 dB within 1e-12 dB. Other cases covered a perturbed probe, repeated inverted matches, restricted search, opposite finite scale extremes, silence, orthogonality and invalid samples after a match. Thread-local probes saw no heap activity on measured paths.
+
+Release alignment, response, gain and step tests plus gain and response doctests passed 39 checks per feature configuration. Workspace totals were 667 default and 707 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Gain reduction from audio
 
 At `b973998` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-dsp/tests/gain.rs) checked both polarities, mixed f32/f64 samples, unity, attenuation, boost, signed zeros and non-finite samples. Adjacent magnitudes at 2⁻¹⁰²², 1 and 2¹⁰²³ resolved a reduction within 1e-30 dB of 20 ε / ln(10). Octave references through the largest finite f64 paired with the smallest subnormal agreed within 1e-11 dB. Swapping the nonzero inputs reversed the sign. Thread-local probes saw no heap activity on measured paths.
