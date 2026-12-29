@@ -1,6 +1,7 @@
 //! Render two mono paths and replay their history for an exact preview.
 
 use chassis_dsp::eq::{EqError, PeakingEq};
+use chassis_dsp::meter::difference;
 
 fn mix(a: &mut [f64], b: &mut [f64], block: usize) -> Result<(), EqError> {
     assert_eq!(a.len(), b.len());
@@ -28,9 +29,28 @@ fn main() -> Result<(), EqError> {
 
     // The impulses before the selection still contribute to its first sample.
     let selection = 64..191;
+    let expected = &full[selection.clone()];
+    let mut cold = a;
+    let mut cold_b = b;
+    mix(
+        &mut cold[selection.clone()],
+        &mut cold_b[selection.clone()],
+        17,
+    )?;
+    let error = difference(expected, &cold[selection.clone()]).unwrap();
+    assert!(error.peak > 1e-6);
+    println!(
+        "Cold start: peak {:.6} at source frame {}, RMS {:.6}.",
+        error.peak,
+        selection.start + error.peak_index.unwrap(),
+        error.rms
+    );
+
     mix(&mut a[..selection.end], &mut b[..selection.end], 17)?;
     assert!(full[selection.start].abs() > 1e-6);
-    assert_eq!(&a[selection.clone()], &full[selection]);
+    let replay = &a[selection];
+    assert_eq!(difference(expected, replay).unwrap().peak_index, None);
+    assert_eq!(replay, expected);
     println!("Replayed EQ preview matches the full mix crop.");
     Ok(())
 }

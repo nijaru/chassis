@@ -3,6 +3,63 @@
 mod true_peak;
 pub use true_peak::{TruePeakMeter, estimated_true_peak};
 
+/// Unadjusted difference between aligned sample slices. See [`difference`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Difference {
+    /// Largest absolute sample difference, in linear amplitude units.
+    pub peak: f64,
+    /// RMS of the differences, including frames that agree.
+    pub rms: f64,
+    /// Zero-based index of the first peak, or `None` for a numerical null.
+    pub peak_index: Option<usize>,
+}
+
+/// Compare aligned renders without adjusting gain, polarity or delay.
+///
+/// Samples are widened to f64 before subtraction. Compare one channel at a
+/// time for a frame index. Equal samples (including opposite signed zeros)
+/// and two empty slices give zero peak and RMS with no peak index. This
+/// tests numerical agreement, not bitwise identity.
+///
+/// Returns `None` for unequal lengths, non-finite samples or subtraction
+/// overflow. Uses one pass and constant storage without a difference buffer.
+///
+/// ```
+/// use chassis_dsp::meter::difference;
+/// let error = difference(&[0_f32; 4], &[0., 0., -0.5, 0.]).unwrap();
+/// assert_eq!(error.peak_index, Some(2));
+/// assert_eq!(error.peak, 0.5);
+/// assert_eq!(error.rms, 0.25);
+/// ```
+#[must_use]
+pub fn difference<A: Copy + Into<f64>, B: Copy + Into<f64>>(
+    reference: &[A],
+    render: &[B],
+) -> Option<Difference> {
+    if reference.len() != render.len() {
+        return None;
+    }
+    let mut peak = 0.0;
+    let mut peak_index = None;
+    let mut rms = RmsMeter::new();
+    for (index, (&a, &b)) in reference.iter().zip(render).enumerate() {
+        let error = (b.into() - a.into()).abs();
+        if !error.is_finite() {
+            return None;
+        }
+        if error > peak {
+            peak = error;
+            peak_index = Some(index);
+        }
+        rms.observe_sample(error);
+    }
+    Some(Difference {
+        peak,
+        rms: rms.rms(),
+        peak_index,
+    })
+}
+
 /// Streaming sample-peak meter.
 ///
 /// The meter tracks the maximum absolute sample magnitude across every observed

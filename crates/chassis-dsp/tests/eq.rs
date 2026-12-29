@@ -4,6 +4,7 @@
 mod heap;
 
 use chassis_dsp::eq::{EqError, PeakingEq};
+use chassis_dsp::meter::difference;
 use chassis_dsp::response::from_impulse;
 use heap::HeapProbe;
 use std::f64::consts::PI;
@@ -205,7 +206,10 @@ fn channels_reset_and_partition_without_heap_activity() {
     for block in split[1..].chunks_mut(5) {
         left.process(block);
     }
+    let error = difference(&full, &split).unwrap();
     probe.assert_empty();
+    assert_eq!(error.peak_index, None);
+    assert_eq!((error.peak, error.rms), (0., 0.));
     assert_eq!(silence, [0.; 13]);
     assert_eq!(full.map(f64::to_bits), split.map(f64::to_bits));
 }

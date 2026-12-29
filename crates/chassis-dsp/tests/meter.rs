@@ -8,7 +8,75 @@
 #[path = "../../test-support/heap.rs"]
 mod heap;
 
-use chassis_dsp::meter::{PeakMeter, RmsMeter, rms, sample_peak};
+use chassis_dsp::meter::{Difference, PeakMeter, RmsMeter, difference, rms, sample_peak};
+
+#[test]
+fn numerical_null_includes_empty_and_opposite_signed_zeros() {
+    let null = Some(Difference {
+        peak: 0.,
+        rms: 0.,
+        peak_index: None,
+    });
+    let probe = heap::HeapProbe::start();
+    assert_eq!(difference::<f32, f64>(&[], &[]), null);
+    assert_eq!(difference(&[-0_f32, 0.5, -1.], &[0., 0.5, -1.]), null);
+    assert_eq!(difference(&[f64::MAX], &[f64::MAX]), null);
+    probe.assert_empty();
+}
+
+#[test]
+fn unadjusted_error_locates_the_first_largest_discrepancy() {
+    let probe = heap::HeapProbe::start();
+    let mut edited = [0_f32; 256];
+    edited[255] = -0.5;
+    let isolated = difference(&[0.; 256], &edited).unwrap();
+    assert_eq!(isolated.peak_index, Some(255));
+    assert_eq!(isolated.peak, 0.5);
+    assert_eq!(isolated.rms, 0.5 / 16.);
+    let reference = [0.25, 1., -1., 0.];
+    for (gain, scale) in [(0.5, 0.5), (-1., 2.)] {
+        let changed = reference.map(|x| gain * x);
+        let error = difference(&reference, &changed).unwrap();
+        assert_eq!(error.peak_index, Some(1));
+        assert_eq!(error.peak, scale);
+        assert!((error.rms - scale * (2.0625_f64 / 4.).sqrt()).abs() < 1e-15);
+        assert_eq!(difference(&changed, &reference), Some(error));
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn difference_widens_before_subtraction_and_preserves_extreme_peaks() {
+    let probe = heap::HeapProbe::start();
+    let wide = difference(&[f32::MAX], &[-f32::MAX]).unwrap();
+    assert_eq!(wide.peak, 2. * f64::from(f32::MAX));
+    assert_eq!(wide.rms, wide.peak);
+    let tiny = difference(&[1_f32], &[1_f64.next_up()]).unwrap();
+    assert_eq!(tiny.peak, f64::EPSILON);
+    let smallest = f64::from_bits(1);
+    let mut impulses = [0.; 16];
+    impulses[5] = smallest;
+    let sparse = difference(&[0.; 16], &impulses).unwrap();
+    assert_eq!(sparse.peak, smallest);
+    assert_eq!(sparse.peak_index, Some(5));
+    assert_eq!(sparse.rms, 0.); // RMS underflows, but the peak still detects it.
+    let huge = difference(&[0.; 4], &[0., f64::MAX, 0., 0.]).unwrap();
+    assert_eq!(huge.rms, f64::MAX / 2.);
+    probe.assert_empty();
+}
+
+#[test]
+fn invalid_pairs_reject_the_entire_measurement() {
+    let probe = heap::HeapProbe::start();
+    assert_eq!(difference(&[0.], &[0., 0.]), None);
+    assert_eq!(difference(&[f64::MAX], &[-f64::MAX]), None);
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(difference(&[0., bad], &[1., 0.]), None);
+        assert_eq!(difference(&[1., 0.], &[0., bad]), None);
+        assert_eq!(difference(&[bad], &[bad]), None);
+    }
+    probe.assert_empty();
+}
 
 #[test]
 fn batch_and_streaming_match_expected_values_across_partitions() {
