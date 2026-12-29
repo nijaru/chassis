@@ -180,6 +180,33 @@ impl Compressor {
         Ok(())
     }
 
+    /// Static gain reduction in dB for a detector level in dBFS.
+    ///
+    /// Uses the current threshold and ratio without reading or advancing the
+    /// envelope. Subtract the reduction from the input level to plot the
+    /// self-keyed output curve before mixing. For actual smoothed reduction,
+    /// use [`gain_reduction_db`](Self::gain_reduction_db).
+    ///
+    /// Accepts any finite level. Negative infinity (silence) targets zero;
+    /// NaN and positive infinity return `None`.
+    ///
+    /// ```
+    /// use chassis_dsp::dynamics::Compressor;
+    /// let c = Compressor::new(48_000., -24., 4., 10., 50.)?;
+    /// // 12 dB above threshold becomes 3 dB above it.
+    /// assert_eq!(c.target_reduction_db(-12.), Some(9.));
+    /// assert_eq!(c.gain_reduction_db(), 0.);
+    /// # Ok::<(), chassis_dsp::dynamics::CompressorError>(())
+    /// ```
+    #[must_use]
+    pub fn target_reduction_db(&self, level_dbfs: f64) -> Option<f64> {
+        (level_dbfs < f64::INFINITY).then(|| self.static_reduction(level_dbfs))
+    }
+
+    fn static_reduction(&self, level_dbfs: f64) -> f64 {
+        (level_dbfs - self.threshold_db).max(0.0) * self.slope
+    }
+
     /// Nonnegative, smoothed gain reduction in dB from the last detector
     /// frame, before any caller-provided wet/dry mix.
     ///
@@ -203,7 +230,7 @@ impl Compressor {
             }
             0.0
         } else {
-            (amplitude_to_db(peak) - self.threshold_db).max(0.0) * self.slope
+            self.static_reduction(amplitude_to_db(peak))
         };
         let delta = target - self.reduction_db;
         let step = if delta > 0.0 {

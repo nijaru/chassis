@@ -59,6 +59,81 @@ fn immediate_hard_knee_and_unity_ratio() {
 }
 
 #[test]
+fn static_curve_matches_output_levels_and_instantaneous_detection() {
+    for (threshold, ratio) in [(-120., 100.), (-24., 4.), (-12., 1.), (0., 2.5), (24., 10.)] {
+        let mut c = Compressor::new(48_000., threshold, ratio, 0., 0.).unwrap();
+        let probe = HeapProbe::start();
+        for offset in [-60., -1., 0., 0.5, 12., 60.] {
+            let input_db = threshold + offset;
+            let output_db = if offset > 0. {
+                threshold + offset / ratio
+            } else {
+                input_db
+            };
+            let target = c.target_reduction_db(input_db).unwrap();
+            close(input_db - target, output_db);
+            let sample = -10_f64.powf(input_db / 20.);
+            let output = c.process_sample(sample);
+            close(20. * output.abs().log10(), output_db);
+            close(c.gain_reduction_db(), target);
+        }
+        probe.assert_empty();
+    }
+}
+
+#[test]
+fn static_curve_accepts_silence_and_extreme_finite_levels() {
+    let c = Compressor::new(48_000., -120., 100., 5., 25.).unwrap();
+    let probe = HeapProbe::start();
+    assert_eq!(c.target_reduction_db(f64::NEG_INFINITY), Some(0.));
+    assert_eq!(c.target_reduction_db(f64::MIN), Some(0.));
+    let extreme = c.target_reduction_db(f64::MAX).unwrap();
+    close(extreme / f64::MAX, 0.99);
+    assert_eq!(c.target_reduction_db(f64::NAN), None);
+    assert_eq!(c.target_reduction_db(f64::INFINITY), None);
+    probe.assert_empty();
+}
+
+#[test]
+fn static_queries_follow_edits_without_advancing_attack_or_release() {
+    let mut c = Compressor::new(1_000., -20., 2., 4., 8.).unwrap();
+    let mut uninterrupted = c.clone();
+    let probe = HeapProbe::start();
+    for (threshold, ratio, frames, expected) in [
+        (-20., 2., 4, 10.),
+        (-8., 2., 8, 4.),
+        (-8., 1., 8, 0.),
+        (-8., 4., 4, 6.),
+    ] {
+        let before = c.gain_reduction_db();
+        for detector in [&mut c, &mut uninterrupted] {
+            detector.set_threshold_db(threshold).unwrap();
+            detector.set_ratio(ratio).unwrap();
+        }
+        assert_eq!(c.target_reduction_db(0.), Some(expected));
+        assert_eq!(c.target_reduction_db(threshold), Some(0.));
+        assert_eq!(c.target_reduction_db(f64::NEG_INFINITY), Some(0.));
+        assert_eq!(c.target_reduction_db(f64::NAN), None);
+        assert_eq!(c.gain_reduction_db().to_bits(), before.to_bits());
+        for _ in 0..frames {
+            assert_eq!(c.target_reduction_db(0.), Some(expected));
+            assert_eq!(
+                c.next_gain(-1.).to_bits(),
+                uninterrupted.next_gain(-1.).to_bits()
+            );
+        }
+        close(
+            c.gain_reduction_db(),
+            expected + (before - expected) * (-1_f64).exp(),
+        );
+    }
+    c.reset();
+    assert_eq!(c.target_reduction_db(0.), Some(6.));
+    close(c.gain_reduction_db(), 0.);
+    probe.assert_empty();
+}
+
+#[test]
 fn step_response_matches_continuous_time_at_sample_boundaries() {
     for (rate, frames) in [
         (1000., 10),

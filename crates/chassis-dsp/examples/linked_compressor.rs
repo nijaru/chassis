@@ -41,11 +41,15 @@ fn main() -> Result<(), CompressorError> {
     // At the edit, 10 dB of reduction has decayed for half a time constant.
     // One time constant later the detector has moved toward 3 dB, not reset.
     let expected_db = 3.0 + (10.0 * (-0.5_f64).exp() - 3.0) * (-1.0_f64).exp();
+    let target_db = compressor.target_reduction_db(-40.).unwrap();
+    assert!((target_db - 3.).abs() < 1e-11);
     let reduction_db = compressor.gain_reduction_db();
     let from_audio_db = -20.0 * (audio[720][0] / 0.01).log10();
     assert!((reduction_db - from_audio_db).abs() < 1e-11);
     assert!((reduction_db - expected_db).abs() < 1e-11);
-    println!("Stereo frames matched; final reduction {reduction_db:.6} dB.");
+    println!(
+        "Stereo frames matched; target {target_db:.6} dB, final reduction {reduction_db:.6} dB."
+    );
     // Both channels are now silent, so no output/input ratio is available.
     compressor.process_stereo_block(&mut [[0.0; 2]; 240]);
     let released_db = compressor.gain_reduction_db();
