@@ -115,6 +115,22 @@ A point on the next block boundary belongs to that next block. For a crossing ra
 
 Reuse ordinary processing for input and silent drain. Report consumed input, presentation position and valid output frames separately, including on cancellation or cutoff. Buffer capacity and padding are not rendered duration. With the same history, source mapping, processing settings and events, a preview must match the corresponding crop of a latency-compensated full render. Trimming discards initial delayed frames from presentation; it does not shift input automation or add latency to the tail. No driver may infer rollback from unchanged output after a stage failure.
 
+### Authored linear ramps
+
+Use [`Ramp::linear`](../../crates/chassis-runtime/src/render.rs) for a straight line between two authored points. For example:
+
+```rust
+let rise = Ramp::Plain(mix).linear((100, 0.), (164, 1.)).unwrap();
+let points = rise.in_block(block);
+let events = ParameterEvents::new(points.as_slice(), block.frames, limit)?;
+```
+
+Positions must strictly increase. Use a set for an instantaneous change. Non-finite values and normalized coordinates outside 0..=1 return `None` at construction. Plain values still require parameter-specific admission. The source stores the resolved parameter index; use it with the schema that supplied that index.
+
+`rise.value_at(132)` gives `Some(0.5)`. Both endpoint values are returned unchanged. Outside the inclusive segment the result is `None`; the caller chooses any hold policy. For a separate scheduler, `rise.project(132, 3..10)` emits the source values at 132 and 138 at offsets 3 and 9. Both projection methods use the same [inline result](#projected-ramp-events) and clipping rules as a custom evaluator.
+
+Evaluation subtracts integer positions before converting distances to f64. It interpolates from the nearer endpoint using the parameter cursor’s arithmetic, avoiding an overflowing difference for opposite signs. Integer distances above 2⁵³ can round. Fractional values can differ from a source rounded only after exact rational evaluation. Clipped endpoints also undergo block-local interpolation, so arbitrary partitions need not yield bit-identical interiors. Keep a custom evaluator when the source defines its own rounding. See [authored ramp checks](validation.md#authored-linear-ramps).
+
 ### Projected ramp events
 
 [`Ramp::project` and `RenderBlock::ramp`](../../crates/chassis-runtime/src/render.rs) return a `ProjectedRamp` containing zero, one or two events inline. Evaluation finishes before return. The result borrows neither the source evaluator nor the block. Keep it alive while borrowing its slice:

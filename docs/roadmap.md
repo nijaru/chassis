@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — evaluate linear automation from authored endpoints
+## Active milestone — isolate a component in a coherent capture
 
-With both selected harmonics and full-band residuals available, return to the [range renderer](../crates/chassis-runtime/examples/support/range_render.rs) and [compressor ramp](../crates/chassis-runtime/examples/support/compressor_ramp.rs). Both implement their own source interpolation. [Next task](next-runtime-slice.md): let callers supply the two authored positions and values without implementing interpolation or losing the original coordinates.
+[Harmonic and residual checks](../crates/chassis-dsp/tests/harmonics.rs) distinguish total contamination from selected harmonics, but neither reading identifies the level of an individual spur. [Next task](next-runtime-slice.md): measure one bin directly, including bins unrelated to the fundamental, without subtracting THD readings.
+
+## Completed — evaluate linear automation from authored endpoints
+
+[Authored ramps](design/composition.md#authored-linear-ramps) project directly from source points while keeping custom evaluators available. [Checks](design/validation.md#authored-linear-ramps) distinguish source rounding from exact replay.
 
 ## Completed — measure the residual after a coherent tone
 
