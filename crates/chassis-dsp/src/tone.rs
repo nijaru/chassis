@@ -51,6 +51,68 @@ pub fn bin<T: Copy + Into<f64>>(samples: &[T], k: u32) -> Option<(f64, f64)> {
     re.hypot(im).is_finite().then_some((re, im))
 }
 
+/// Complex output/input ratio at bin `k` of two aligned, equal-length captures.
+///
+/// Use the same rectangular capture and phase convention as [`bin`]. The
+/// magnitude is linear gain and `im.atan2(re)` is wrapped phase change in
+/// radians. A delay contributes negative phase. This measures one operating
+/// point, not necessarily a linear transfer function.
+///
+/// Returns `None` for unequal lengths, invalid bins, non-finite samples,
+/// gain overflow, or an input DFT magnitude at or below
+/// `16 * f64::EPSILON * Σ |input|`. Silent output gives zero. Tiny components
+/// can round to zero. Two passes per capture, constant space, no FFT.
+///
+/// ```
+/// use chassis_dsp::tone::transfer;
+/// let input = [1_f32, 0., -1., 0.];
+/// let output = [0_f64, 0.5, 0., -0.5]; // half gain, one sample late
+/// assert_eq!(transfer(&input, &output, 1), Some((0., -0.5)));
+/// ```
+#[must_use]
+pub fn transfer<I: Copy + Into<f64>, O: Copy + Into<f64>>(
+    input: &[I],
+    output: &[O],
+    k: u32,
+) -> Option<(f64, f64)> {
+    let frames = u32::try_from(input.len()).ok()?;
+    if frames == 0 || k > frames / 2 || input.len() != output.len() {
+        return None;
+    }
+    let reference = reference_bin(input, frames, k, |_| {})?;
+    let scale = sample_peak(output);
+    if !scale.is_finite() {
+        return None;
+    }
+    if scale == 0.0 {
+        return Some((0.0, 0.0));
+    }
+    let normalized = output.iter().map(|&sample| sample.into() / scale);
+    let (cos, sin) = project(normalized, frames, k);
+    // The shared bin calibration cancels. After normalization and admission,
+    // 16ε < |reference| <= frames, so its squared magnitude is safe.
+    let (a, b) = (reference.cos, reference.sin);
+    let power = a * a + b * b;
+    let re = (cos * a + sin * b) / power;
+    let im = (cos * b - sin * a) / power;
+    let restore = |value: f64| {
+        let ratio = scale / reference.scale;
+        if ratio.is_normal() {
+            return value * ratio;
+        }
+        // A scale ratio can overflow or underflow even when the final
+        // component fits. Apply the compensating factor first instead.
+        let divided = value / reference.scale;
+        if divided.is_finite() {
+            divided * scale
+        } else {
+            value * scale / reference.scale
+        }
+    };
+    let result = (restore(re), restore(im));
+    result.0.hypot(result.1).is_finite().then_some(result)
+}
+
 /// Selected-bin measurement of a coherent capture. See [`harmonics`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Harmonics {
@@ -104,7 +166,7 @@ pub fn harmonics<T: Copy + Into<f64>>(
         distortion = distortion.hypot(cos.hypot(sin));
     }
     Some(Harmonics {
-        fundamental_peak: fit.peak,
+        fundamental_peak: fit.amplitude(frames),
         thd: distortion / fit.magnitude,
     })
 }
@@ -151,25 +213,42 @@ pub fn thd_plus_noise<T: Copy + Into<f64>>(samples: &[T], cycles: u32) -> Option
     Some(residual.rms() * core::f64::consts::SQRT_2 / (fit.magnitude * factor))
 }
 
-// Raw projections use peak-normalized samples. Only the reported peak is
-// in input units; keep the scaling through subtraction to avoid overflow.
-struct Fundamental {
+// Raw projections use peak-normalized samples. Defer absolute scaling until
+// needed: the ratio may fit even when neither amplitude is representable.
+struct Reference {
     scale: f64,
     cos: f64,
     sin: f64,
     magnitude: f64,
-    peak: f64,
+}
+
+impl Reference {
+    // Interior bins only, for the fundamental in THD and THD+N.
+    fn amplitude(&self, frames: u32) -> f64 {
+        (2.0 * self.magnitude / f64::from(frames)) * self.scale
+    }
 }
 
 fn fundamental<T: Copy + Into<f64>>(
     samples: &[T],
     frames: u32,
     cycles: u32,
-    mut observe: impl FnMut(f64),
-) -> Option<Fundamental> {
+    observe: impl FnMut(f64),
+) -> Option<Reference> {
     if cycles == 0 || 2 * u64::from(cycles) >= u64::from(frames) {
         return None;
     }
+    let fit = reference_bin(samples, frames, cycles, observe)?;
+    let peak = fit.amplitude(frames);
+    (peak.is_finite() && peak > 0.0).then_some(fit)
+}
+
+fn reference_bin<T: Copy + Into<f64>>(
+    samples: &[T],
+    frames: u32,
+    k: u32,
+    mut observe: impl FnMut(f64),
+) -> Option<Reference> {
     let scale = sample_peak(samples);
     if !scale.is_finite() || scale == 0.0 {
         return None;
@@ -182,18 +261,13 @@ fn fundamental<T: Copy + Into<f64>>(
         observe(x);
         x
     });
-    let (cos, sin) = project(normalized, frames, cycles);
+    let (cos, sin) = project(normalized, frames, k);
     let magnitude = cos.hypot(sin);
-    let peak = (2.0 * magnitude / f64::from(frames)) * scale;
-    if magnitude <= 16.0 * f64::EPSILON * norm.value() || !peak.is_finite() || peak == 0.0 {
-        return None;
-    }
-    Some(Fundamental {
+    (magnitude > 16.0 * f64::EPSILON * norm.value()).then_some(Reference {
         scale,
         cos,
         sin,
         magnitude,
-        peak,
     })
 }
 

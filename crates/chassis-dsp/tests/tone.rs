@@ -6,7 +6,7 @@ mod heap;
 use chassis_dsp::{
     eq::PeakingEq,
     meter::{rms, sample_peak},
-    tone::{CoherentTone, harmonics},
+    tone::{CoherentTone, harmonics, transfer},
 };
 use heap::HeapProbe;
 use std::f64::consts::TAU;
@@ -120,8 +120,9 @@ fn calibrated_amplitude_phase_and_leakage_across_capture_bins() {
 }
 
 #[test]
-fn settled_eq_gain_matches_prepared_response() {
+fn settled_eq_transfer_matches_prepared_response() {
     let mut block = [0.; 960];
+    let mut input = [0.; 960];
     for db in [-12., 12.] {
         for cycles in [12, 24, 47] {
             let mut eq = PeakingEq::new(48_000., 1_200., 4., db).unwrap();
@@ -129,9 +130,12 @@ fn settled_eq_gain_matches_prepared_response() {
             let (re, im) = eq.response(f64::from(cycles) / 960.).unwrap();
             let probe = HeapProbe::start();
             for period in 0..5 {
-                tone.fill(period * 960, &mut block);
+                tone.fill(period * 960, &mut input);
+                block.copy_from_slice(&input);
                 eq.process(&mut block);
             }
+            let (a, b) = transfer(&input, &block, cycles).unwrap();
+            assert!((a - re).hypot(b - im) < 1e-11);
             let measured = harmonics(&block, cycles, 10).unwrap();
             assert!((measured.fundamental_peak / 0.125 - re.hypot(im)).abs() < 1e-11);
             assert!((measured.fundamental_peak - rms(&block) * 2_f64.sqrt()).abs() < 1e-11);
