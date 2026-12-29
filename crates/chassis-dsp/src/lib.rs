@@ -10,5 +10,6 @@ pub mod eq;
 pub mod gain;
 pub mod meter;
 pub mod repair;
+pub mod response;
 #[cfg(feature = "spectral")]
 pub mod spectral;

@@ -4,8 +4,9 @@
 mod heap;
 
 use chassis_dsp::eq::{EqError, PeakingEq};
+use chassis_dsp::response::from_impulse;
 use heap::HeapProbe;
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 
 // Analog peaking prototype evaluated at the bilinear prewarped frequency.
 // Returns the complex response, without using any digital coefficients.
@@ -34,12 +35,7 @@ fn measured_impulse_response_matches_prewarped_prototype() {
         let mut band = PeakingEq::new(rate, center, q, db).unwrap();
         band.process(&mut impulse);
         for hz in [0., center * 0.5, center, center * 1.25, rate * 0.5] {
-            let mut measured = (0., 0.);
-            for (n, &sample) in (0_u32..).zip(&impulse) {
-                let (sin, cos) = (-TAU * hz * f64::from(n) / rate).sin_cos();
-                measured.0 += sample * cos;
-                measured.1 += sample * sin;
-            }
+            let measured = from_impulse(&impulse, hz / rate).unwrap();
             let expected = reference(rate, center, q, db, hz);
             let (re, im) = band.response(hz / rate).unwrap();
             assert!((re - expected.0).hypot(im - expected.1) < 1e-10);
