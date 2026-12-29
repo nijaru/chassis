@@ -59,6 +59,71 @@ fn scaled_bin<T: Copy + Into<f64>>(
     re.hypot(im).is_finite().then_some((re, im))
 }
 
+/// Predicted placement of one harmonic in a real capture. See [`harmonic_bin`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HarmonicBin {
+    /// Nonnegative bin for [`bin`], including possible DC or Nyquist.
+    pub bin: u32,
+    /// The original harmonic was strictly above Nyquist, even if it wrapped
+    /// through multiple periods. Exactly Nyquist is not above it.
+    pub aliased: bool,
+    /// Lowest other positive order through the requested limit at this bin.
+    /// Order one is the carrier. A constant offset is not an order.
+    pub collision: Option<u32>,
+}
+
+/// Locate a harmonic of a coherent tone and check for competing orders.
+///
+/// Requires `0 < 2 * cycles < frames` and `1 <= order <= highest`.
+/// No capture is needed. Work depends on the Euclidean algorithm for the
+/// frame and cycle counts, not on the number of orders. A unique placement
+/// does not establish the source of a measured component.
+///
+/// ```
+/// use chassis_dsp::tone::harmonic_bin;
+/// // 10 kHz at 48 kHz: the 30 kHz third harmonic appears at 18 kHz.
+/// let third = harmonic_bin(48, 10, 3, 5).unwrap();
+/// assert_eq!(third.bin, 18);
+/// assert!(third.aliased);
+/// assert_eq!(third.collision, None);
+/// // At a quarter of the sample rate it would overlap the fundamental.
+/// assert_eq!(harmonic_bin(48, 12, 3, 5).unwrap().collision, Some(1));
+/// ```
+#[must_use]
+pub fn harmonic_bin(frames: u32, cycles: u32, order: u32, highest: u32) -> Option<HarmonicBin> {
+    if cycles == 0 || 2 * u64::from(cycles) >= u64::from(frames) || order == 0 || order > highest {
+        return None;
+    }
+    let line = u64::from(cycles) * u64::from(order);
+    // Real bins coincide for orders congruent to ±order modulo the period.
+    let (mut a, mut b) = (frames, cycles);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let period = frames / a;
+    let r = order % period;
+    let first = if r == 0 { period } else { r.min(period - r) };
+    let other = if order != first {
+        Some(first)
+    } else if first < period - first {
+        Some(period - first)
+    } else {
+        // DC and Nyquist have only one residue class, not a mirrored pair.
+        first.checked_add(period)
+    };
+    Some(HarmonicBin {
+        bin: fold_bin(line, frames),
+        aliased: line > u64::from(frames / 2),
+        collision: other.filter(|&candidate| candidate <= highest),
+    })
+}
+
+fn fold_bin(line: u64, frames: u32) -> u32 {
+    #[allow(clippy::cast_possible_truncation, reason = "remainder is below frames")]
+    let residue = (line % u64::from(frames)) as u32;
+    residue.min(frames - residue)
+}
+
 /// Two adjacent third-order intermodulation lines in a coherent capture.
 ///
 /// Check the carrier bins before rendering. For example, 18 and 19 kHz at
@@ -113,9 +178,8 @@ impl Im3Pair {
             2 * a + b,
             a + 2 * b,
         ] {
-            let residue = line % n;
-            let folded = residue.min(n - residue);
-            if folded == u64::from(lower) || folded == u64::from(upper) {
+            let folded = fold_bin(line, frames);
+            if folded == lower || folded == upper {
                 return None;
             }
         }
