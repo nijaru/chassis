@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — prime directly into a finite drain
+## Active milestone — measure direct FIR processing costs
 
-The [FIR preview](design/fir.md#source-aligned-selections) needs a second history-sized buffer only to append zeros when a selection starts during drain. [Next task](next-runtime-slice.md): restore real inputs and trailing silence directly in prepared history and remove that scratch buffer.
+The [preview](design/fir.md#source-aligned-selections) uses 65 taps, while [transition checks](design/validation.md#blackman-low-pass) show why a caller might choose 129. The extra delay is known but the processing cost has not been measured. [Next task](next-runtime-slice.md): measure prepared filtering and complementary splitting across tap counts before considering algorithm changes.
+
+## Completed — prime directly into a finite drain
+
+[Trailing silence](design/delay.md#priming) restores a partially drained history without a second buffer. [Checks](design/validation.md#priming-with-trailing-silence) cover explicit zero inputs, extreme counts and source-aligned previews.
 
 ## Completed — render a source-aligned FIR selection
 

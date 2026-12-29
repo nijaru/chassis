@@ -1,9 +1,9 @@
-# Current task — prime directly into a finite drain
+# Current task — measure direct FIR processing costs
 
-[Milestone](roadmap.md#active-milestone--prime-directly-into-a-finite-drain) · [Delay history](design/delay.md#priming) · [Source-aligned preview](design/fir.md#source-aligned-selections)
+[Milestone](roadmap.md#active-milestone--measure-direct-fir-processing-costs) · [Direct filtering](design/fir.md#cost-and-limits) · [Low-pass response](design/validation.md#blackman-low-pass)
 
-The [FIR example](../crates/chassis-dsp/examples/fir_preview.rs) copies source history into scratch just to append silent inputs already consumed during drain. The prepared ring has room for the complete history.
+Longer filters can narrow the transition but increase work per frame. Measure the prepared streaming path used by the standalone split before proposing optimizations.
 
-1. Let delay and FIR callers restore a preceding input slice followed by a count of silent frames directly into prepared history. Bound work by history length even for very large counts. Preserve ordinary priming ergonomics and avoid discarded convolution.
-2. Remove the preview’s scratch buffer and its error path. Compare against explicit silence through and beyond drain, including short sources, zero delay, one tap, stale state and extreme counts. Keep the full-render crop and heap checks.
-3. Run focused release and workspace checks. Document the storage change and distinguish silent input from resetting or skipping output without advancing time.
+1. Add a reproducible chassis-dsp benchmark for direct filtering and complementary splitting at 33, 65 and 129 taps with representative block sizes. Keep setup, design and input generation out of the timed region. Consume both outputs and preserve history across blocks.
+2. Provide a verification-only run that checks results against an independent reference. Account for any input copies or other work included in timings. Keep correctness and heap probes separate from timing.
+3. Run repeated release-profile measurements and workspace checks. Report environment, variation and cost per frame, without inferring hard realtime deadlines. Use the evidence to decide whether a specific optimization warrants investigation.

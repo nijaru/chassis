@@ -14,6 +14,8 @@ The [stereo example](../../crates/chassis-runtime/examples/support/stereo.rs) pr
 
 Before processing source frame n, call `line.prime(&source[..n])` to replace all prior state. The slice ends just before the next input and runs oldest to newest. A line of length d reads only the last d entries, so passing just that suffix is equivalent. Shorter slices put silence before the supplied frames, never stale history. An empty slice resets the line; zero delay ignores the slice.
 
+Use `prime_with_trailing_silence(preceding, silent)` when the last real input was followed by silent frames. It replaces history as if those frames had advanced the stream, without emitting their output. A zero count is ordinary priming. A count below d can leave pending audio; at least d silent frames leave the line at rest. For example, a three-frame line primed with [1, 2, 3, 4] and one silent frame retains [3, 4, 0]. The count can be as large as `usize::MAX`: the line subtracts it from d with saturation before selecting the source suffix. See [drain checks](validation.md#priming-with-trailing-silence).
+
 The line writes d slots in chronological order and makes the first slot the next output. This takes O(d) work without allocation, traversal of the skipped prefix or generation of discarded output. Supply the values actually fed to the line: for a feedback loop, raw source samples alone may not contain those values. See [priming checks](validation.md#finite-history-priming).
 
 ## Storage and lifecycle
