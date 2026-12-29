@@ -34,6 +34,18 @@ Invalid lengths or bins, non-finite samples, gain overflow and missing reference
 
 Each capture takes a peak scan and a normalized projection. The common bin calibration cancels. Divide the normalized projections before restoring relative scale, so neither absolute peak needs to fit. Work is linear with constant space. See [paired checks](validation.md#paired-captures).
 
+## Folded harmonics
+
+Use [`tone::harmonic_bin(frames, cycles, order, highest)`](../../crates/chassis-dsp/src/tone.rs) to predict where one harmonic would appear in a real capture. Require 0 < 2 × cycles < frames and 1 ≤ order ≤ highest. All arguments are u32. Invalid requests return `None`. No audio is needed.
+
+- `bin` is the nonnegative index for [single-bin measurement](#single-bin-measurement). Reduce order × cycles modulo N = frames to r, then take min(r, N − r). This handles repeated wraps and odd lengths.
+- `aliased` means the original frequency was strictly above Nyquist. Exactly Nyquist is not above it. Both DC and Nyquist can be destinations; their observed amplitude depends on phase.
+- `collision` is the lowest **other** positive order through highest with that same bin, or `None`. Order one is the carrier. A constant offset is not an order and can still contaminate DC.
+
+For example, at 48 kHz with 48 samples the third harmonic of 10 kHz lands at bin 18. It is unique through order five but shares that bin with order 21. A third harmonic of 12 kHz lands on its carrier and cannot be isolated from it by a bin reading.
+
+Orders coincide when equal up to sign modulo P = N / gcd(N, cycles). The query checks the first positive representatives and, at DC or Nyquist, the next repeat. It uses constant space and a Euclidean GCD rather than scanning orders. A unique placement does not exclude higher orders, noise or leakage. [THD](#harmonic-distortion) still rejects orders reaching Nyquist. See [folding checks](validation.md#folded-harmonics).
+
 ## Two-tone products
 
 Use [`Im3Pair::new(frames, a, b)`](../../crates/chassis-dsp/src/tone.rs) before rendering two coherent tones. The carrier bins a and b count cycles over the entire capture. With N = 480 at 48 kHz, bins 180 and 190 are 18 and 19 kHz. `pair.bins()` returns (170, 200): the adjacent third-order products at 17 and 20 kHz.

@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Folded harmonics
+
+At `ba46f5a` on macOS arm64 with Rust 1.98.0, [folding tests](../../crates/chassis-dsp/tests/folding.rs) compared 64,584 placements with an independent reflection walk in half-bin units and direct enumeration of competing orders. They covered lengths 3 through 48, every valid carrier, and every order through limits 1, 3, 17 and 96. Additional checks exercised invalid settings, DC, Nyquist, u32 maximum orders and lengths, and next collisions beyond the representable range.
+
+Cubing a unit cosine at bin 10 over 48 samples produced a folded third harmonic at bin 18 with peak 0.25. At bin 12 the third harmonic coincided with the carrier and the combined peak was 1. Complex errors were below 1e-14. THD through order three rejected both requests. Thread-local probes saw no heap activity in measured paths. These checks establish placement and specific synthetic levels, not alias rejection by a processor.
+
+Default and all-feature release builds each passed 54 focused checks across folding, IM3, transfer, harmonics, tone, response, EQ and tone doctests. Workspace totals were 641 default and 681 all features. Three isolated core consumers passed as regressions, as did warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on Rust 1.98.0 and 1.101.0.
+
 ### Two-tone products
 
 At `7e31057` on macOS arm64 with Rust 1.98.0, [IM3 tests](../../crates/chassis-dsp/tests/im3.rs) compared pair admission with an independent enumeration of signed frequency combinations through order three. All 26,212 combinations of lengths 0 through 64 and carrier indices 0 through floor(N/2) + 1 agreed. Separate checks covered u32 limits, folded second- and third-order collisions, and collisions away from the targets.

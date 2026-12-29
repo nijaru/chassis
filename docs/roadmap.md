@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — locate folded harmonics
+## Active milestone — inspect the compressor’s static curve
 
-[THD](design/measurement.md#harmonic-distortion) rejects orders reaching Nyquist. A caller investigating aliasing needs to know where an out-of-band harmonic would appear and whether another order shares its bin. [Next task](next-runtime-slice.md): expose checked harmonic placement without changing THD or inferring causation from a bin level.
+The [compressor](../crates/chassis-dsp/src/dynamics.rs) exposes smoothed gain reduction, but checking its target at another level requires duplicating the curve or advancing a detector. [Next task](next-runtime-slice.md): query the current static reduction without changing history.
+
+## Completed — locate folded harmonics
+
+[Harmonic placement](design/measurement.md#folded-harmonics) predicts the observed bin and first competing order. [Checks](design/validation.md#folded-harmonics) compare independent enumeration and cubic captures while keeping THD admission unchanged.
 
 ## Completed — identify two-tone intermodulation products
 

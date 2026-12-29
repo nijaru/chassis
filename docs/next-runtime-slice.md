@@ -1,9 +1,9 @@
-# Current task — locate folded harmonics
+# Current task — inspect the compressor’s static curve
 
-[Milestone](roadmap.md#active-milestone--locate-folded-harmonics) · [Harmonic distortion](design/measurement.md#harmonic-distortion) · [Two-tone products](design/measurement.md#two-tone-products)
+[Milestone](roadmap.md#active-milestone--inspect-the-compressors-static-curve) · [Dynamics](design/dynamics.md)
 
-The [THD checks](../crates/chassis-dsp/tests/harmonics.rs) intentionally reject harmonics at or above Nyquist. To investigate a candidate alias, a caller must calculate its observed bin and check whether another order would also land there.
+[`Compressor::gain_reduction_db`](../crates/chassis-dsp/src/dynamics.rs) reads the detector’s smoothed state. To plot or verify the current hard-knee curve a caller also needs the target reduction at a specified level without advancing the detector, reimplementing its slope or maintaining another settings copy.
 
-1. Provide a checked way to locate a single drive tone’s harmonic in a real capture, including repeated folding, and identify collisions through a caller-selected highest order. Keep THD admission unchanged. Reuse the bin and folding conventions used for IM3.
-2. Define order, carrier and length validity, DC, Nyquist, odd lengths, integer overflow and the limits of attribution. Avoid work proportional to arbitrarily large order numbers for a single query.
-3. Compare with independent small enumerations and known nonlinear captures. Check extreme orders, ambiguous placements, heap use and focused release and workspace gates. Record evidence separately from any claim about general alias rejection.
+1. Expose a read-only target reduction query. Define level units, silence, invalid inputs and extreme levels. Share the actual static curve with the processing path without imposing new checks on every sample or disturbing release through silence and unity ratio.
+2. Check known levels below, at and above threshold against independent references, instantaneous processing and active attack/release. Verify threshold and ratio edits take effect without changing current reduction, and compare uninterrupted clones.
+3. Check heap behavior, focused release builds, compressor benchmark correctness preflights and workspace gates. Document the distinction between static target, observed reduction and final mixed audio.
