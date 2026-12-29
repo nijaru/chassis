@@ -13,3 +13,4 @@ pub mod repair;
 pub mod response;
 #[cfg(feature = "spectral")]
 pub mod spectral;
+pub mod tone;
