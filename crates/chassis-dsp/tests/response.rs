@@ -3,7 +3,10 @@
 #[path = "../../test-support/heap.rs"]
 mod heap;
 
-use chassis_dsp::{eq::PeakingEq, response::from_impulse};
+use chassis_dsp::{
+    eq::PeakingEq,
+    response::{from_impulse, group_delay},
+};
 use heap::HeapProbe;
 use std::f64::consts::TAU;
 
@@ -70,6 +73,91 @@ fn finite_capture_does_not_invent_the_missing_tail() {
     assert!(error(&taps[..16]) > 1.);
     assert!(error(&taps) < 1e-10);
     probe.assert_empty();
+}
+
+#[test]
+fn pure_delay_survives_phase_wraps_and_extreme_scales() {
+    let mut capture = vec![0.; 65_538];
+    let probe = HeapProbe::start();
+    for peak in [f64::from_bits(1), -1., f64::MAX] {
+        capture[65_537] = peak;
+        for f in [0., 0.12345, 0.25, 0.5_f64.next_down(), 0.5] {
+            assert_eq!(group_delay(&capture, f), Some(65_537.));
+        }
+    }
+    for peak in [f64::from_bits(1), f64::MAX] {
+        assert_eq!(group_delay(&[peak, peak], 0.25), Some(0.5));
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn symmetric_taps_retain_fractional_delay_except_at_nulls() {
+    let probe = HeapProbe::start();
+    for f in [0., 0.037, 0.25, 0.33, 0.428] {
+        let delay = group_delay(&[0_f32, 1., 2., 2., 1.], f).unwrap();
+        assert!((delay - 2.5).abs() < 1e-12);
+    }
+    for f in [1. / 3., 0.5] {
+        assert_eq!(group_delay(&[1., 2., 2., 1.], f), None);
+    }
+    assert_eq!(group_delay(&[1., -1.], 0.), None);
+    assert_eq!(group_delay(&[1., -1. + f64::EPSILON], 0.), None);
+    // Equal and opposite taps plus a residual straddling the relative floor.
+    for scale in [1e-250, 1., 1e250] {
+        let residual = scale * f64::EPSILON;
+        assert_eq!(group_delay(&[scale, -scale, 32. * residual], 0.), None);
+        assert!(group_delay(&[scale, -scale, 33. * residual], 0.).is_some());
+    }
+    assert_eq!(
+        group_delay(&[1., -1. + 2_f64.powi(-40)], 0.),
+        Some(1. - 2_f64.powi(40))
+    );
+    probe.assert_empty();
+}
+
+#[test]
+fn asymmetric_echo_matches_closed_form_including_negative_delay() {
+    // H = 1 + a exp(-iωd). Differentiate its phase directly.
+    let taps = [1., 0., 0., 0., 0., 0.5];
+    for k in 0..=257 {
+        let f = f64::from(k) / 514.;
+        let cos = (TAU * f * 5.).cos();
+        let expected = 5. * (0.25 + 0.5 * cos) / (1.25 + cos);
+        assert!((group_delay(&taps, f).unwrap() - expected).abs() < 1e-13);
+    }
+    assert_eq!(group_delay(&taps, 0.5), Some(-5.));
+}
+
+#[test]
+fn peaking_center_delay_converges_as_ringing_decays() {
+    let f = 1_200. / 48_000.;
+    for db in [-12., 12.] {
+        let mut eq = PeakingEq::new(48_000., 1_200., 4., db).unwrap();
+        let mut taps = vec![0.; 8192];
+        taps[0] = 1.;
+        eq.process(&mut taps);
+        // Phase derivative of the prewarped analog prototype at its center.
+        let a = 10_f64.powf(db / 40.);
+        let expected = 8. * (a - a.recip()) / (TAU * f).sin();
+        let probe = HeapProbe::start();
+        assert!((group_delay(&taps[..16], f).unwrap() - expected).abs() > 1.);
+        assert!((group_delay(&taps, f).unwrap() - expected).abs() < 1e-10);
+        probe.assert_empty();
+    }
+}
+
+#[test]
+fn invalid_delay_inputs_and_silence_have_no_phase() {
+    assert_eq!(group_delay::<f64>(&[], 0.), None);
+    assert_eq!(group_delay(&[0., -0.], 0.25), None);
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(group_delay(&[1., bad], 0.), None);
+        assert_eq!(group_delay(&[1.], bad), None);
+    }
+    for bad in [-f64::MIN_POSITIVE, 0.5_f64.next_up()] {
+        assert_eq!(group_delay(&[1.], bad), None);
+    }
 }
 
 #[test]

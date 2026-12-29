@@ -35,30 +35,110 @@ pub fn from_impulse<T: Copy + Into<f64>>(
     let mut imaginary = Sum::default();
     for (n, &sample) in samples.iter().enumerate() {
         let sample = sample.into();
+        if sample != 0.0 {
+            let (sin, cos) = phase(cycles_per_sample, index(n));
+            real.add(sample * cos);
+            imaginary.add(-sample * sin);
+        }
+    }
+    let re = real.value();
+    let im = imaginary.value();
+    (re.is_finite() && im.is_finite()).then_some((re, im))
+}
+
+/// Group delay in samples at a frequency in cycles per sample.
+///
+/// Use the same finite capture as [`from_impulse`]. Leading silence adds delay;
+/// the result can be fractional or negative. This computes the negative phase
+/// derivative analytically, without unwrapping or sampling nearby frequencies.
+/// Two passes, constant space. No window or tail extrapolation.
+///
+/// Returns `None` for invalid frequencies (outside `0..=0.5`), non-finite
+/// samples, silence, or a response magnitude at most `16 * f64::EPSILON`
+/// times the sum of absolute taps. Above that numerical floor, readings near
+/// a null can still be very sensitive to noise or truncation.
+///
+/// ```
+/// use chassis_dsp::response::group_delay;
+/// // One sample of delay followed by a two-tap moving average.
+/// let capture = [0.0, 0.5, 0.5];
+/// assert_eq!(group_delay(&capture, 0.25), Some(1.5));
+/// assert_eq!(group_delay(&capture, 0.5), None); // Nyquist null
+/// ```
+#[must_use]
+pub fn group_delay<T: Copy + Into<f64>>(samples: &[T], cycles_per_sample: f64) -> Option<f64> {
+    if !(0.0..=0.5).contains(&cycles_per_sample) {
+        return None;
+    }
+    // A common scale cancels in the ratio. Normalize before weighting by n
+    // so even a subnormal or near-maximum impulse can be measured.
+    let mut peak = 0.0_f64;
+    let mut start = samples.len();
+    for (n, &sample) in samples.iter().enumerate() {
+        let tap = sample.into();
+        if !tap.is_finite() {
+            return None;
+        }
+        if tap != 0.0 {
+            start = start.min(n);
+            peak = peak.max(tap.abs());
+        }
+    }
+    if peak == 0.0 {
+        return None;
+    }
+    // Factor out the pure delay to keep the moment and phase arguments small.
+    let mut real = Sum::default();
+    let mut imaginary = Sum::default();
+    let mut weighted_real = Sum::default();
+    let mut weighted_imaginary = Sum::default();
+    let mut norm = Sum::default();
+    for (n, &sample) in samples[start..].iter().enumerate() {
+        let sample = sample.into();
         if sample == 0.0 {
             continue;
         }
-        // Reduce in turns before conversion to radians. The fused subtraction
-        // retains even a tiny fractional cycle after a long delay.
-        #[allow(clippy::cast_precision_loss)]
-        let n = n as f64;
-        let turns = cycles_per_sample.mul_add(n, -(cycles_per_sample * n).round());
-        // Measure from the nearest axis so exact quadrants have no leakage.
-        let (sin, cos) = if turns.abs() > 0.375 {
-            let (s, c) = (TAU * (turns.signum() * 0.5 - turns)).sin_cos();
-            (s, -c)
-        } else if turns.abs() > 0.125 {
-            let (s, c) = (TAU * (0.25 - turns.abs())).sin_cos();
-            (c.copysign(turns), s)
-        } else {
-            (TAU * turns).sin_cos()
-        };
-        real.add(sample * cos);
-        imaginary.add(-sample * sin);
+        let tap = sample / peak;
+        let n = index(n);
+        let (sin, cos) = phase(cycles_per_sample, n);
+        let re = tap * cos;
+        let im = -tap * sin;
+        real.add(re);
+        imaginary.add(im);
+        weighted_real.add(n * re);
+        weighted_imaginary.add(n * im);
+        norm.add(tap.abs());
     }
-    let re = real.total + real.correction;
-    let im = imaginary.total + imaginary.correction;
-    (re.is_finite() && im.is_finite()).then_some((re, im))
+    let (re, im) = (real.value(), imaginary.value());
+    if re.hypot(im) <= 16.0 * f64::EPSILON * norm.value() {
+        return None;
+    }
+    // -d arg(H)/dω = Re(Σ n h[n] exp(-iωn) / H).
+    let dot = weighted_real
+        .value()
+        .mul_add(re, weighted_imaginary.value() * im);
+    Some(index(start) + dot / re.mul_add(re, im * im))
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn index(n: usize) -> f64 {
+    n as f64
+}
+
+fn phase(cycles_per_sample: f64, n: f64) -> (f64, f64) {
+    // Reduce in turns before conversion to radians. The fused subtraction
+    // retains even a tiny fractional cycle after a long delay.
+    let turns = cycles_per_sample.mul_add(n, -(cycles_per_sample * n).round());
+    // Measure from the nearest axis so exact quadrants have no leakage.
+    if turns.abs() > 0.375 {
+        let (s, c) = (TAU * (turns.signum() * 0.5 - turns)).sin_cos();
+        (s, -c)
+    } else if turns.abs() > 0.125 {
+        let (s, c) = (TAU * (0.25 - turns.abs())).sin_cos();
+        (c.copysign(turns), s)
+    } else {
+        (TAU * turns).sin_cos()
+    }
 }
 
 // Neumaier summation: either the running sum or the new tap can dominate.
@@ -69,6 +149,10 @@ struct Sum {
 }
 
 impl Sum {
+    fn value(&self) -> f64 {
+        self.total + self.correction
+    }
+
     fn add(&mut self, term: f64) {
         let next = self.total + term;
         self.correction += if self.total.abs() >= term.abs() {
