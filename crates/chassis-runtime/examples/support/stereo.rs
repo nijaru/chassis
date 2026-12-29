@@ -1,6 +1,7 @@
 //! Shared example processors, not part of the SDK.
 use std::convert::Infallible;
 
+use chassis_dsp::delay::DelayLine;
 use chassis_runtime::{
     automation::{ParameterEvent, ParameterEvents},
     parameters::{FloatParameter, ParameterDescriptor, ParameterStore},
@@ -70,8 +71,7 @@ impl Delay {
 pub struct DelayProcessor {
     gain: GainProcessor,
     latency: usize,
-    lines: [Vec<f64>; 2],
-    position: usize,
+    lines: [DelayLine<f64>; 2],
 }
 
 impl Component for Delay {
@@ -91,12 +91,13 @@ impl Component for Delay {
         if !(1..=8).contains(&self.latency) || self.echo_after > 8 {
             return Err("unsupported delay");
         }
-        let length = self.latency + self.echo_after;
+        let line = || {
+            DelayLine::new(self.latency + self.echo_after).map_err(|_| "delay allocation failed")
+        };
         Ok(DelayProcessor {
             gain: Gain.activate(config, parameters, state).unwrap(),
             latency: self.latency,
-            lines: [vec![0.0; length], vec![0.0; length]],
-            position: 0,
+            lines: [line()?, line()?],
         })
     }
 }
@@ -107,14 +108,13 @@ impl Processor for DelayProcessor {
     }
 
     fn tail(&self) -> TailLength {
-        TailLength::FiniteSamples(u64::try_from(self.lines[0].len()).unwrap())
+        TailLength::FiniteSamples(u64::try_from(self.lines[0].delay()).unwrap())
     }
 
     fn reset(&mut self) {
         for line in &mut self.lines {
-            line.fill(0.0);
+            line.reset();
         }
-        self.position = 0;
     }
 }
 
@@ -124,19 +124,16 @@ impl Process<f64> for DelayProcessor {
         block.for_each_channel(|mut channel| {
             let index = channel.output_endpoint().unwrap().channel() as usize;
             let line = &mut self.lines[index];
-            for (frame, sample) in channel.output_mut().unwrap().iter_mut().enumerate() {
-                let slot = (self.position + frame) % line.len();
-                let direct = (slot + line.len() - self.latency) % line.len();
-                let output = if direct == slot {
-                    line[slot]
-                } else {
-                    line[direct] + 0.5 * line[slot]
-                };
-                line[slot] = *sample;
-                *sample = output;
+            let output = channel.output_mut().unwrap();
+            if line.delay() == self.latency {
+                line.process(output);
+            } else {
+                for sample in output {
+                    let direct = line.tap(self.latency).expect("prepared direct tap");
+                    *sample = direct + 0.5 * line.process_sample(*sample);
+                }
             }
         });
-        self.position = (self.position + block.frame_count() as usize) % self.lines[0].len();
         Ok(())
     }
 }
