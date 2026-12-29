@@ -73,6 +73,12 @@ impl<S: Copy> DelayLine<S> {
         Some(self.history[index])
     }
 
+    // Traverse both contiguous parts of the ring without per-tap indexing.
+    pub(crate) fn newest_first(&self) -> impl Iterator<Item = S> + '_ {
+        let (recent, older) = self.history.split_at(self.next);
+        recent.iter().rev().chain(older.iter().rev()).copied()
+    }
+
     /// Advance once, returning the input from `delay()` samples ago.
     #[inline]
     #[must_use]
