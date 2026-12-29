@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — measure gain reduction from paired samples
+## Active milestone — locate a probe in a delayed capture
 
-The [linked example](../crates/chassis-dsp/examples/linked_compressor.rs) checks one frame of gain reduction from audio but reads detector state to measure a trajectory. [Next task](next-runtime-slice.md): let callers characterize a gain stage from aligned input and output samples without access to its detector.
+[Sample-pair measurements](design/measurement.md#gain-reduction-from-audio) require aligned audio. [Next task](next-runtime-slice.md): locate a known probe in an output capture before comparing corresponding samples.
+
+## Completed — measure gain reduction from paired samples
+
+[Signed reduction](design/measurement.md#gain-reduction-from-audio) recovers a gain trajectory from aligned nonzero audio. [Checks](design/validation.md#gain-reduction-from-audio) compare all 721 readings, first crossing and settling with the linked detector.
 
 ## Completed — measure settling in a finite capture
 

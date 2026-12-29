@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Gain reduction from audio
+
+At `b973998` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-dsp/tests/gain.rs) checked both polarities, mixed f32/f64 samples, unity, attenuation, boost, signed zeros and non-finite samples. Adjacent magnitudes at 2⁻¹⁰²², 1 and 2¹⁰²³ resolved a reduction within 1e-30 dB of 20 ε / ln(10). Octave references through the largest finite f64 paired with the smallest subnormal agreed within 1e-11 dB. Swapping the nonzero inputs reversed the sign. Thread-local probes saw no heap activity on measured paths.
+
+The [isolated linked example](../../crates/chassis-dsp/examples/linked_compressor.rs) recovered all 721 reduction readings from aligned left-channel samples within 1e-11 dB of a separate detector. Both trajectories closed half the post-edit gap at frame 333 and stayed within 1.25 dB of 3 dB from frame 431 through 480. All three isolated core consumers passed.
+
+Release gain, step and dynamics tests plus gain and response doctests passed 47 checks per feature configuration. Workspace totals were 661 default and 701 all features. Warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Observed settling
 
 At `f66df25` on macOS arm64 with Rust 1.98.0, [step tests](../../crates/chassis-dsp/tests/step.rs) checked the final in-band run for all 36 monotonic [attack and release cases](#step-crossings). The start matched the analytical crossing boundary for the corresponding residual tolerance. Each exact run length qualified and one more required frame did not. Independent captures checked both inclusive edges, zero tolerance, late excursions, short windows and non-finite readings. Thread-local probes saw no heap activity on measured paths.

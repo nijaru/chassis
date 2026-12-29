@@ -44,7 +44,7 @@ Threshold and ratio edits affect the query immediately. Attack, release, sample 
 
 `gain_reduction_db()` reads the nonnegative smoothed reduction from the most recent detector update, whether self-detected or externally keyed. After a block this is the last frame’s value, not a maximum. It starts at zero and returns to zero on reset. At 1:1 it can still show release from an earlier ratio. Reading copies one scalar without advancing history. Empty blocks, threshold edits and ratio edits leave it unchanged. Clones initially agree and then evolve independently.
 
-The reading describes the compressor before any wet/dry mix. It follows release through processed silence even though both output samples are zero. The [standalone example](../../crates/chassis-dsp/examples/linked_compressor.rs) checks the reading against nonzero audio, then follows it through silence.
+The reading describes the compressor before any wet/dry mix. It follows release through processed silence even though both output samples are zero. The [standalone example](../../crates/chassis-dsp/examples/linked_compressor.rs) compares every reading with [reduction measured from aligned audio](measurement.md#gain-reduction-from-audio), then follows the detector alone through silence.
 
 ## Threshold changes
 

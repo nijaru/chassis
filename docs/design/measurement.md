@@ -4,6 +4,16 @@ These pre-alpha utilities in [`chassis-dsp`](../../crates/chassis-dsp) operate o
 
 For calibrated one-sided bin energy and finite selection boundaries, see [short-time spectral analysis](spectral.md#energy-and-phase). That path requires the optional `spectral` feature.
 
+## Gain reduction from audio
+
+Call [`gain::reduction_db(input, output)`](../../crates/chassis-dsp/src/gain.rs) on corresponding f32 or f64 samples from the same channel. The result is 20 log10(|input| / |output|) in dB. Attenuation is positive, boost negative. Equal magnitudes give zero even if polarity flips.
+
+Align the samples for path delay first. The ratio measures applied gain when the output is that input multiplied by a scalar. Filtering, additive signals, clipping or a timing mismatch can change the ratio without a gain change. A wet/dry mix measures the combined path, not the wet detector. For a frequency-specific complex ratio use [paired tone captures](#paired-captures).
+
+Silent input or any non-finite sample gives `None`. Multiplying silence by any finite gain still gives silence, so no detector history can be recovered. Nonzero input and zero output give positive infinity, which can also result from rounding to zero. Use a nonzero probe with enough headroom and resolution. Do not drop missing readings to make a [crossing](#step-crossings) or [settling](#observed-settling) query succeed: that changes the time axis. Both queries require finite readings.
+
+The [linked example](../../crates/chassis-dsp/examples/linked_compressor.rs) uses the left program channel, including when the right channel drives the detector. It takes the pre-edit reading from audio and uses a known 3 dB target. [Checks](validation.md#gain-reduction-from-audio) compare the resulting trajectory with independent detector readings.
+
 ## Step crossings
 
 Call [`response::step_crossing(&readings_db, initial_db, target_db, fraction)`](../../crates/chassis-dsp/src/response.rs) with the value just before a step, its expected destination and a fraction in (0, 1]. Record one f32 or f64 reading **after** each frame. Do not prepend the initial value. The target need not occur in the capture.

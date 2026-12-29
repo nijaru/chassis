@@ -1,9 +1,9 @@
-# Current task — measure gain reduction from paired samples
+# Current task — locate a probe in a delayed capture
 
-[Milestone](roadmap.md#active-milestone--measure-gain-reduction-from-paired-samples) · [Observed settling](design/measurement.md#observed-settling)
+[Milestone](roadmap.md#active-milestone--locate-a-probe-in-a-delayed-capture) · [Gain reduction from audio](design/measurement.md#gain-reduction-from-audio)
 
-The [linked example](../crates/chassis-dsp/examples/linked_compressor.rs) calculates reduction from one output/input ratio. Its crossing and settling measurements still use internal detector readings. A caller testing a gain stage without access to that state needs a trajectory derived from audio.
+A caller measuring a gain stage from audio must align the captures before comparing samples. The [linked example](../crates/chassis-dsp/examples/linked_compressor.rs) knows its delay is zero. A recording may include unknown leading frames.
 
-1. Provide an independent operation for signed dB reduction from aligned sample magnitudes. Define attenuation, boost, silence and invalid inputs. Avoid intermediate ratio overflow or underflow and preserve small changes near unity. State when a sample ratio measures applied gain rather than an arbitrary waveform change.
-2. Use a nonzero probe in the linked example to compare audio-derived crossings and settling with the detector. Check extreme scales, signs, exact unity, near-unity changes and heap behavior against independent references.
-3. Run focused release and workspace checks and isolated consumers. Document alignment, gain-only assumptions and why silent program samples cannot reveal detector history.
+1. Locate a known finite probe in a longer recording using a bounded search over whole-frame offsets with full overlap. Report match strength and polarity so callers can judge the result. Define ambiguity, invalid input and silence. Keep this offline operation independent of a processor or FFT.
+2. Test known offsets, inversion, scale changes, noise, repeated probes and capture edges. Check an aligned gain measurement against an independent reference and verify heap behavior.
+3. Run focused release and workspace checks. Document search cost, probe assumptions and why the result is neither fractional delay nor a general latency guarantee.
