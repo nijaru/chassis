@@ -7,6 +7,7 @@
 
 pub mod dynamics;
 pub mod eq;
+mod fourier;
 pub mod gain;
 pub mod meter;
 pub mod repair;

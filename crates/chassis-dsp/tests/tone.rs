@@ -6,7 +6,7 @@ mod heap;
 use chassis_dsp::{
     eq::PeakingEq,
     meter::{rms, sample_peak},
-    tone::CoherentTone,
+    tone::{CoherentTone, harmonics},
 };
 use heap::HeapProbe;
 use std::f64::consts::TAU;
@@ -132,8 +132,10 @@ fn settled_eq_gain_matches_prepared_response() {
                 tone.fill(period * 960, &mut block);
                 eq.process(&mut block);
             }
-            let measured = rms(&block) * 2_f64.sqrt() / 0.125;
-            assert!((measured - re.hypot(im)).abs() < 1e-11);
+            let measured = harmonics(&block, cycles, 10).unwrap();
+            assert!((measured.fundamental_peak / 0.125 - re.hypot(im)).abs() < 1e-11);
+            assert!((measured.fundamental_peak - rms(&block) * 2_f64.sqrt()).abs() < 1e-11);
+            assert!(measured.thd < 1e-11);
             probe.assert_empty();
         }
     }

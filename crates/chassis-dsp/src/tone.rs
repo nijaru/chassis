@@ -1,6 +1,100 @@
-//! Periodic test signals for finite measurements.
+//! Coherent sine generation and harmonic measurements.
 
+use crate::fourier::{Sum, sin_cos};
 use core::f64::consts::TAU;
+
+/// Selected-bin measurement of a coherent capture. See [`harmonics`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Harmonics {
+    /// Linear peak amplitude of the fundamental, not the peak of the waveform.
+    pub fundamental_peak: f64,
+    /// Root-sum-square of harmonic amplitudes divided by `fundamental_peak`.
+    /// A ratio of 0.01 means 1% THD.
+    pub thd: f64,
+}
+
+/// Measure a complete rectangular capture containing `cycles` fundamental cycles.
+///
+/// Includes orders 2 through `highest` in THD, not DC or other bins. This is
+/// not THD+N. Leakage, aliasing and noise *in* selected bins count as signal.
+/// Use steady-state samples without a taper. No allocation or FFT; one pass to
+/// find the scale and one per order, including the fundamental.
+///
+/// Returns `None` for more than `u32::MAX` frames, zero cycles, `highest < 2`,
+/// a requested bin at or above Nyquist, non-finite samples, or a fundamental
+/// peak that cannot be represented as a positive finite f64. Also rejects a
+/// fundamental DFT magnitude at or below `16 * f64::EPSILON * Σ |sample|`.
+/// This numerical guard is not a noise threshold.
+///
+/// ```
+/// use chassis_dsp::tone::{CoherentTone, harmonics};
+/// let mut capture = [0.; 480];
+/// CoherentTone::new(480, 10, 1., 0.).unwrap().fill(0, &mut capture);
+/// for x in &mut capture {
+///     *x += 0.02 * *x * *x; // DC and a second harmonic at 1% each
+/// }
+/// let result = harmonics(&capture, 10, 5).unwrap();
+/// assert!((result.fundamental_peak - 1.).abs() < 1e-14);
+/// assert!((result.thd - 0.01).abs() < 1e-14);
+/// ```
+#[must_use]
+pub fn harmonics<T: Copy + Into<f64>>(
+    samples: &[T],
+    cycles: u32,
+    highest: u32,
+) -> Option<Harmonics> {
+    let frames = u32::try_from(samples.len()).ok()?;
+    let last = cycles.checked_mul(highest)?;
+    if cycles == 0 || highest < 2 || 2 * u64::from(last) >= u64::from(frames) {
+        return None;
+    }
+    let mut peak = 0.0_f64;
+    for &sample in samples {
+        let value = sample.into();
+        if !value.is_finite() {
+            return None;
+        }
+        peak = peak.max(value.abs());
+    }
+    if peak == 0.0 {
+        return None;
+    }
+
+    let normalized = || samples.iter().map(|&sample| sample.into() / peak);
+    let mut norm = Sum::default();
+    let fundamental = magnitude(normalized().inspect(|x| norm.add(x.abs())), frames, cycles);
+    let fundamental_peak = (2.0 * fundamental / f64::from(frames)) * peak;
+    if fundamental <= 16.0 * f64::EPSILON * norm.value()
+        || !fundamental_peak.is_finite()
+        || fundamental_peak == 0.0
+    {
+        return None;
+    }
+    let mut distortion = 0.0_f64;
+    for order in 2..=highest {
+        distortion = distortion.hypot(magnitude(normalized(), frames, order * cycles));
+    }
+    Some(Harmonics {
+        fundamental_peak,
+        thd: distortion / fundamental,
+    })
+}
+
+fn magnitude(samples: impl Iterator<Item = f64>, frames: u32, bin: u32) -> f64 {
+    let mut real = Sum::default();
+    let mut imaginary = Sum::default();
+    for (n, value) in (0_u32..).zip(samples) {
+        // Reduce in integers before division: rounding bin/N first can
+        // leak a strong fundamental into weak bins on long captures.
+        let residue = u64::from(n) * u64::from(bin) % u64::from(frames);
+        #[allow(clippy::cast_precision_loss, reason = "residue is below frames (u32)")]
+        let turns = residue as f64 / f64::from(frames);
+        let (sin, cos) = sin_cos(turns - turns.round());
+        real.add(value * cos);
+        imaginary.add(-value * sin);
+    }
+    real.value().hypot(imaginary.value())
+}
 
 /// A sine completing an integer number of cycles per capture.
 ///
