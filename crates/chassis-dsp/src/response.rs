@@ -1,6 +1,98 @@
-//! Step and frequency response from caller-owned captures.
+//! Probe alignment, step and frequency response from caller-owned captures.
 
-use crate::fourier::{Sum, sin_cos};
+use crate::{
+    fourier::{Sum, sin_cos},
+    meter::sample_peak,
+};
+
+/// Strongest full-overlap match from [`locate_probe`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProbeMatch {
+    /// Zero-based index of the first matching frame in the supplied capture.
+    pub offset: usize,
+    /// Signed normalized dot product in `[-1, 1]`. Negative indicates inversion.
+    pub correlation: f64,
+    /// Largest absolute correlation at another offset, including ties.
+    /// `None` if no other full window has nonzero energy.
+    pub runner_up_magnitude: Option<f64>,
+}
+
+/// Locate a known probe in a recording at whole-frame resolution.
+///
+/// Search all full windows of `capture`, or pass a subslice to bound the search.
+/// Choose the largest absolute normalized dot product without removing DC.
+/// Exact ties favor the earliest offset. Check both the strength and the gap
+/// to the runner-up: repeated patterns can give equally strong matches.
+///
+/// Returns `None` for an empty or silent probe, a shorter recording, any
+/// non-finite sample or no nonzero correlation. Silent windows are skipped.
+/// Uses constant space and O(probe length × number of offsets) work offline.
+///
+/// ```
+/// use chassis_dsp::{gain::reduction_db, response::locate_probe};
+/// let probe = [1_f32, -1., 1., 1.];
+/// let recorded = [0., 0., -0.5, 0.5, -0.5, -0.5, 0.];
+/// let hit = locate_probe(&probe, &recorded).unwrap();
+/// assert_eq!(hit.offset, 2);
+/// assert!(hit.correlation < -0.99);
+/// let db = reduction_db(probe[0], recorded[hit.offset]).unwrap();
+/// assert!((db - 6.0206).abs() < 1e-5);
+/// ```
+#[must_use]
+pub fn locate_probe<P: Copy + Into<f64>, C: Copy + Into<f64>>(
+    probe: &[P],
+    capture: &[C],
+) -> Option<ProbeMatch> {
+    if probe.is_empty() || probe.len() > capture.len() {
+        return None;
+    }
+    let peak = sample_peak(probe);
+    if !peak.is_finite() || peak == 0.0 {
+        return None;
+    }
+    let mut energy = Sum::default();
+    for &sample in probe {
+        let x = sample.into() / peak;
+        energy.add(x * x);
+    }
+    let mut best: Option<ProbeMatch> = None;
+    for (offset, window) in capture.windows(probe.len()).enumerate() {
+        // Scale each window separately so a loud transient elsewhere cannot
+        // erase a quiet match. Divide directly even for subnormal peaks.
+        let scale = sample_peak(window);
+        if !scale.is_finite() {
+            return None;
+        }
+        if scale == 0.0 {
+            continue;
+        }
+        let mut dot = Sum::default();
+        let mut power = Sum::default();
+        for (&p, &sample) in probe.iter().zip(window) {
+            let y = sample.into() / scale;
+            dot.add((p.into() / peak) * y);
+            power.add(y * y);
+        }
+        let correlation = (dot.value() / (energy.value() * power.value()).sqrt()).clamp(-1.0, 1.0);
+        match &mut best {
+            Some(hit) if hit.correlation.abs() >= correlation.abs() => {
+                hit.runner_up_magnitude = Some(
+                    hit.runner_up_magnitude
+                        .unwrap_or(0.0)
+                        .max(correlation.abs()),
+                );
+            }
+            _ => {
+                best = Some(ProbeMatch {
+                    offset,
+                    correlation,
+                    runner_up_magnitude: best.map(|hit| hit.correlation.abs()),
+                });
+            }
+        }
+    }
+    best.filter(|hit| hit.correlation != 0.0)
+}
 
 /// Outcome of a valid step measurement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
