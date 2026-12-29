@@ -1,4 +1,4 @@
-//! Coherent sine generation and harmonic measurements.
+//! Coherent sine generation, harmonic and intermodulation measurements.
 
 use crate::{
     fourier::{Sum, sin_cos},
@@ -33,7 +33,15 @@ pub fn bin<T: Copy + Into<f64>>(samples: &[T], k: u32) -> Option<(f64, f64)> {
     if frames == 0 || k > frames / 2 {
         return None;
     }
-    let scale = sample_peak(samples);
+    scaled_bin(samples, frames, k, sample_peak(samples))
+}
+
+fn scaled_bin<T: Copy + Into<f64>>(
+    samples: &[T],
+    frames: u32,
+    k: u32,
+    scale: f64,
+) -> Option<(f64, f64)> {
     if !scale.is_finite() {
         return None;
     }
@@ -49,6 +57,99 @@ pub fn bin<T: Copy + Into<f64>>(samples: &[T], k: u32) -> Option<(f64, f64)> {
     let re = 2.0 * cos / n * scale;
     let im = -2.0 * sin / n * scale;
     re.hypot(im).is_finite().then_some((re, im))
+}
+
+/// Two adjacent third-order intermodulation lines in a coherent capture.
+///
+/// Check the carrier bins before rendering. For example, 18 and 19 kHz at
+/// 48 kHz over 480 frames give products at 17 and 20 kHz:
+///
+/// ```
+/// use chassis_dsp::tone::{CoherentTone, Im3Pair};
+/// let pair = Im3Pair::new(480, 180, 190).unwrap();
+/// assert_eq!(pair.bins(), (170, 200));
+/// let mut audio = [0.; 480];
+/// let mut other = [0.; 480];
+/// CoherentTone::new(480, 180, 0.5, 0.).unwrap().fill(0, &mut audio);
+/// CoherentTone::new(480, 190, 0.5, 0.).unwrap().fill(0, &mut other);
+/// for (sample, y) in audio.iter_mut().zip(other) {
+///     let x = *sample + y;
+///     *sample = x + 0.1 * x.powi(3);
+/// }
+/// let (lower, upper) = pair.peaks(&audio).unwrap();
+/// assert!((lower - 0.009375).abs() < 1e-14);
+/// assert!((upper - 0.009375).abs() < 1e-14);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Im3Pair {
+    frames: u32,
+    lower: u32,
+    upper: u32,
+}
+
+impl Im3Pair {
+    /// For carrier cycle counts `a < b`, require both `2a − b` and `2b − a`
+    /// strictly between DC and Nyquist. Reject either target overlapping any
+    /// other product through third order, including aliases of real signals.
+    /// Collisions away from the targets are allowed.
+    #[must_use]
+    pub fn new(frames: u32, a: u32, b: u32) -> Option<Self> {
+        let spacing = b.checked_sub(a)?;
+        let lower = a.checked_sub(spacing)?;
+        let upper = b.checked_add(spacing)?;
+        // This also puts both carriers strictly between the two targets.
+        let n = u64::from(frames);
+        if spacing == 0 || lower == 0 || 2 * u64::from(upper) >= n {
+            return None;
+        }
+        let (a, b) = (u64::from(a), u64::from(b));
+        for line in [
+            2 * a,
+            2 * b,
+            b - a,
+            a + b,
+            3 * a,
+            3 * b,
+            2 * a + b,
+            a + 2 * b,
+        ] {
+            let residue = line % n;
+            let folded = residue.min(n - residue);
+            if folded == u64::from(lower) || folded == u64::from(upper) {
+                return None;
+            }
+        }
+        Some(Self {
+            frames,
+            lower,
+            upper,
+        })
+    }
+
+    /// Lower and upper product bins, in cycles per capture.
+    #[must_use]
+    pub const fn bins(&self) -> (u32, u32) {
+        (self.lower, self.upper)
+    }
+
+    /// Linear peak amplitudes at the lower and upper bins, not an IMD ratio.
+    /// Uses the same calibration as [`bin`]. Returns `None` for a length
+    /// mismatch, non-finite samples or peak overflow. Silence gives two zeros.
+    ///
+    /// No carrier detection: leakage, noise and higher-order products in these
+    /// bins also contribute. Three linear passes, constant space, no FFT.
+    #[must_use]
+    pub fn peaks<T: Copy + Into<f64>>(&self, samples: &[T]) -> Option<(f64, f64)> {
+        if samples.len() != self.frames as usize {
+            return None;
+        }
+        let scale = sample_peak(samples);
+        let peak = |k| {
+            let (re, im) = scaled_bin(samples, self.frames, k, scale)?;
+            Some(re.hypot(im))
+        };
+        Some((peak(self.lower)?, peak(self.upper)?))
+    }
 }
 
 /// Complex output/input ratio at bin `k` of two aligned, equal-length captures.
