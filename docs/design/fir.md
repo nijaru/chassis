@@ -12,6 +12,16 @@ For tap i, multiply sinc(2 cutoff × (i − D)) by the symmetric Blackman window
 
 Cutoff names the ideal low-pass edge, not a −3 dB point or a stopband guarantee. With a well-resolved transition the edge is near half amplitude (−6 dB). A longer window generally narrows the transition at the cost of more group delay, history and work per sample. Near DC or Nyquist the available transition can be too narrow for the chosen length. Measure the [actual response](measurement.md#frequency-response) at the frequencies that matter. See [design checks](validation.md#blackman-low-pass).
 
+## Complementary bands
+
+Prepare one [`ComplementaryFir`](../../crates/chassis-dsp/src/fir.rs) per channel with a borrowed or owned response. Use [`blackman_low_pass`](#blackman-low-pass) for a low/high split. The constructor checks for a nonempty, finite, odd-length, exactly symmetric sequence. It does not check frequency shape or normalize the supplied taps. A single coefficient g produces g x and (1 − g) x with zero delay. An ordinary `Fir` still accepts even or asymmetric responses.
+
+For N taps and D = (N − 1)/2, `process_sample(x)` returns `[low, high]`. It reads x[n − D] before advancing the FIR, computes low by direct convolution and subtracts low from that aligned input to get high. This uses one N − 1 sample history and one convolution. The complementary impulse response is negative low-pass taps with one added to the center tap.
+
+For blocks, `process(&mut low, &mut high)` takes input in the first slice, replaces it with low and overwrites the second slice with high. A length mismatch returns `BandLengthMismatch` before changing either buffer or the shared history. Empty pairs do nothing. `reset()` discards both bands’ history. A clone copies the current state. Feed `drain_samples()` (N − 1) zeros to drain both bands; `delay()` returns D, not the drain length.
+
+Unmodified bands sum to the input delayed by D up to floating-point rounding. Near an equal split each band can have half the amplitude, so their separate powers need not sum to input power. Preserve headroom for the subtraction. Changes to either band can change the sum, phase or timing. See [reconstruction checks](validation.md#complementary-fir-bands).
+
 ## Order and history
 
 For N coefficients h, output sample n is the sum of `h[k] × x[n − k]` for k from 0 to N − 1. The first coefficient multiplies the current input. Earlier inputs start at zero. `process_sample` returns one output; `process` applies the same operation in place. Arbitrary partitions, including empty blocks, preserve history.

@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — split a signal into complementary bands
+## Active milestone — prime finite history for a preview
 
-The [low-pass alignment check](../crates/chassis-dsp/tests/low_pass.rs) runs a separate dry delay alongside the FIR. [Next task](next-runtime-slice.md): produce low and high bands that recombine to the delayed input using a single history and one convolution.
+A [direct FIR](design/fir.md) needs at most N − 1 preceding inputs to resume a stream. Processing those inputs normally computes up to N − 1 convolutions that the caller discards. [Next task](next-runtime-slice.md): restore the input history directly and check the resumed output against a full render.
+
+## Completed — split a signal into complementary bands
+
+[Complementary bands](design/fir.md#complementary-bands) use one convolution and the FIR’s own history. [Checks](design/validation.md#complementary-fir-bands) compare each band with independent convolution and their sum with the delayed input.
 
 ## Completed — design a linear-phase low-pass FIR
 
