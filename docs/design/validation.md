@@ -396,6 +396,16 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Blackman low-pass
+
+At `5c9eea4` on macOS arm64 with Rust 1.98.0, [design tests](../../crates/chassis-dsp/tests/low_pass.rs) compared 25 length/cutoff pairs with an independent cosine-windowed ideal response. Coefficients agreed within 3e-15. Tests from 5 through 4,097 taps included the smallest positive subnormal cutoff and the f64 immediately below Nyquist. Coefficients were finite and bitwise symmetric; measured DC magnitude was within 5e-16 of unity. Rejected designs preserved caller storage.
+
+At cutoff 0.125 cycles/sample, both 33 and 129 taps measured within 0.0002 of half amplitude at the edge. At 0.140625 cycles/sample the shorter filter exceeded 0.29 magnitude and the longer fell below 0.011. The 129-tap response was within 3e-5 of unity at 0.0625 and below 4e-5 at 0.1875. These are spot checks, not band-wide limits. Group delay at four frequencies matched 16 and 64 samples respectively within 1e-11 samples.
+
+For an impulse at index 11, a 65-tap direct filter processed in seven-frame blocks peaked at index 43, matching the dry path delayed by 32 frames. Thread-local probes saw no heap activity during measured design, rejection or prepared processing.
+
+Release low-pass, FIR, delay and response tests plus corresponding doctests passed 32 checks per feature configuration. Workspace totals were 698 default and 738 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Direct FIR filtering
 
 At `0beed49` on macOS arm64 with Rust 1.98.0, [FIR tests](../../crates/chassis-dsp/tests/fir.rs) compared 97 inputs plus drain against an independent forward scatter. Exact dyadic coefficients at lengths 1, 2, 3, 6, 17, 64 and 111 matched for every block size from one through the drained length. An impulse reproduced unit gain at sample 2 and a half-level echo at 5. The measured complex response matched the analytical sum at six frequencies within 1e-14.

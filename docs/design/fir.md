@@ -2,6 +2,16 @@
 
 [`fir::Fir`](../../crates/chassis-dsp/src/fir.rs) applies a short, fixed impulse response to one f64 stream. Pass a borrowed coefficient slice to `Fir::new` to share it across independent channels, or move a `Vec<f64>` into the filter to retain it without copying. `coefficients()` returns the original sequence in processing order. Setup rejects empty and non-finite sequences. A single coefficient applies a gain; an all-zero sequence is a valid mute.
 
+## Blackman low-pass
+
+Use `blackman_low_pass(cutoff_hz / sample_rate, &mut taps)` to fill an odd-length f64 slice. The returned delay D = (N − 1)/2 is in samples. For a 65-tap filter at 48 kHz, a 6 kHz cutoff is 0.125 cycles per sample and the delay is 32 frames. Pass the taps to `Fir::new` and use a [delay line](delay.md) of 32 frames to align an unfiltered path. Draining the filter still takes 64 zero inputs.
+
+The length must be odd from 5 through `u32::MAX`; a three-tap symmetric Blackman window would retain only its center. The cutoff must be finite and strictly between 0 and 0.5 cycles per sample. Invalid requests leave the slice untouched. Design takes linear work and constant extra storage without heap allocation. It evaluates trigonometric functions, so prepare outside sample processing.
+
+For tap i, multiply sinc(2 cutoff × (i − D)) by the symmetric Blackman window 0.42 − 0.5 cos(θ) + 0.08 cos(2θ), where θ = 2πi/(N − 1) and sinc(x) = sin(πx)/(πx) with sinc(0) = 1. The implementation omits the common cutoff factor, evaluates one half, mirrors it and normalizes by a compensated sum for unity DC. Near zero cutoff the result approaches the normalized window.
+
+Cutoff names the ideal low-pass edge, not a −3 dB point or a stopband guarantee. With a well-resolved transition the edge is near half amplitude (−6 dB). A longer window generally narrows the transition at the cost of more group delay, history and work per sample. Near DC or Nyquist the available transition can be too narrow for the chosen length. Measure the [actual response](measurement.md#frequency-response) at the frequencies that matter. See [design checks](validation.md#blackman-low-pass).
+
 ## Order and history
 
 For N coefficients h, output sample n is the sum of `h[k] × x[n − k]` for k from 0 to N − 1. The first coefficient multiplies the current input. Earlier inputs start at zero. `process_sample` returns one output; `process` applies the same operation in place. Arbitrary partitions, including empty blocks, preserve history.

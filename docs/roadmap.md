@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — design a linear-phase low-pass FIR
+## Active milestone — split a signal into complementary bands
 
-[Direct filtering](design/fir.md) accepts a measured or designed response. A caller who needs a low-pass filter with known whole-frame delay still has to design and normalize the coefficients. [Next task](next-runtime-slice.md): generate an odd-length windowed-sinc response and quantify its limits.
+The [low-pass alignment check](../crates/chassis-dsp/tests/low_pass.rs) runs a separate dry delay alongside the FIR. [Next task](next-runtime-slice.md): produce low and high bands that recombine to the delayed input using a single history and one convolution.
+
+## Completed — design a linear-phase low-pass FIR
+
+[Blackman low-pass design](design/fir.md#blackman-low-pass) writes symmetric, DC-normalized coefficients and returns a whole-frame alignment delay. [Checks](design/validation.md#blackman-low-pass) cover cutoff extremes, transition width, group delay and dry-path alignment.
 
 ## Completed — apply a short impulse response
 
