@@ -1,9 +1,9 @@
-# Current task — measure settling in a finite capture
+# Current task — measure gain reduction from paired samples
 
-[Milestone](roadmap.md#active-milestone--measure-settling-in-a-finite-capture) · [Step crossings](design/measurement.md#step-crossings)
+[Milestone](roadmap.md#active-milestone--measure-gain-reduction-from-paired-samples) · [Observed settling](design/measurement.md#observed-settling)
 
-A [first crossing](../crates/chassis-dsp/tests/step.rs) counts even if the trajectory immediately reverses. To judge when a measurement window can begin, a caller also needs to know whether the observed response stayed near its target.
+The [linked example](../crates/chassis-dsp/examples/linked_compressor.rs) calculates reduction from one output/input ratio. Its crossing and settling measurements still use internal detector readings. A caller testing a gain stage without access to that state needs a trajectory derived from audio.
 
-1. Locate the first frame of the final uninterrupted run within a caller-selected dB tolerance of a known target. Require a minimum number of observed frames in the band. Keep frame numbering consistent with step crossings and distinguish invalid data from insufficient evidence.
-2. Check boundary equality, overshoot, late excursions, short captures, non-finite data and analytical compressor examples. Verify heap behavior. Do not infer behavior beyond the capture.
-3. Run focused release and workspace checks. Document the difference between first crossing, observed settling and an assumed time constant.
+1. Provide an independent operation for signed dB reduction from aligned sample magnitudes. Define attenuation, boost, silence and invalid inputs. Avoid intermediate ratio overflow or underflow and preserve small changes near unity. State when a sample ratio measures applied gain rather than an arbitrary waveform change.
+2. Use a nonzero probe in the linked example to compare audio-derived crossings and settling with the detector. Check extreme scales, signs, exact unity, near-unity changes and heap behavior against independent references.
+3. Run focused release and workspace checks and isolated consumers. Document alignment, gain-only assumptions and why silent program samples cannot reveal detector history.

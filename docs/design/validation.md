@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Observed settling
+
+At `f66df25` on macOS arm64 with Rust 1.98.0, [step tests](../../crates/chassis-dsp/tests/step.rs) checked the final in-band run for all 36 monotonic [attack and release cases](#step-crossings). The start matched the analytical crossing boundary for the corresponding residual tolerance. Each exact run length qualified and one more required frame did not. Independent captures checked both inclusive edges, zero tolerance, late excursions, short windows and non-finite readings. Thread-local probes saw no heap activity on measured paths.
+
+The [isolated linked compressor](../../crates/chassis-dsp/examples/linked_compressor.rs) stayed within 1.25 dB of 3 dB for the final 50 frames starting at frame 431. Requiring 51 frames returned `NotObserved`. All three isolated core consumers passed.
+
+Release step, response and dynamics tests plus response doctests passed 44 checks per feature configuration. Workspace totals were 657 default and 697 all features. Warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Step crossings
 
 At `25c57b4` on macOS arm64 with Rust 1.98.0, [step tests](../../crates/chassis-dsp/tests/step.rs) checked 36 compressor crossings: attack and release at 1,234.5678 and 48,000 Hz, 0, 3.5 and 10 ms, and 10%, 50% and 90% of the dB gap. Immediate steps crossed at frame one. Finite steps matched the first boundary at or after −ln(1 − fraction) × time in frames. Every capture cut one frame earlier reported no crossing.

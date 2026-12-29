@@ -16,6 +16,16 @@ The threshold is `initial + fraction × (target − initial)` in dB, not in line
 
 For a [compressor](dynamics.md#timing-changes), use reduction readings rather than output levels when the program level also changes. A fraction of 1 − 1/e corresponds to one time constant only for an ideal first-order response in dB. This query neither interpolates between frames nor fits a time constant or tests settling. See [crossing checks](validation.md#step-crossings).
 
+## Observed settling
+
+Call [`response::settling(&readings_db, target_db, tolerance_db, min_frames)`](../../crates/chassis-dsp/src/response.rs) with one reading after each frame. A reading is in band when its absolute difference from the target in f64 is at most the tolerance. Zero tolerance requires an exact match. Every excursion discards the preceding run, even if it lasted longer than the requested minimum.
+
+- `Some(Settling::FromFrame(n))` identifies the **start** of the final qualifying run, not the frame that completed the minimum window. Use `&readings_db[n - 1..]` for the observed in-band samples.
+- `Some(Settling::NotObserved)` means the final run was too short or absent. This includes an empty capture.
+- `None` means zero minimum frames, negative tolerance or any non-finite input. Even a short capture must contain only finite readings.
+
+The query scans once with constant storage. A [first crossing](#step-crossings) can precede settling or occur without it. Neither measurement fits a time constant. Extending the capture may reveal another excursion and change the result. See [settling checks](validation.md#observed-settling).
+
 ## Coherent test tones
 
 [`CoherentTone::new(frames, cycles, peak, phase_turns)`](../../crates/chassis-dsp/src/tone.rs) specifies a sine with an integer number of cycles per capture. For example, 10 cycles in 480 frames at 48 kHz gives 1 kHz. A quarter-turn phase starts at the positive peak. The peak is a nonnegative linear amplitude, not a dB value or the largest observed sample. Ideal RMS over any complete capture is peak/√2. Zero and above-unity peaks are allowed.
