@@ -35,6 +35,9 @@ fn run(
 ) -> RenderReport {
     assert_eq!(runtime.active_latency(), Some(super::LatencySamples::ZERO));
     let mix = MIX.resolve(runtime.parameters()).unwrap().index();
+    let rise = Ramp::Plain(mix)
+        .linear((RISE, 0.), (RISE + 64, 1.))
+        .unwrap();
     let plan = RenderPlan {
         source: source.clone(),
         max_frames: NonZeroU32::new(MAX_FRAMES).unwrap(),
@@ -50,9 +53,7 @@ fn run(
                 left[i] = f64::from(u8::try_from(frame % 31).unwrap() + 1) / 512.;
                 right[i] = if frame == RISE - 1 { -1. } else { -0.025 };
             }
-            let points = block.ramp(RISE..=RISE + 64, Ramp::Plain(mix), |frame| {
-                f64::from(u32::try_from(frame - RISE).unwrap()) / 64.
-            });
+            let points = rise.in_block(block);
             let events = ParameterEvents::new(points.as_slice(), block.frames, 2).unwrap();
             let context =
                 ProcessContext::new(ProcessMode::Offline, &TransportSnapshot::UNKNOWN, events);

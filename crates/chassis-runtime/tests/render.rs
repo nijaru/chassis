@@ -231,6 +231,103 @@ fn empty_input_and_processing_failure_do_not_trigger_drain() {
 }
 
 #[test]
+fn authored_lines_require_ordered_finite_endpoints_in_their_domain() {
+    let index = ParameterIndex::new(1);
+    let probe = heap::HeapProbe::start();
+    for ramp in [Ramp::Plain(index), Ramp::Normalized(index)] {
+        assert!(ramp.linear((3, 0.), (3, 1.)).is_none());
+        assert!(ramp.linear((4, 1.), (3, 0.)).is_none());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(ramp.linear((2, bad), (3, 0.)).is_none());
+            assert!(ramp.linear((2, 1.), (3, bad)).is_none());
+        }
+        let line = ramp.linear((2, -0.), (3, 1.)).unwrap();
+        assert_eq!(line.value_at(1), None);
+        assert_eq!(line.value_at(2).unwrap().to_bits(), (-0_f64).to_bits());
+        assert_eq!(line.value_at(3), Some(1.));
+        assert_eq!(line.value_at(4), None);
+    }
+    for bad in [-f64::MIN_POSITIVE, 1_f64.next_up()] {
+        assert!(Ramp::Normalized(index).linear((2, bad), (9, 1.)).is_none());
+        assert!(Ramp::Normalized(index).linear((2, 0.), (9, bad)).is_none());
+        assert!(Ramp::Plain(index).linear((2, bad), (9, 1.)).is_some());
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn authored_extremes_and_late_frames_do_not_overflow_or_collapse() {
+    let index = ParameterIndex::new(1);
+    let top = usize::MAX;
+    let probe = heap::HeapProbe::start();
+    for a in [f64::MAX, -f64::MAX] {
+        let line = Ramp::Plain(index).linear((top - 4, a), (top, -a)).unwrap();
+        assert_eq!(line.value_at(top - 4), Some(a));
+        assert_eq!(line.value_at(top - 2), Some(0.));
+        assert_eq!(line.value_at(top), Some(-a));
+        let quarter = line.value_at(top - 3).unwrap();
+        assert!((quarter / a - 0.5).abs() <= f64::EPSILON);
+        assert_eq!(line.value_at(top - 1), Some(-quarter));
+        assert_eq!(
+            line.project(top - 2, 5..12).as_slice(),
+            [
+                ParameterEvent::set(5, index, ParameterEventValue::Float(0.)),
+                ParameterEvent::linear(7, index, -a),
+            ]
+        );
+    }
+    let long = Ramp::Normalized(index).linear((0, 1.), (top, 0.)).unwrap();
+    assert!(long.value_at(top - 1).unwrap() > 0.);
+    assert_eq!(long.value_at(top), Some(0.));
+    probe.assert_empty();
+}
+
+#[test]
+fn authored_ramps_replay_both_domains_with_padding_and_single_frame_clips() {
+    let index = ParameterIndex::new(1);
+    let probe = heap::HeapProbe::start();
+    for ramp in [Ramp::Plain(index), Ramp::Normalized(index)] {
+        for (a, b) in [(0., 1.), (1., 0.)] {
+            let line = ramp.linear((11, a), (75, b)).unwrap();
+            let reference = |t: usize| {
+                let n = u32::try_from(t - 11).unwrap();
+                (a * f64::from(64 - n) + b * f64::from(n)) / 64.
+            };
+            for (start, count) in [
+                (0, 0),
+                (9, 3),
+                (12, 27),
+                (39, 1),
+                (40, 42),
+                (90, 8),
+                (21, 19),
+                (0, 95),
+            ] {
+                let expected = ramp.project(start, 3..3 + count, 11..=75, reference);
+                let points = line.project(start, 3..3 + count);
+                assert_eq!(points.as_slice(), expected.as_slice());
+            }
+        }
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn fractional_line_rounding_is_bounded_and_independent_of_seeks() {
+    let ramp = Ramp::Plain(ParameterIndex::new(0));
+    let up = ramp.linear((11, 0.1), (42, 0.9)).unwrap();
+    let down = ramp.linear((55, 0.9), (92, 0.2)).unwrap();
+    for n in (0..=37_u32).rev() {
+        if n <= 31 {
+            let expected = f64::from(31 + 8 * n) / 310.;
+            assert!((up.value_at(11 + n as usize).unwrap() - expected).abs() <= f64::EPSILON);
+        }
+        let expected = f64::from(333 - 7 * n) / 370.;
+        assert!((down.value_at(55 + n as usize).unwrap() - expected).abs() <= f64::EPSILON);
+    }
+}
+
+#[test]
 fn projected_slices_track_iteration_without_re_evaluating_the_source() {
     let index = ParameterIndex::new(1);
     for ramp in [Ramp::Plain(index), Ramp::Normalized(index)] {

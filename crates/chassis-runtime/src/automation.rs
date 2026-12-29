@@ -588,7 +588,7 @@ impl FloatParameterCursor<'_> {
     }
 }
 
-fn interpolate(start: f64, end: f64, progress: f64) -> f64 {
+pub(crate) fn interpolate(start: f64, end: f64, progress: f64) -> f64 {
     if start.is_sign_negative() != end.is_sign_negative() && start != 0.0 && end != 0.0 {
         start.mul_add(1.0 - progress, end * progress)
     } else {

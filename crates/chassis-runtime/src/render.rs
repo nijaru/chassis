@@ -13,7 +13,7 @@ use core::{
 use std::borrow::Cow;
 
 use crate::{
-    automation::{ParameterEvent, ParameterEventValue},
+    automation::{ParameterEvent, ParameterEventValue, interpolate},
     parameters::ParameterIndex,
     runtime::{LatencySamples, TailLength},
 };
@@ -185,6 +185,69 @@ pub enum Ramp {
     Normalized(ParameterIndex),
 }
 
+/// A straight line between two authored source frames. Construct with [`Ramp::linear`].
+/// Copies retain the original endpoints, not the last projected block.
+#[derive(Debug, Clone, Copy)]
+pub struct LinearRamp {
+    ramp: Ramp,
+    start: (usize, f64),
+    end: (usize, f64),
+}
+
+impl LinearRamp {
+    /// Evaluate in the authored domain, or return `None` outside the inclusive segment.
+    /// No implicit hold before or after the ramp.
+    #[must_use]
+    pub fn value_at(&self, frame: usize) -> Option<f64> {
+        self.range().contains(&frame).then(|| self.evaluate(frame))
+    }
+
+    /// Project onto the input of a render block, excluding any drain or padding.
+    #[must_use]
+    pub fn in_block(&self, block: &RenderBlock) -> ProjectedRamp {
+        block.ramp(self.range(), self.ramp, |frame| self.evaluate(frame))
+    }
+
+    /// Project onto independently scheduled input. The first offset corresponds
+    /// to `source_start`; see [`Ramp::project`] for clipping and event ordering.
+    #[must_use]
+    pub fn project(&self, source_start: usize, offsets: Range<u32>) -> ProjectedRamp {
+        self.ramp
+            .project(source_start, offsets, self.range(), |frame| {
+                self.evaluate(frame)
+            })
+    }
+
+    fn range(&self) -> RangeInclusive<usize> {
+        self.start.0..=self.end.0
+    }
+
+    // Only called for covered frames. Subtract in integer space before conversion;
+    // use the nearer endpoint so the last interior step need not round to 1.0.
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "long frame distances can round in f64"
+    )]
+    fn evaluate(&self, frame: usize) -> f64 {
+        let (first, a) = self.start;
+        let (last, b) = self.end;
+        if frame == first {
+            return a;
+        }
+        if frame == last {
+            return b;
+        }
+        let span = (last - first) as f64;
+        let left = frame - first;
+        let right = last - frame;
+        if left <= right {
+            interpolate(a, b, left as f64 / span)
+        } else {
+            interpolate(b, a, right as f64 / span)
+        }
+    }
+}
+
 /// Inline events from [`Ramp::project`] or [`RenderBlock::ramp`]. Borrow the
 /// remaining events for admission or iterate by value to merge streams.
 #[derive(Debug, Clone)]
@@ -270,6 +333,33 @@ impl RenderBlock {
 }
 
 impl Ramp {
+    /// Author a linear segment from two `(absolute_frame, value)` points.
+    ///
+    /// Frames must strictly increase. Use a set for an instantaneous edit.
+    /// Values must be finite, and normalized coordinates must be in `0..=1`.
+    /// Parameter-specific bounds and mapping remain part of runtime admission.
+    ///
+    /// ```
+    /// use chassis_runtime::{parameters::ParameterIndex, render::Ramp};
+    /// let mix = ParameterIndex::new(0);
+    /// let rise = Ramp::Plain(mix).linear((100, 0.), (164, 1.)).unwrap();
+    /// assert_eq!(rise.value_at(132), Some(0.5));
+    /// let points = rise.project(132, 3..10);
+    /// assert_eq!(points.as_slice().len(), 2);
+    /// ```
+    #[must_use]
+    pub fn linear(self, start: (usize, f64), end: (usize, f64)) -> Option<LinearRamp> {
+        let valid = |value: f64| match self {
+            Self::Plain(_) => value.is_finite(),
+            Self::Normalized(_) => (0.0..=1.0).contains(&value),
+        };
+        (start.0 < end.0 && valid(start.1) && valid(end.1)).then_some(LinearRamp {
+            ramp: self,
+            start,
+            end,
+        })
+    }
+
     /// Project an inclusive source segment onto a contiguous part of a process block.
     /// `source_start` is the source frame at `offsets.start`; offsets are half-open
     /// and must fit the caller's block. Prefix and suffix padding get no events.

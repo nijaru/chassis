@@ -15,6 +15,11 @@ const START: usize = 11;
 const END: usize = 75;
 const PARTITIONS: &[u32] = &[19, 1, 27, 13, 31, 9, 64];
 
+fn rise(mix: chassis_runtime::parameters::ParameterIndex) -> chassis_runtime::render::LinearRamp {
+    Ramp::Plain(mix).linear((START, 0.), (END, 1.)).unwrap()
+}
+
+// Independent reference, not the projected curve.
 fn level(frame: usize) -> f64 {
     f64::from(u32::try_from(frame - START).unwrap()) / 64.
 }
@@ -31,17 +36,14 @@ fn run(offline: bool, omit_anchor: bool) -> [[f64; LENGTH]; 2] {
     let max_frames = NonZeroU32::new(MAX_FRAMES).unwrap();
     let latency = runtime.active_latency().unwrap();
     let mut audio = input();
-    let ramp = Ramp::Plain(mix);
+    let ramp = rise(mix);
     let mut process = |start: usize, frames: u32, render: Option<&RenderBlock>| {
         let probe = HeapProbe::start();
         let end = start + frames as usize;
         let (mode, points) = if let Some(block) = render {
-            (ProcessMode::Offline, block.ramp(START..=END, ramp, level))
+            (ProcessMode::Offline, ramp.in_block(block))
         } else {
-            (
-                ProcessMode::Realtime,
-                ramp.project(start, 0..frames, START..=END, level),
-            )
+            (ProcessMode::Realtime, ramp.project(start, 0..frames))
         };
         // Keep the endpoint but interpolate from the previous block's held value.
         let skip = usize::from(omit_anchor && start == 20 && points.len() == 2);
@@ -119,6 +121,7 @@ where
 
     let mut runtime = prepared();
     let mix = super::MIX.resolve(runtime.parameters()).unwrap().index();
+    let ramp = rise(mix);
     let input_port = runtime.schema().audio_port_index(&MAIN_INPUT).unwrap();
     let output_port = runtime.schema().audio_port_index(&MAIN_OUTPUT).unwrap();
     let mut dry = input().map(|lane| lane.map(sample));
@@ -130,7 +133,7 @@ where
         let frames = requested.min(u32::try_from(LENGTH - start).unwrap());
         let end = start + frames as usize;
         let probe = HeapProbe::start();
-        let events = Ramp::Plain(mix).project(start, 0..frames, START..=END, level);
+        let events = ramp.project(start, 0..frames);
         let [left, right] = &mut rendered;
         let mut views = [(0, left), (1, right)].map(|(channel, lane)| {
             ChannelBuffer::separate(
@@ -204,13 +207,14 @@ fn playback(
 ) -> [[f64; LENGTH + DELAY]; 2] {
     let mix = super::MIX.resolve(runtime.parameters()).unwrap().index();
     let [mut left, mut right] = input();
+    let ramp = rise(mix);
     let mut output = [[0.; LENGTH + DELAY]; 2];
     let mut start = from;
     for &size in schedule.iter().cycle() {
         let end = (start + size).min(LENGTH);
         let frames = u32::try_from(end - start).unwrap();
         let probe = HeapProbe::start();
-        let points = Ramp::Plain(mix).project(start, 0..frames, START..=END, level);
+        let points = ramp.project(start, 0..frames);
         let events = ParameterEvents::new(points.as_slice(), frames, 2).unwrap();
         let context =
             ProcessContext::new(ProcessMode::Realtime, &TransportSnapshot::UNKNOWN, events);

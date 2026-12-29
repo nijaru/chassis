@@ -58,6 +58,9 @@ fn render(
     let config = ProcessConfig::new(48_000.0, None, NonZeroU32::new(8).unwrap(), 2)?;
     instance.activate(effect, config, DEFAULT_EFFECT_CONFIGURATION)?;
 
+    let ramp = Ramp::Normalized(trim)
+        .linear((0, coordinate(0)), (RAMP_END, coordinate(RAMP_END)))
+        .ok_or("invalid trim envelope")?;
     let mut audio = dry_stereo();
     let plan = RenderPlan {
         source: 0..audio[0].len(),
@@ -74,7 +77,7 @@ fn render(
         &sizes,
         || false,
         |block| -> Result<_> {
-            let points = block.ramp(0..=RAMP_END, Ramp::Normalized(trim), coordinate);
+            let points = ramp.in_block(block);
             // Negative control: remove the source anchor but retain the endpoint.
             let omit = usize::from(points.len() == 2 && omit_anchor_at == Some(block.input.start));
             let context = ProcessContext::new(

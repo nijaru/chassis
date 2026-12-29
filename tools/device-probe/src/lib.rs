@@ -5,9 +5,9 @@ use chassis_conformance_dsp::{ConformanceEffect, ConformanceProcessor};
 use chassis_runtime::{
     audio::DEFAULT_EFFECT_CONFIGURATION,
     automation::ParameterEvents,
-    parameters::{ParameterIndex, ParameterValue},
+    parameters::ParameterValue,
     process::{ProcessConfig, ProcessContext, ProcessMode},
-    render::Ramp,
+    render::{LinearRamp, Ramp},
     runtime::{BoundComponent, InstanceRuntime},
     state::StateLimits,
     transport::TransportSnapshot,
@@ -52,7 +52,7 @@ type Stereo = [[f32; 16]; 2];
 
 struct Run {
     runtime: InstanceRuntime<ConformanceProcessor>,
-    parameter: ParameterIndex,
+    ramp: LinearRamp,
     dry: Stereo,
     captured: Stereo,
     position: usize,
@@ -90,7 +90,12 @@ impl Run {
             .unwrap();
         Self {
             runtime,
-            parameter,
+            ramp: Ramp::Normalized(parameter)
+                .linear(
+                    (0, trim::coordinate(0)),
+                    (trim::RAMP_END, trim::coordinate(trim::RAMP_END)),
+                )
+                .unwrap(),
             dry: trim::dry_stereo().map(|c| c.map(|v| v as f32)),
             captured: [[f32::NAN; 16]; 2],
             position: 0,
@@ -113,12 +118,9 @@ impl Run {
             channel.fill(0.0);
             channel[offset..offset + count].copy_from_slice(&dry[start..end]);
         }
-        let points = Ramp::Normalized(self.parameter).project(
-            start,
-            offset as u32..(offset + count) as u32,
-            0..=trim::RAMP_END,
-            trim::coordinate,
-        );
+        let points = self
+            .ramp
+            .project(start, offset as u32..(offset + count) as u32);
         let frames = frames as u32;
         let events = ParameterEvents::new(points.as_slice(), frames, 2).map_err(|_| ())?;
         let context = ProcessContext::new(mode, &TransportSnapshot::UNKNOWN, events);
