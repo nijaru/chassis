@@ -1,9 +1,9 @@
-# Current task — apply a short impulse response
+# Current task — design a linear-phase low-pass FIR
 
-[Milestone](roadmap.md#active-milestone--apply-a-short-impulse-response) · [Delay lines](design/delay.md) · [Response measurement](design/measurement.md#frequency-response)
+[Milestone](roadmap.md#active-milestone--design-a-linear-phase-low-pass-fir) · [Direct filtering](design/fir.md) · [Frequency response](design/measurement.md#frequency-response)
 
-The [delayed mix reference](../crates/chassis-runtime/examples/support/delayed_mix.rs) scatters samples to two known destinations. Sparse echoes need only a few taps. A caller applying a short measured or designed impulse needs a general operation over the coefficient slice.
+A caller can apply a short impulse response but has to supply every coefficient. A symmetric odd-length low-pass design gives a predictable whole-frame delay for alignment with an unfiltered path.
 
-1. Provide standalone direct FIR filtering for caller-supplied real coefficients. Define coefficient order, setup validation, ownership, history, reset and finite drain. Keep work bounded by the prepared tap count, without an FFT, runtime or per-block allocation.
-2. Check impulse and arbitrary input against independent linear convolution, including a sparse delay and echo, asymmetric coefficients, one tap, partitioning, independent channels, empty blocks and final drain. Compare a measured response with the supplied coefficients. Check heap behavior separately.
-3. Run focused release and workspace checks. Document cost and numerical limits. Do not replace efficient sparse delay paths with dense filtering or assume all filters have the same phase delay.
+1. Generate a real, symmetric Blackman-windowed sinc in caller storage for an explicit odd tap count and cutoff in cycles per sample. Normalize for unity DC. Define valid sizes, cutoff meaning, limits and rejection behavior. Keep design independent of the filter and sample rate.
+2. Verify symmetry, normalization, passband and stopband examples, group delay away from nulls and impulse placement. Exercise the coefficients with the direct filter and a delay-aligned dry path. Check numerical extremes and heap behavior.
+3. Run focused release and workspace checks. Document the tradeoff between tap count, delay, transition width and work. Do not promise a universal stopband level or imply sample-rate conversion.

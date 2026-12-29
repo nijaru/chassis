@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Direct FIR filtering
+
+At `0beed49` on macOS arm64 with Rust 1.98.0, [FIR tests](../../crates/chassis-dsp/tests/fir.rs) compared 97 inputs plus drain against an independent forward scatter. Exact dyadic coefficients at lengths 1, 2, 3, 6, 17, 64 and 111 matched for every block size from one through the drained length. An impulse reproduced unit gain at sample 2 and a half-level echo at 5. The measured complex response matched the analytical sum at six frequencies within 1e-14.
+
+Other cases covered shared and owned coefficients, clone independence, reset, cancellation, mute and invalid inputs at setup. Thread-local probes saw no heap activity during measured processing, draining, reset or borrowed single-tap construction and destruction. These checks do not establish a callback tap budget.
+
+Release FIR, delay and response tests plus corresponding doctests passed 26 checks per feature configuration. Workspace totals were 692 default and 732 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Integer sample delay
 
 At `1fa782f` on macOS arm64 with Rust 1.98.0, [delay tests](../../crates/chassis-dsp/tests/delay.rs) compared each tap and output with the original input at eight delays from 0 through 128, including startup, wraparound and the full drain. Packed stereo f32 frames matched a zero-prefixed reference bitwise at five delays across all block sizes from one through the drained length. Checks covered empty blocks, signed zero, reset, independent clones and capacity overflow. Thread-local probes saw no heap activity during measured processing, taps, reset or zero-delay construction and destruction.

@@ -151,7 +151,7 @@ The first pass finds the scale. The second fits the mean and both fundamental qu
 
 ## Frequency response
 
-Use [`response::from_impulse(&capture, hz / sample_rate)`](../../crates/chassis-dsp/src/response.rs) for offline spot checks of a linear time-invariant path. Start at rest, send a unit impulse followed by zeros and collect one output channel as f32 or f64. Keep leading silence to include delay. Compare the result with a known transfer function such as the [prepared EQ response](equalization.md#frequency-response).
+Use [`response::from_impulse(&capture, hz / sample_rate)`](../../crates/chassis-dsp/src/response.rs) for offline spot checks of a linear time-invariant path. Start at rest, send a unit impulse followed by zeros and collect one output channel as f32 or f64. Keep leading silence to include delay. Compare the result with a known transfer function such as the [prepared EQ response](equalization.md#frequency-response). For a [direct FIR filter](fir.md), its coefficient slice already is the complete impulse response.
 
 At frequency f in cycles per sample, the result is the real and imaginary parts of Σ h[n] exp(−i 2π f n), with the first sample at n = 0. Use `amplitude_to_db(re.hypot(im))` for magnitude in dB and `im.atan2(re)` for wrapped phase in radians. Phase is undefined at a null. There is no FFT grid, bin scaling, window or normalization. Empty input gives zero. Frequencies outside the finite interval 0..=0.5, non-finite samples and non-finite sums return `None`. Allow headroom for intermediate sums.
 
