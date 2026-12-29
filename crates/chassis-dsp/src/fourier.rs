@@ -2,6 +2,13 @@
 
 use core::f64::consts::TAU;
 
+pub(crate) fn phase(cycles_per_sample: f64, n: f64) -> (f64, f64) {
+    // Reduce in turns before conversion to radians. The fused subtraction
+    // retains even a tiny fractional cycle after a long delay.
+    let turns = cycles_per_sample.mul_add(n, -(cycles_per_sample * n).round());
+    sin_cos(turns)
+}
+
 /// Sine and cosine of a phase reduced to ±half a turn.
 pub(crate) fn sin_cos(turns: f64) -> (f64, f64) {
     // Measure from the nearest axis so exact quadrants have no leakage.

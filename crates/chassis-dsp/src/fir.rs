@@ -1,8 +1,90 @@
-//! Direct convolution with a short, fixed impulse response.
+//! Short FIR design and direct convolution.
 
-use crate::{delay::DelayLine, fourier::Sum};
-use core::fmt;
+use crate::{
+    delay::DelayLine,
+    fourier::{Sum, phase},
+};
+use core::{
+    f64::consts::{PI, TAU},
+    fmt,
+};
 use std::borrow::Cow;
+
+/// Invalid linear-phase low-pass design request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesignError {
+    /// This design accepts odd lengths from 5 through `u32::MAX`.
+    TapCount,
+    /// The cutoff must lie strictly between DC and Nyquist.
+    Cutoff,
+}
+
+impl fmt::Display for DesignError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::TapCount => "expected an odd tap count from 5 through u32::MAX",
+            Self::Cutoff => "expected a cutoff strictly between 0 and 0.5 cycles per sample",
+        })
+    }
+}
+
+impl core::error::Error for DesignError {}
+
+/// Write an odd-length Blackman-windowed low-pass impulse response.
+///
+/// Returns the group delay in samples, `(taps.len() - 1) / 2`, away from
+/// response nulls. Cutoff is the ideal sinc edge in cycles per sample, not
+/// a guaranteed −3 dB point. Coefficients are symmetric and normalized for
+/// unity DC. Design takes linear work, no heap storage and no filter state.
+///
+/// # Errors
+/// Leaves the destination unchanged unless the length is odd and in
+/// `5..=u32::MAX` and the cutoff is finite and strictly between 0 and 0.5.
+///
+/// ```
+/// use chassis_dsp::{fir::{blackman_low_pass, Fir}, response::from_impulse};
+/// let mut taps = [0.; 65];
+/// let delay = blackman_low_pass(6_000. / 48_000., &mut taps)?;
+/// assert_eq!(delay, 32);
+/// let (re, im) = from_impulse(&taps, 12_000. / 48_000.).unwrap();
+/// assert!(re.hypot(im) < 0.0001);
+/// let mut filter = Fir::new(&taps)?;
+/// filter.process(&mut [1., 0., 0.]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn blackman_low_pass(cutoff: f64, taps: &mut [f64]) -> Result<usize, DesignError> {
+    let n = u32::try_from(taps.len()).map_err(|_| DesignError::TapCount)?;
+    if n < 5 || n.is_multiple_of(2) {
+        return Err(DesignError::TapCount);
+    }
+    if !(cutoff > 0.0 && cutoff < 0.5) {
+        return Err(DesignError::Cutoff);
+    }
+    let center = taps.len() / 2;
+    let mut dc = Sum::default();
+    // Divide out the common 2*cutoff before normalization so even a
+    // subnormal cutoff approaches the normalized window without underflow.
+    dc.add(1.0);
+    for (i, tap) in (0..n / 2).zip(&mut taps[..center]) {
+        // Equivalent to 0.42 - 0.5 cos(2a) + 0.08 cos(4a), without
+        // cancellation near the endpoints.
+        let s = (PI * f64::from(i) / f64::from(n - 1)).sin();
+        let square = s * s;
+        let window = square * (0.36 + 0.64 * square);
+        let distance = f64::from(n / 2 - i);
+        let sinc = phase(cutoff, distance).0 / (TAU * (cutoff * distance));
+        *tap = window * sinc;
+        dc.add(2.0 * *tap);
+    }
+    let scale = dc.value().recip();
+    taps[center] = scale;
+    let (left, rest) = taps.split_at_mut(center);
+    for (a, b) in left.iter_mut().zip(rest[1..].iter_mut().rev()) {
+        *a *= scale;
+        *b = *a;
+    }
+    Ok(center)
+}
 
 /// Failure to prepare a [`Fir`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

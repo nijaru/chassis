@@ -1,7 +1,7 @@
 //! Probe alignment, step and frequency response from caller-owned captures.
 
 use crate::{
-    fourier::{Sum, sin_cos},
+    fourier::{Sum, phase},
     meter::sample_peak,
 };
 
@@ -339,11 +339,4 @@ pub fn group_delay<T: Copy + Into<f64>>(samples: &[T], cycles_per_sample: f64) -
 #[allow(clippy::cast_precision_loss)]
 fn index(n: usize) -> f64 {
     n as f64
-}
-
-fn phase(cycles_per_sample: f64, n: f64) -> (f64, f64) {
-    // Reduce in turns before conversion to radians. The fused subtraction
-    // retains even a tiny fractional cycle after a long delay.
-    let turns = cycles_per_sample.mul_add(n, -(cycles_per_sample * n).round());
-    sin_cos(turns)
 }
