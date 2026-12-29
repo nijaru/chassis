@@ -370,6 +370,117 @@ fn mono_edits_survive_reset_and_respect_unity_ratio() {
 }
 
 #[test]
+fn timing_edits_continue_from_active_attack_and_release() {
+    for rate in [1_000., 1_234.567_8, 48_000., 768_000.] {
+        let mut c = Compressor::new(rate, -20., 2., 4., 8.).unwrap();
+        let probe = HeapProbe::start();
+        let mut expected = 0.;
+        for (key, target, ms, frames) in [
+            (1., 10., 4., 3),
+            (1., 10., 1.5, 5),
+            (0., 0., 8., 2),
+            (0., 0., 3.25, 7),
+            (1., 10., 60_000., 2),
+            (1., 10., 0., 1),
+            (0., 0., 60_000., 3),
+            (0., 0., 0., 1),
+        ] {
+            let before = c.gain_reduction_db().to_bits();
+            if key == 0. {
+                c.set_release_ms(ms).unwrap();
+            } else {
+                c.set_attack_ms(ms).unwrap();
+            }
+            assert_eq!(c.gain_reduction_db().to_bits(), before);
+            assert_eq!(c.target_reduction_db(0.), Some(10.));
+            for _ in 0..frames {
+                let _ = c.next_gain(key);
+            }
+            expected = if ms == 0. {
+                target
+            } else {
+                target + (expected - target) * (-1000. * f64::from(frames) / (rate * ms)).exp()
+            };
+            close(c.gain_reduction_db(), expected);
+        }
+        probe.assert_empty();
+    }
+}
+
+#[test]
+fn rejected_timing_edits_preserve_both_steps_and_history() {
+    let mut c = Compressor::new(44_100.5, -24., 4., 2., 7.).unwrap();
+    let probe = HeapProbe::start();
+    c.set_attack_ms(0.75).unwrap();
+    c.set_release_ms(11.).unwrap();
+    let _ = c.next_gain(1.);
+    let mut reference = c.clone();
+    for bad in [
+        -f64::MIN_POSITIVE,
+        60_000_f64.next_up(),
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ] {
+        assert_eq!(c.set_attack_ms(bad), Err(CompressorError::Attack));
+        assert_eq!(c.set_release_ms(bad), Err(CompressorError::Release));
+        assert_eq!(
+            c.gain_reduction_db().to_bits(),
+            reference.gain_reduction_db().to_bits()
+        );
+        for key in [0., 1., 0.01] {
+            assert_eq!(
+                c.next_gain(key).to_bits(),
+                reference.next_gain(key).to_bits()
+            );
+        }
+    }
+    c.reset();
+    let mut fresh = Compressor::new(44_100.5, -24., 4., 0.75, 11.).unwrap();
+    for key in [1., 0., 1.] {
+        assert_eq!(c.next_gain(key).to_bits(), fresh.next_gain(key).to_bits());
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn timing_edits_are_independent_across_stereo_block_partitions() {
+    let mut c = Compressor::new(1_000., -20., 2., 4., 8.).unwrap();
+    let mut reference = c.clone();
+    let probe = HeapProbe::start();
+    for (i, frame) in [[-1., 0.1], [0.05, 0.01], [0.1, 1.], [0.02, 0.01]]
+        .into_iter()
+        .enumerate()
+    {
+        let mut block = [frame; 7];
+        if i == 1 {
+            c.set_attack_ms(2.).unwrap(); // Release still takes 8 ms.
+            reference.set_attack_ms(2.).unwrap();
+        }
+        if i == 2 {
+            c.set_release_ms(3.).unwrap(); // Attack still takes 2 ms.
+            reference.set_release_ms(3.).unwrap();
+        }
+        let before = c.gain_reduction_db();
+        let (target, time) = [(10., 4.), (0., 8.), (10., 2.), (0., 3.)][i];
+        c.process_stereo_block(&mut block[..2]);
+        c.process_stereo_block(&mut []);
+        c.process_stereo_block(&mut block[2..]);
+        for actual in block {
+            assert_eq!(
+                actual.map(f64::to_bits),
+                reference.process_stereo(frame).map(f64::to_bits)
+            );
+        }
+        close(
+            c.gain_reduction_db(),
+            target + (before - target) * (-7_f64 / time).exp(),
+        );
+    }
+    probe.assert_empty();
+}
+
+#[test]
 fn longest_times_still_advance_at_extreme_rates() {
     for rate in [1000., 768_000.] {
         let mut c = Compressor::new(rate, -120., 100., 60_000., 60_000.).unwrap();

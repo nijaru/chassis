@@ -70,6 +70,7 @@ impl core::error::Error for StereoLengthMismatch {}
 /// ```
 #[derive(Clone, Debug)]
 pub struct Compressor {
+    sample_rate: f64,
     threshold_db: f64,
     slope: f64,
     attack: f64,
@@ -98,22 +99,24 @@ impl Compressor {
         }
         Self::validate_threshold(threshold_db)?;
         let slope = Self::slope_for_ratio(ratio)?;
-        let step = |ms: f64| {
-            if !(0.0..=60_000.0).contains(&ms) {
-                return None;
-            }
-            Some(if ms == 0.0 {
-                1.0
-            } else {
-                -(-1000.0 / (ms * sample_rate)).exp_m1()
-            })
-        };
         Ok(Self {
+            sample_rate,
             threshold_db,
             slope,
-            attack: step(attack_ms).ok_or(CompressorError::Attack)?,
-            release: step(release_ms).ok_or(CompressorError::Release)?,
+            attack: Self::step(sample_rate, attack_ms).ok_or(CompressorError::Attack)?,
+            release: Self::step(sample_rate, release_ms).ok_or(CompressorError::Release)?,
             reduction_db: 0.0,
+        })
+    }
+
+    fn step(sample_rate: f64, ms: f64) -> Option<f64> {
+        if !(0.0..=60_000.0).contains(&ms) {
+            return None;
+        }
+        Some(if ms == 0.0 {
+            1.0
+        } else {
+            -(-1000.0 / (ms * sample_rate)).exp_m1()
         })
     }
 
@@ -177,6 +180,41 @@ impl Compressor {
     /// ```
     pub fn set_ratio(&mut self, ratio: f64) -> Result<(), CompressorError> {
         self.slope = Self::slope_for_ratio(ratio)?;
+        Ok(())
+    }
+
+    /// Change the attack time constant at the prepared sample rate. The next
+    /// increase in reduction uses this time, starting from the current value.
+    /// Zero means immediate. Release is unchanged. [Reset](Self::reset) keeps the edit.
+    ///
+    /// # Errors
+    /// Returns [`CompressorError::Attack`] without mutation unless the time is
+    /// finite and in `0..=60_000` milliseconds.
+    pub fn set_attack_ms(&mut self, ms: f64) -> Result<(), CompressorError> {
+        self.attack = Self::step(self.sample_rate, ms).ok_or(CompressorError::Attack)?;
+        Ok(())
+    }
+
+    /// Change the release time constant at the prepared sample rate. The next
+    /// decrease in reduction uses this time, starting from the current value.
+    /// Zero means immediate. Attack is unchanged. [Reset](Self::reset) keeps the edit.
+    ///
+    /// # Errors
+    /// Returns [`CompressorError::Release`] without mutation unless the time is
+    /// finite and in `0..=60_000` milliseconds.
+    ///
+    /// ```
+    /// use chassis_dsp::dynamics::Compressor;
+    /// let mut c = Compressor::new(48_000., -20., 2., 10., 100.)?;
+    /// c.set_attack_ms(0.)?;
+    /// assert!(c.next_gain(1.) < 1.);
+    /// c.set_release_ms(0.)?;
+    /// assert_eq!(c.gain_reduction_db(), 10.); // No detector step yet.
+    /// assert_eq!(c.next_gain(0.), 1.);
+    /// # Ok::<(), chassis_dsp::dynamics::CompressorError>(())
+    /// ```
+    pub fn set_release_ms(&mut self, ms: f64) -> Result<(), CompressorError> {
+        self.release = Self::step(self.sample_rate, ms).ok_or(CompressorError::Release)?;
         Ok(())
     }
 
