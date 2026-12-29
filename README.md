@@ -36,6 +36,8 @@ Copy the [linked compressor](crates/chassis-dsp/examples/linked_compressor.rs) f
 
 The [EQ preview](crates/chassis-dsp/examples/eq_preview.rs) processes two paths in blocks, mixes them and replays their history to reproduce a selection. Run it with `cargo run --locked -p chassis-dsp --example eq_preview`.
 
+The [FIR preview](crates/chassis-dsp/examples/fir_preview.rs) splits a selection into source-aligned bands using only the surrounding filter context. Run it with `cargo run --locked -p chassis-dsp --example fir_preview`.
+
 For managed components, use `chassis-runtime`. Add `chassis-clap` at the same revision only for CLAP deployment.
 
 ```toml

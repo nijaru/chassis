@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — render a source-aligned FIR selection
+## Active milestone — prime directly into a finite drain
 
-[Priming](design/fir.md#priming-a-preview) restores causal processing. Callers previewing a source selection also need to account for group delay and context on both sides. [Next task](next-runtime-slice.md): demonstrate a bounded, source-aligned two-band preview and compare it with crops of the full render.
+The [FIR preview](design/fir.md#source-aligned-selections) needs a second history-sized buffer only to append zeros when a selection starts during drain. [Next task](next-runtime-slice.md): restore real inputs and trailing silence directly in prepared history and remove that scratch buffer.
+
+## Completed — render a source-aligned FIR selection
+
+The [standalone example](../crates/chassis-dsp/examples/fir_preview.rs) reads bounded context on both sides of a selection. [Crop checks](design/validation.md#source-aligned-fir-previews) cover both bands, including sources shorter than the filter delay.
 
 ## Completed — prime finite history for a preview
 

@@ -36,6 +36,14 @@ Both `Fir::prime` and `ComplementaryFir::prime` [replace input history](delay.md
 
 Priming does O(N) work without allocating or computing the N − 1 discarded convolutions of a full warm-up. It restores causal output at index n, not latency-compensated output. For example, with a 65-tap symmetric filter, output centered on source index 100 occurs at causal index 132. Prime with the 64 inputs at indices 68 through 131 and process input 132. Beyond the source, include zeros in both history and current input as needed. The full drain remains 64 samples. See [continuous-render comparisons](validation.md#finite-history-priming).
 
+## Source-aligned selections
+
+Run `cargo run --locked -p chassis-dsp --example fir_preview`. The [example](../../crates/chassis-dsp/examples/fir_preview.rs) renders both bands for a source range a..b using a prepared split with delay D. It returns the same frames as cropping causal output at (a + D)..(b + D). This requires D frames of lookahead, not zero-latency streaming.
+
+Prime with the 2D inputs immediately before a + D, then process b − a samples starting there. Only source indices in [a − D, b + D) matter. Use silence outside the source, not outside the selection. If a + D exceeds the source length, the history already includes trailing silence. The example appends those zeros in caller scratch before priming. The low output doubles as the input block.
+
+Reserve 2D scratch values in addition to the prepared split and two outputs of length b − a. The example performs one convolution per requested frame and O(D) setup regardless of the seek distance. It rejects reversed or out-of-source ranges, mismatched output sizes and insufficient scratch for the required padding before changing buffers or history. A valid empty range needs no scratch and preserves state. See [crop checks](validation.md#source-aligned-fir-previews).
+
 ## Cost and limits
 
 Setup validates the taps and prepares a [delay line](delay.md) of N − 1 inputs, returning `FirError::Allocation` if reservation fails. Prepare, clone and destroy outside processing. Reset is linear in the history length. Processing takes N products per sample and compensated summation in tap order, with no heap traffic or FFT. The caller chooses N to fit the work budget. For a few widely spaced echoes, use individual [delay taps](delay.md#tap-order) rather than evaluating every intervening zero.
