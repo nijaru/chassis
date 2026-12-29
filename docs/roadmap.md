@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — identify two-tone intermodulation products
+## Active milestone — locate folded harmonics
 
-Single-tone THD cannot describe the products of two interacting tones. [Next task](next-runtime-slice.md): identify and measure the two adjacent third-order products of a coherent tone pair, rejecting ambiguous bin choices rather than reporting a misleading level.
+[THD](design/measurement.md#harmonic-distortion) rejects orders reaching Nyquist. A caller investigating aliasing needs to know where an out-of-band harmonic would appear and whether another order shares its bin. [Next task](next-runtime-slice.md): expose checked harmonic placement without changing THD or inferring causation from a bin level.
+
+## Completed — identify two-tone intermodulation products
+
+[Two-tone IM3](design/measurement.md#two-tone-products) checks for collisions through third order and measures both adjacent peaks. [Checks](design/validation.md#two-tone-products) compare signed product enumeration and independent cubic predictions.
 
 ## Completed — compare coherent input and output
 

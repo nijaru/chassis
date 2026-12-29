@@ -34,6 +34,16 @@ Invalid lengths or bins, non-finite samples, gain overflow and missing reference
 
 Each capture takes a peak scan and a normalized projection. The common bin calibration cancels. Divide the normalized projections before restoring relative scale, so neither absolute peak needs to fit. Work is linear with constant space. See [paired checks](validation.md#paired-captures).
 
+## Two-tone products
+
+Use [`Im3Pair::new(frames, a, b)`](../../crates/chassis-dsp/src/tone.rs) before rendering two coherent tones. The carrier bins a and b count cycles over the entire capture. With N = 480 at 48 kHz, bins 180 and 190 are 18 and 19 kHz. `pair.bins()` returns (170, 200): the adjacent third-order products at 17 and 20 kHz.
+
+Require 0 < 2a − b < a < b < 2b − a < N/2. The two targets must be directly observable, not folded. Reject either target if another second- or third-order line lands there. For each of 2a, 2b, b − a, a + b, 3a, 3b, 2a + b and a + 2b, reduce modulo N to r and compare min(r, N − r) with both targets. Collisions elsewhere are allowed. For example, with N = 64 and carriers 12 and 19, the second harmonic at 38 folds to the upper target at 26. Construction returns `None`.
+
+After settling, call `pair.peaks(&capture)` on one unwindowed f32 or f64 capture of the planned length. It returns the lower and upper [linear peak amplitudes](#single-bin-measurement), not a percentage or a standardized IMD ratio. Length mismatch, non-finite samples or peak overflow return `None`. Silence gives two zeros. The measurement shares one scale scan across two bin projections, with constant storage and no FFT.
+
+The caller chooses the drive, warmup and reference level. The check does not verify carrier presence or identify the source of energy at a target. Higher-order products, leakage, noise and unrelated signals can contribute. See [two-tone checks](validation.md#two-tone-products).
+
 ## Harmonic distortion
 
 Call [`tone::harmonics(&capture, cycles, highest)`](../../crates/chassis-dsp/src/tone.rs) on a steady-state, unwindowed f32 or f64 capture. Supply the fundamental cycle count over **all** N samples: concatenating two identical periods doubles that count. A [coherent tone](#coherent-test-tones) is one possible source. No processor or generator state is required.

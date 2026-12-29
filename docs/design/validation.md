@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Two-tone products
+
+At `7e31057` on macOS arm64 with Rust 1.98.0, [IM3 tests](../../crates/chassis-dsp/tests/im3.rs) compared pair admission with an independent enumeration of signed frequency combinations through order three. All 26,212 combinations of lengths 0 through 64 and carrier indices 0 through floor(N/2) + 1 agreed. Separate checks covered u32 limits, folded second- and third-order collisions, and collisions away from the targets.
+
+For inputs of peak amplitudes A and B through x + 0.1x² + cx³ with c = −0.2, the predicted lower and upper peaks are ¾|c|A²B and ¾|c|AB². Tests used bins 17 and 23 over 257 frames and bins 180 and 190 over 480 frames, each with three level and phase combinations. Clean f64 readings were below 1e-14. Absolute errors after processing were below 1e-14 for f64 and 1e-8 for f32 captures. Length mismatch, silence, missing carriers, non-finite samples and overflow were checked separately. Thread-local probes saw no heap activity in the measured paths. These synthetic results are not a calibrated instrument noise floor.
+
+Default and all-feature release builds each passed 49 focused checks across IM3, transfer, harmonics, tone, response, EQ and tone doctests. Workspace totals were 636 default and 676 all features. Three isolated core consumers passed as regressions, as did warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on Rust 1.98.0 and 1.101.0.
+
 ### Paired captures
 
 At `73b6188` on macOS arm64 with Rust 1.98.0, [paired measurements](../../crates/chassis-dsp/tests/transfer.rs) matched an inverted, doubled signal delayed 17 samples within 2e-15 complex error at all 33 nonnegative bins of a 64-frame capture. A separate odd-length mixture measured a gain of three and a phase advance of 0.8 radians within 1e-14 complex error across three starting phases, with DC and unrelated tones present.
