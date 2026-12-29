@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — isolate a component in a coherent capture
+## Active milestone — compare coherent input and output
 
-[Harmonic and residual checks](../crates/chassis-dsp/tests/harmonics.rs) distinguish total contamination from selected harmonics, but neither reading identifies the level of an individual spur. [Next task](next-runtime-slice.md): measure one bin directly, including bins unrelated to the fundamental, without subtracting THD readings.
+The [settled EQ check](../crates/chassis-dsp/tests/tone.rs) divides output amplitude by a known input level. [Next task](next-runtime-slice.md): recover both gain and phase from a pair of captures without assuming a particular input phase or losing the ratio at extreme levels.
+
+## Completed — isolate a component in a coherent capture
+
+[Single-bin measurement](design/measurement.md#single-bin-measurement) returns a calibrated complex coefficient without requiring a fundamental. [Checks](design/validation.md#single-bin-measurement) separate a fourth harmonic from a louder unrelated tone and cover weak adjacent bins.
 
 ## Completed — evaluate linear automation from authored endpoints
 

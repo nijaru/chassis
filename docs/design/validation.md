@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Single-bin measurement
+
+At `be318ae` on macOS arm64 with Rust 1.98.0, [bin tests](../../crates/chassis-dsp/tests/harmonics.rs) compared every nonnegative bin of a delayed f32 impulse for lengths 3 through 33 against the analytical complex coefficient within 1e-15. A 256-frame mixture separated the 0.25-peak fundamental, 0.9 unrelated tone and 0.5 fourth harmonic, including their phases. The complex error for a 1e-10 component next to a unit cosine in 65,537 samples was below 1e-15. This absolute error on a coherent synthetic capture is not a general noise floor.
+
+Checks covered signed DC and Nyquist, odd lengths, silence, invalid bins, non-finite samples and scales from minimum subnormal to maximum finite f64. A second harmonic with an unrepresentable absolute peak returned no bin reading while its THD ratio matched √113 within 1e-14. Thread-local probes observed no heap activity in measured paths.
+
+Default and all-feature release builds each passed 38 focused checks across harmonics, tone, response, EQ and tone doctests. Workspace totals were 625 default and 665 all features. Three isolated core consumers passed as regressions, as did warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on Rust 1.98.0 and 1.101.0.
+
 ### Coherent residual
 
 At `dcdf115` on macOS arm64 with Rust 1.98.0, [residual tests](../../crates/chassis-dsp/tests/harmonics.rs) recovered a 1e-12 RMS ratio within 1e-14 relative error on an eight-sample synthetic signal whose total and fundamental mean squares both rounded to 0.5. An odd 997-frame mixture of a 3e-10 harmonic and a 4e-10 unrelated tone measured 5e-10 within 1e-15 absolute error at three fundamental phases. These constructed cases do not establish an instrument noise floor.

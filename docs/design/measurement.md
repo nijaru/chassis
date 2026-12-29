@@ -14,6 +14,16 @@ Call `tone.fill(start, &mut samples)` to overwrite an f64 slice at an absolute u
 
 Warm up the processor separately, then measure complete captures without adding a taper. Integer cycles align the stimulus with a rectangular DFT bin. They do not remove transients, noise or harmonics from the output. See [tone checks](validation.md#coherent-test-tones) for gain and leakage measurements.
 
+## Single-bin measurement
+
+[`tone::bin(&capture, k)`](../../crates/chassis-dsp/src/tone.rs) measures a component at k cycles in N samples, or k × sample_rate / N Hz. Use the entire unwindowed f32 or f64 capture. No fundamental or generator is required. The result is the negative-exponent DFT coefficient scaled by 2/N for interior bins. For a cosine of peak A and phase φ at sample zero, the result is (A cos φ, A sin φ). A positive sine starting at zero therefore gives (0, −A).
+
+Use `re.hypot(im)` for peak and `im.atan2(re)` for wrapped cosine phase in radians. Phase is undefined at zero and unreliable near cancellation. DC and even-length Nyquist use 1/N scaling and return a signed real coefficient with zero imaginary part. The highest bin of an odd-length capture still has a distinct negative-frequency partner and uses 2/N. This differs from the unscaled [windowed FFT](spectral.md#energy-and-phase) and from the [finite impulse sum](#frequency-response).
+
+Require 1 ≤ N ≤ u32::MAX and 0 ≤ k ≤ floor(N/2). Invalid requests, non-finite samples and peak overflow return `None`. Silence returns zero. The measurement has no rejection floor for weak bins. Rounding, leakage, noise and aliases can hide or mimic a component. A bin alone cannot identify its origin.
+
+One pass measures the scale and another projects the normalized samples using the same integer phase reduction and compensated sums as [THD](#harmonic-distortion). Work is linear per bin with constant space. THD uses relative magnitudes before absolute rescaling, so a harmonic can contribute to a valid ratio even if its absolute peak overflows. See [single-bin checks](validation.md#single-bin-measurement).
+
 ## Harmonic distortion
 
 Call [`tone::harmonics(&capture, cycles, highest)`](../../crates/chassis-dsp/src/tone.rs) on a steady-state, unwindowed f32 or f64 capture. Supply the fundamental cycle count over **all** N samples: concatenating two identical periods doubles that count. A [coherent tone](#coherent-test-tones) is one possible source. No processor or generator state is required.
