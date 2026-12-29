@@ -1,5 +1,6 @@
 //! Amplitude conversions and sample-positioned gain without a component or timeline.
 
+use crate::{fourier::Sum, meter::RmsMeter};
 use core::fmt;
 
 /// Convert decibels to a linear amplitude ratio: `10^(db / 20)`.
@@ -73,6 +74,100 @@ pub fn reduction_db(input: impl Into<f64>, output: impl Into<f64>) -> Option<f64
         amplitude_to_db(high) - amplitude_to_db(low)
     };
     Some(if input < output { -db } else { db })
+}
+
+/// Constant-gain fit to an aligned capture. See [`fit`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GainFit {
+    /// Signed linear multiplier from input to output. Negative means inversion.
+    pub gain: f64,
+    /// RMS of output minus scaled input, in linear output units.
+    pub residual_rms: f64,
+}
+
+/// Fit one gain through the origin to equal-length, aligned samples.
+///
+/// Minimizes the sum of squared errors without removing DC. Silent input
+/// frames still contribute to the residual. An entirely silent output gives
+/// zero gain and zero residual for a nonsilent input.
+///
+/// Returns `None` for empty or mismatched slices, silent input, non-finite
+/// samples, or overflow of the gain or an individual residual. Tiny terms
+/// can round to zero. Uses linear work and constant space.
+///
+/// ```
+/// use chassis_dsp::gain::fit;
+/// let result = fit(&[1_f32, 0., -1., 0.], &[-0.5, 0.25, 0.5, 0.]).unwrap();
+/// assert_eq!(result.gain, -0.5);
+/// assert_eq!(result.residual_rms, 0.125);
+/// ```
+#[must_use]
+pub fn fit<I: Copy + Into<f64>, O: Copy + Into<f64>>(input: &[I], output: &[O]) -> Option<GainFit> {
+    if input.len() != output.len() {
+        return None;
+    }
+    let pairs = || {
+        input
+            .iter()
+            .zip(output)
+            .map(|(&x, &y)| (x.into(), y.into()))
+    };
+    let mut input_peak = 0_f64;
+    let mut output_peak = 0_f64;
+    for (x, y) in pairs() {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        if x != 0.0 {
+            input_peak = input_peak.max(x.abs());
+            // Output at an input zero affects only the residual. Exclude
+            // it from scaling so it cannot bury the correlated signal.
+            output_peak = output_peak.max(y.abs());
+        }
+    }
+    if input_peak == 0.0 {
+        return None;
+    }
+    let gain = if output_peak == 0.0 {
+        0.0
+    } else {
+        let mut dot = Sum::default();
+        let mut energy = Sum::default();
+        for (x, y) in pairs() {
+            if x != 0.0 {
+                let scaled = x / input_peak;
+                dot.add(scaled * (y / output_peak));
+                energy.add(scaled * scaled);
+            }
+        }
+        restore_ratio(dot.value() / energy.value(), output_peak, input_peak)
+    };
+    if !gain.is_finite() {
+        return None;
+    }
+    let mut residual = RmsMeter::new();
+    for (x, y) in pairs() {
+        residual.observe_sample((-gain).mul_add(x, y));
+    }
+    let residual_rms = residual.rms();
+    residual_rms
+        .is_finite()
+        .then_some(GainFit { gain, residual_rms })
+}
+
+// Restore a ratio measured after independently scaling two captures.
+// Apply the compensating factor first if the peak ratio itself is out of range.
+pub(crate) fn restore_ratio(value: f64, output_peak: f64, input_peak: f64) -> f64 {
+    let ratio = output_peak / input_peak;
+    if ratio.is_normal() {
+        return value * ratio;
+    }
+    let divided = value / input_peak;
+    if divided.is_finite() {
+        divided * output_peak
+    } else {
+        value * output_peak / input_peak
+    }
 }
 
 /// A gain offset in decibels at an absolute frame in the caller's coordinate system.

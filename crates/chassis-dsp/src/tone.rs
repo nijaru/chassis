@@ -2,6 +2,7 @@
 
 use crate::{
     fourier::{Sum, sin_cos},
+    gain::restore_ratio,
     meter::{RmsMeter, sample_peak},
 };
 use core::f64::consts::TAU;
@@ -260,20 +261,7 @@ pub fn transfer<I: Copy + Into<f64>, O: Copy + Into<f64>>(
     let power = a * a + b * b;
     let re = (cos * a + sin * b) / power;
     let im = (cos * b - sin * a) / power;
-    let restore = |value: f64| {
-        let ratio = scale / reference.scale;
-        if ratio.is_normal() {
-            return value * ratio;
-        }
-        // A scale ratio can overflow or underflow even when the final
-        // component fits. Apply the compensating factor first instead.
-        let divided = value / reference.scale;
-        if divided.is_finite() {
-            divided * scale
-        } else {
-            value * scale / reference.scale
-        }
-    };
+    let restore = |value| restore_ratio(value, scale, reference.scale);
     let result = (restore(re), restore(im));
     result.0.hypot(result.1).is_finite().then_some(result)
 }
