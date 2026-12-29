@@ -2,9 +2,17 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — evaluate linear automation from authored endpoints
+## Active milestone — measure group delay from an impulse
 
-The [range renderer](../crates/chassis-runtime/examples/support/range_render.rs) and [compressor ramp](../crates/chassis-runtime/examples/support/compressor_ramp.rs) each supply their own source interpolation to clip a straight line. [Next task](next-runtime-slice.md): let a caller supply the two authored positions and values without implementing interpolation or losing the original coordinates.
+Prioritize standalone measurements that can verify any linear processor without a host. Complex response gives wrapped phase, but subtracting adjacent readings can mistake a phase wrap for a delay. [Next task](next-runtime-slice.md): measure group delay in samples at a requested frequency, including explicit behavior at response nulls.
+
+## Completed — measure frequency response from an impulse
+
+[Finite capture analysis](design/measurement.md#frequency-response) measures magnitude and phase off the FFT grid. [Checks](design/validation.md#finite-impulse-response-measurement) compare captured EQ output with two analytical references and demonstrate truncation error.
+
+## Queued — evaluate linear automation from authored endpoints
+
+The [range renderer](../crates/chassis-runtime/examples/support/range_render.rs) and [compressor ramp](../crates/chassis-runtime/examples/support/compressor_ramp.rs) each supply their own source interpolation to clip a straight line. Let a caller supply the two authored positions and values without implementing interpolation or losing the original coordinates.
 
 ## Completed — deliver a projected ramp as a slice
 

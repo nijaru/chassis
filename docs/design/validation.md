@@ -388,6 +388,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Finite impulse response measurement
+
+At `a5f459a` on macOS arm64 with Rust 1.98.0, [EQ tests](../../crates/chassis-dsp/tests/eq.rs) compared 8,192-sample captures with the prepared coefficients and an independent prewarped analog reference. Pairwise complex errors were below 1e-10 at 15 points across three rates. For a separate +12 dB, Q 4 band at 1,200 Hz and 48 kHz, center error exceeded 1 with 16 samples and fell below 1e-10 with 8,192. This is not a universal tail bound.
+
+[Response tests](../../crates/chassis-dsp/tests/response.rs) matched an asymmetric f32 FIR against direct summation within 1e-14 at 258 frequencies. A 1,000,001-sample delay at the representable frequency immediately below Nyquist matched an independent phase calculation within 1e-15. Checks covered exact quadrants, cancellation, empty input, non-finite values and overflow. Thread-local probes observed no heap activity during measured calls. No throughput or callback deadline claim follows.
+
+Default and all-feature builds each passed 13 focused release checks including the response doctest. Workspace totals were 593 default and 633 all features. Three isolated core consumers passed as regressions, as did warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on Rust 1.98.0 and 1.101.0.
+
 ### Prepared EQ response
 
 At `06bdbd3` on macOS arm64 with Rust 1.98.0, [response tests](../../crates/chassis-dsp/tests/eq.rs) compared the complex result with both the prewarped analog prototype and an 8,192-sample impulse transform. Absolute error was below 1e−10 at all 15 ordinary test points. For ±48 dB at 100 kHz and Q of 0.05, 1 and 100, relative complex center error and absolute inverse-product error were below 1e−9 for 1 and 25 kHz centers and below 5e−4 for 1 and 49,999 Hz centers.

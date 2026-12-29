@@ -1,6 +1,14 @@
-# Current task — evaluate a linear ramp from authored endpoints
+# Current task — measure group delay from an impulse
 
-[Milestone](roadmap.md#active-milestone--evaluate-linear-automation-from-authored-endpoints) · [Projected ramps](design/composition.md#projected-ramp-events) · [Automation](design/parameters-state.md)
+[Milestone](roadmap.md#active-milestone--measure-group-delay-from-an-impulse) · [Frequency response](design/measurement.md#frequency-response)
+
+1. Let a caller measure group delay in samples from a finite impulse at one frequency without choosing a difference step or unwrapping phase. Consider the ratio of the time-weighted transform to the ordinary transform. Keep the existing response-only path inexpensive.
+2. Define behavior at response zeros, near cancellations, invalid samples and extreme scales. Preserve delay from leading silence. Keep the operation standalone, allocation-free and independent of the optional FFT.
+3. Check pure delays across phase wraps, symmetric filters, a notch and an asymmetric reference. Distinguish finite capture effects from numerical error. Run focused release checks and workspace gates and record evidence.
+
+## Queued — evaluate a linear ramp from authored endpoints
+
+[Milestone](roadmap.md#queued--evaluate-linear-automation-from-authored-endpoints) · [Projected ramps](design/composition.md#projected-ramp-events) · [Automation](design/parameters-state.md)
 
 The [range renderer](../crates/chassis-runtime/examples/support/range_render.rs) and [compressor ramp](../crates/chassis-runtime/examples/support/compressor_ramp.rs) implement their own interpolation for a straight line. Naively subtracting opposite extreme finite values can overflow. Converting absolute frame positions to floating point before subtraction loses short ramps late in a timeline.
 

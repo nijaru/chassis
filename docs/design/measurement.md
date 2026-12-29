@@ -4,6 +4,16 @@ These pre-alpha utilities in [`chassis-dsp`](../../crates/chassis-dsp) operate o
 
 For calibrated one-sided bin energy and finite selection boundaries, see [short-time spectral analysis](spectral.md#energy-and-phase). That path requires the optional `spectral` feature.
 
+## Frequency response
+
+Use [`response::from_impulse(&capture, hz / sample_rate)`](../../crates/chassis-dsp/src/response.rs) for offline spot checks of a linear time-invariant path. Start at rest, send a unit impulse followed by zeros and collect one output channel as f32 or f64. Keep leading silence to include delay. Compare the result with a known transfer function such as the [prepared EQ response](equalization.md#frequency-response).
+
+At frequency f in cycles per sample, the result is the real and imaginary parts of Σ h[n] exp(−i 2π f n), with the first sample at n = 0. Use `amplitude_to_db(re.hypot(im))` for magnitude in dB and `im.atan2(re)` for wrapped phase in radians. Phase is undefined at a null. There is no FFT grid, bin scaling, window or normalization. Empty input gives zero. Frequencies outside the finite interval 0..=0.5, non-finite samples and non-finite sums return `None`. Allow headroom for intermediate sums.
+
+The measurement includes only the supplied samples. A short capture truncates ringing. Check convergence with longer captures before interpreting a mismatch. A nonlinear or time-varying processor’s impulse output does not describe its behavior at other levels or times.
+
+Each frequency takes one pass and constant space. Phase reduction in turns precedes trigonometry; real and imaginary sums use separate compensation. Sample indices are converted to f64 (exact through 2⁵³). See [numerical checks](validation.md#finite-impulse-response-measurement).
+
 ## Sample peak
 
 See the [sample peak and RMS baseline](validation.md#sample-peak-and-rms-baseline) for partition, heap and timing checks.
