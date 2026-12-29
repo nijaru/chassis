@@ -7,6 +7,37 @@ use chassis_dsp::delay::DelayLine;
 use heap::HeapProbe;
 
 #[test]
+fn priming_replaces_wrapped_history_and_preserves_frame_order() {
+    let source: Vec<_> = (1..=257).map(|i| [i, -i]).collect();
+    for d in [0, 1, 4, 17] {
+        let mut line = DelayLine::new(d).unwrap();
+        let probe = HeapProbe::start();
+        for start in [257, 1, 0, d, d + 1, 123] {
+            line.process(&mut [[99, 99]; 39]);
+            line.prime(&source[..start]);
+            for n in start..=start + 2 * d {
+                let at = |age| {
+                    n.checked_sub(age)
+                        .and_then(|i| source.get(i))
+                        .copied()
+                        .unwrap_or_default()
+                };
+                for age in 1..=d {
+                    assert_eq!(line.tap(age), Some(at(age)));
+                }
+                assert_eq!(line.process_sample(at(0)), at(d));
+            }
+            line.prime(&source[..start]);
+            line.reset();
+            for age in 1..=d {
+                assert_eq!(line.tap(age), Some([0, 0]));
+            }
+        }
+        probe.assert_empty();
+    }
+}
+
+#[test]
 fn every_tap_tracks_the_input_before_each_advance() {
     let input: Vec<_> = (1..=101).map(f64::from).collect();
     for delay in [0, 1, 2, 3, 7, 16, 37, 128] {

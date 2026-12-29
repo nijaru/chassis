@@ -101,9 +101,31 @@ impl<S: Copy> DelayLine<S> {
         }
     }
 
+    /// Replace history with inputs immediately preceding the next sample,
+    /// oldest first. Only the last `delay()` values are read. Missing older
+    /// inputs are silence. This takes linear work in the delay, without
+    /// allocation or output. Zero delay ignores the slice.
+    ///
+    /// ```
+    /// use chassis_dsp::delay::DelayLine;
+    /// let mut line = DelayLine::new(2)?;
+    /// let source = [1, 2, 3, 4];
+    /// line.prime(&source[..3]);
+    /// assert_eq!(line.tap(1), Some(3));
+    /// assert_eq!(line.process_sample(source[3]), 2);
+    /// # Ok::<(), std::collections::TryReserveError>(())
+    /// ```
+    pub fn prime(&mut self, preceding: &[S]) {
+        let delay = self.delay();
+        let recent = &preceding[preceding.len().saturating_sub(delay)..];
+        let (padding, inputs) = self.history.split_at_mut(delay - recent.len());
+        padding.fill(self.silence);
+        inputs.copy_from_slice(recent);
+        self.next = 0;
+    }
+
     /// Restore silence in place. Work is proportional to the delay.
     pub fn reset(&mut self) {
-        self.history.fill(self.silence);
-        self.next = 0;
+        self.prime(&[]);
     }
 }

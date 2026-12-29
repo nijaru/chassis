@@ -186,6 +186,22 @@ impl<'a> Fir<'a> {
         self.history.delay()
     }
 
+    /// Replace history with the last N − 1 inputs before the next sample,
+    /// oldest first. Missing older inputs are zero. Takes linear work in N
+    /// without convolution or allocation. A single tap needs no history.
+    ///
+    /// ```
+    /// use chassis_dsp::fir::Fir;
+    /// let mut filter = Fir::new(&[0.5, 0.25, -0.125])?;
+    /// let source = [1., 2., 3., 4.];
+    /// filter.prime(&source[..3]);
+    /// assert_eq!(filter.process_sample(source[3]), 2.5);
+    /// # Ok::<(), chassis_dsp::fir::FirError>(())
+    /// ```
+    pub fn prime(&mut self, preceding: &[f64]) {
+        self.history.prime(preceding);
+    }
+
     /// Discard pending output without changing coefficients or reallocating.
     pub fn reset(&mut self) {
         self.history.reset();
@@ -292,6 +308,13 @@ impl<'a> ComplementaryFir<'a> {
     #[must_use]
     pub fn drain_samples(&self) -> usize {
         self.filter.drain_samples()
+    }
+
+    /// Replace both bands' shared history as in [`Fir::prime`]. Pass the
+    /// original inputs before the next sample, not either band's output.
+    /// The sum still lags the input by [`delay`](Self::delay) samples.
+    pub fn prime(&mut self, preceding: &[f64]) {
+        self.filter.prime(preceding);
     }
 
     /// Clear both bands' shared history in place.

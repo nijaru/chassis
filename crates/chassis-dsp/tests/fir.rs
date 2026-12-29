@@ -22,6 +22,49 @@ fn convolve(input: &[f64], coefficients: &[f64]) -> Vec<f64> {
 }
 
 #[test]
+fn primed_filters_resume_bitwise_through_the_last_drain_sample() {
+    let source: Vec<_> = (0..173)
+        .map(|i| f64::from(i * 71 % 113 - 56) / 57.)
+        .collect();
+    let mut designed = [0.; 65];
+    blackman_low_pass(0.137, &mut designed).unwrap();
+    for taps in [&[0.125][..], &[0.25, 0.5, 0.25], &designed] {
+        let mut split = ComplementaryFir::new(taps).unwrap();
+        // Use a different, asymmetric filter on a second input stream.
+        let mut direct = Fir::new(&[0.75, -0.1, 0.25, -0.125]).unwrap();
+        let drain = direct.drain_samples().max(split.drain_samples());
+        let mut left = source.clone();
+        let mut right = source.clone();
+        right.reverse();
+        left.resize(source.len() + drain, 0.);
+        right.resize(source.len() + drain, 0.);
+        let reference: Vec<_> = left
+            .iter()
+            .zip(&right)
+            .map(|(&x, &y)| {
+                let [low, high] = split.process_sample(x);
+                [low, high, direct.process_sample(y)].map(f64::to_bits)
+            })
+            .collect();
+        let guard = HeapProbe::start();
+        for start in 0..=source.len() {
+            let _ = split.process_sample(-3.);
+            let _ = direct.process_sample(7.);
+            split.prime(&left[..start]);
+            direct.prime(&right[..start]);
+            for i in start..reference.len() {
+                let [low, high] = split.process_sample(left[i]);
+                assert_eq!(
+                    [low, high, direct.process_sample(right[i])].map(f64::to_bits),
+                    reference[i]
+                );
+            }
+        }
+        guard.assert_empty();
+    }
+}
+
+#[test]
 fn split_matches_two_independent_convolutions_and_delayed_dry() {
     let input: Vec<_> = (0..137)
         .map(|i| f64::from(i * 43 % 59 - 29) / 29.)
