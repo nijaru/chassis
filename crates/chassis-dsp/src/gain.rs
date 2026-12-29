@@ -36,6 +36,45 @@ pub fn amplitude_to_db(amplitude: f64) -> f64 {
     20.0 * amplitude.log10()
 }
 
+/// Measure signed gain reduction from an aligned input and output sample.
+///
+/// Returns `20 log10(|input| / |output|)`: positive for attenuation, negative
+/// for boost. Polarity is ignored. This measures applied gain only when the
+/// output sample is the corresponding input multiplied by a gain.
+///
+/// Silent input or either sample non-finite returns `None`. Silent output
+/// from nonzero input gives positive infinity (no measurement floor).
+///
+/// ```
+/// use chassis_dsp::gain::reduction_db;
+/// assert!((reduction_db(-0.5_f32, -0.05).unwrap() - 20.).abs() < 1e-12);
+/// assert_eq!(reduction_db(0., 0.), None);
+/// ```
+#[must_use]
+pub fn reduction_db(input: impl Into<f64>, output: impl Into<f64>) -> Option<f64> {
+    let input = input.into().abs();
+    let output = output.into().abs();
+    if !input.is_finite() || !output.is_finite() || input == 0.0 {
+        return None;
+    }
+    if output == 0.0 {
+        return Some(f64::INFINITY);
+    }
+
+    let low = input.min(output);
+    let high = input.max(output);
+    let delta = high - low;
+    let db = if delta <= low {
+        // Within a factor of two the subtraction is exact. Preserve even
+        // adjacent magnitudes whose separate logarithms round identically.
+        (20.0 * core::f64::consts::LOG10_E) * (delta / low).ln_1p()
+    } else {
+        // The ratio itself need not fit in f64.
+        amplitude_to_db(high) - amplitude_to_db(low)
+    };
+    Some(if input < output { -db } else { db })
+}
+
 /// A gain offset in decibels at an absolute frame in the caller's coordinate system.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GainPoint {

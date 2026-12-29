@@ -2,7 +2,72 @@
 #[path = "../../test-support/heap.rs"]
 mod heap;
 
-use chassis_dsp::gain::{GainEnvelope, GainError, GainPoint, amplitude_to_db, db_to_amplitude};
+use chassis_dsp::gain::{
+    GainEnvelope, GainError, GainPoint, amplitude_to_db, db_to_amplitude, reduction_db,
+};
+
+#[test]
+fn paired_samples_measure_magnitude_not_polarity() {
+    let probe = heap::HeapProbe::start();
+    for input in [-0.5_f32, 0.5] {
+        for sign in [-1., 1.] {
+            assert_eq!(reduction_db(input, sign * 0.5).unwrap().to_bits(), 0);
+            for (output, expected) in [
+                (0.05, 20.),
+                (5., -20.),
+                (0.25, 20. * core::f64::consts::LOG10_2),
+            ] {
+                let db = reduction_db(input, sign * output).unwrap();
+                assert!((db - expected).abs() < 1e-13);
+                assert_eq!(reduction_db(sign * output, input), Some(-db));
+            }
+        }
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn paired_samples_resolve_adjacent_values_and_unrepresentable_ratios() {
+    let probe = heap::HeapProbe::start();
+    // For a power of two, the next value is larger by a relative epsilon.
+    // The omitted quadratic term in ln(1 + epsilon) is below 3e-32.
+    let tiny_db = 20. * f64::EPSILON / core::f64::consts::LN_10;
+    for base in [f64::MIN_POSITIVE, 1., 2_f64.powi(1023)] {
+        let db = reduction_db(base.next_up(), base).unwrap();
+        assert!((db - tiny_db).abs() < 1e-30);
+        assert_eq!(reduction_db(base, base.next_up()), Some(-db));
+    }
+    let smallest = f64::from_bits(1);
+    for (high, low, octaves) in [
+        (f64::from_bits(2), smallest, 1.),
+        (f64::MIN_POSITIVE, smallest, 52.),
+        (1., smallest, 1074.),
+        (2_f64.powi(1023), smallest, 2097.),
+        // MAX is just below 2^1024; the dB difference rounds away here.
+        (f64::MAX, smallest, 2098.),
+    ] {
+        let db = reduction_db(high, low).unwrap();
+        assert!((db - octaves * 20. * core::f64::consts::LOG10_2).abs() < 1e-11);
+        assert_eq!(reduction_db(low, high), Some(-db));
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn silent_input_is_unobservable_and_muted_output_has_no_floor() {
+    let probe = heap::HeapProbe::start();
+    for zero in [0., -0.] {
+        assert_eq!(reduction_db(zero, 0.), None);
+        assert_eq!(reduction_db(zero, -1.), None);
+        assert_eq!(reduction_db(-1., zero), Some(f64::INFINITY));
+    }
+    for bad in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+        assert_eq!(reduction_db(bad, 0.), None);
+        assert_eq!(reduction_db(bad, 1.), None);
+        assert_eq!(reduction_db(1., bad), None);
+    }
+    probe.assert_empty();
+}
 
 #[test]
 fn amplitude_ratios_use_twenty_decibels_per_decade() {

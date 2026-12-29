@@ -2,6 +2,7 @@
 
 use chassis_dsp::{
     dynamics::{Compressor, CompressorError},
+    gain::reduction_db,
     response::{Settling, StepCrossing, settling, step_crossing},
 };
 
@@ -11,7 +12,7 @@ fn main() -> Result<(), CompressorError> {
     // A right-channel peak followed by 720 quiet, left-led frames.
     let mut audio = [[0.01, -0.005]; 721];
     audio[0] = [0.05, -1.0];
-    let mut reference = audio;
+    let dry = audio;
 
     let mut compressor = Compressor::new(48_000.0, -20.0, 2.0, 0.0, 10.0)?;
     let mut frame_processor = compressor.clone();
@@ -33,18 +34,19 @@ fn main() -> Result<(), CompressorError> {
     }
     assert_eq!(start, audio.len());
 
-    let mut release = [0.; 721 - EDIT];
-    let mut initial_db = 0.;
-    for (i, frame) in reference.iter_mut().enumerate() {
+    // The left channel is nonzero throughout. Recover each applied gain from
+    // the aligned audio alone, then check it against a separate detector.
+    let mut measured = [0.; 721];
+    let mut detector = [0.; 721];
+    for (i, frame) in dry.into_iter().enumerate() {
+        measured[i] = reduction_db(frame[0], audio[i][0]).unwrap();
         if i == EDIT {
-            initial_db = frame_processor.gain_reduction_db();
             frame_processor.set_threshold_db(-46.0)?;
         }
-        *frame = frame_processor.process_stereo(*frame);
-        if i >= EDIT {
-            release[i - EDIT] = frame_processor.gain_reduction_db();
-        }
-        assert_eq!(audio[i].map(f64::to_bits), frame.map(f64::to_bits));
+        let reference = frame_processor.process_stereo(frame);
+        assert_eq!(audio[i].map(f64::to_bits), reference.map(f64::to_bits));
+        detector[i] = frame_processor.gain_reduction_db();
+        assert!((measured[i] - detector[i]).abs() < 1e-11);
     }
 
     // At the edit, 10 dB of reduction has decayed for half a time constant.
@@ -52,23 +54,23 @@ fn main() -> Result<(), CompressorError> {
     let expected_db = 3.0 + (10.0 * (-0.5_f64).exp() - 3.0) * (-1.0_f64).exp();
     let target_db = compressor.target_reduction_db(-40.).unwrap();
     assert!((target_db - 3.).abs() < 1e-11);
-    // Half the gap closes after ln(2) times 480 frames, between 332 and 333.
-    assert_eq!(
-        step_crossing(&release, initial_db, target_db, 0.5),
-        Some(StepCrossing::Reached(333))
-    );
-    // Only the final 50 frames are within 1.25 dB of the target.
-    assert_eq!(
-        settling(&release, target_db, 1.25, 50),
-        Some(Settling::FromFrame(431))
-    );
-    assert_eq!(
-        settling(&release, target_db, 1.25, 51),
-        Some(Settling::NotObserved)
-    );
+    for capture in [&measured, &detector] {
+        let initial_db = capture[EDIT - 1];
+        let release = &capture[EDIT..];
+        // Half the gap closes after ln(2) times 480 frames, between 332 and 333.
+        assert_eq!(
+            step_crossing(release, initial_db, 3., 0.5),
+            Some(StepCrossing::Reached(333))
+        );
+        // Only the final 50 frames are within 1.25 dB of the target.
+        assert_eq!(
+            settling(release, 3., 1.25, 50),
+            Some(Settling::FromFrame(431))
+        );
+        assert_eq!(settling(release, 3., 1.25, 51), Some(Settling::NotObserved));
+    }
     let reduction_db = compressor.gain_reduction_db();
-    let from_audio_db = -20.0 * (audio[720][0] / 0.01).log10();
-    assert!((reduction_db - from_audio_db).abs() < 1e-11);
+    assert!((reduction_db - measured[720]).abs() < 1e-11);
     assert!((reduction_db - expected_db).abs() < 1e-11);
     println!(
         "Stereo frames matched; target {target_db:.6} dB, final reduction {reduction_db:.6} dB."
