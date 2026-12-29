@@ -1,6 +1,75 @@
-//! Complex frequency response from a measured impulse.
+//! Step and frequency response from caller-owned captures.
 
 use crate::fourier::{Sum, sin_cos};
+
+/// Outcome of a valid step measurement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepCrossing {
+    /// Elapsed frames, counting the first post-step reading as frame one.
+    Reached(usize),
+    /// No reading reached the requested fraction during this capture.
+    NotReached,
+}
+
+/// Find the first observed crossing of a fraction of a step in dB.
+///
+/// Supply the value immediately before the step and the expected target,
+/// not necessarily the last reading. Record one value after each frame.
+/// Equality and overshoot count in the direction of the step, even if the
+/// trajectory later reverses. No interpolation or envelope fit is performed.
+///
+/// Returns `None` for equal endpoints, fractions outside `(0, 1]`, or any
+/// non-finite value, including after a crossing. An empty capture gives
+/// [`StepCrossing::NotReached`]. Uses one pass and constant space.
+///
+/// ```
+/// use chassis_dsp::response::{step_crossing, StepCrossing};
+/// // Reduction falls from 10 dB toward 2 dB. Halfway is 6 dB.
+/// let release = [9., 7., 5.5, 6.5];
+/// assert_eq!(step_crossing(&release, 10., 2., 0.5), Some(StepCrossing::Reached(3)));
+/// ```
+#[must_use]
+pub fn step_crossing<T: Copy + Into<f64>>(
+    readings_db: &[T],
+    initial_db: f64,
+    target_db: f64,
+    fraction: f64,
+) -> Option<StepCrossing> {
+    let span = target_db - initial_db;
+    if !initial_db.is_finite() || !target_db.is_finite() || span == 0.0 {
+        return None;
+    }
+    if !(fraction > 0.0 && fraction <= 1.0) {
+        return None;
+    }
+
+    // Interpolate from the nearer endpoint. Opposite extremes can overflow
+    // the difference, but their weighted terms have opposite signs.
+    let level = if !span.is_finite() {
+        fraction.mul_add(target_db, (1.0 - fraction) * initial_db)
+    } else if fraction <= 0.5 {
+        fraction.mul_add(span, initial_db)
+    } else {
+        (fraction - 1.0).mul_add(span, target_db)
+    };
+    let mut result = StepCrossing::NotReached;
+    for (index, &reading) in readings_db.iter().enumerate() {
+        let value = reading.into();
+        if !value.is_finite() {
+            return None;
+        }
+        // Even if the level rounds to the initial value, require progress.
+        let reached = if span > 0.0 {
+            value > initial_db && value >= level
+        } else {
+            value < initial_db && value <= level
+        };
+        if reached && result == StepCrossing::NotReached {
+            result = StepCrossing::Reached(index + 1);
+        }
+    }
+    Some(result)
+}
 
 /// Measure `(real, imaginary)` at one frequency in cycles per sample.
 ///

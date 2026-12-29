@@ -1,6 +1,9 @@
 //! Copy into src/main.rs with only chassis-dsp as a dependency.
 
-use chassis_dsp::dynamics::{Compressor, CompressorError};
+use chassis_dsp::{
+    dynamics::{Compressor, CompressorError},
+    response::{StepCrossing, step_crossing},
+};
 
 const EDIT: usize = 241;
 
@@ -30,11 +33,17 @@ fn main() -> Result<(), CompressorError> {
     }
     assert_eq!(start, audio.len());
 
+    let mut release = [0.; 721 - EDIT];
+    let mut initial_db = 0.;
     for (i, frame) in reference.iter_mut().enumerate() {
         if i == EDIT {
+            initial_db = frame_processor.gain_reduction_db();
             frame_processor.set_threshold_db(-46.0)?;
         }
         *frame = frame_processor.process_stereo(*frame);
+        if i >= EDIT {
+            release[i - EDIT] = frame_processor.gain_reduction_db();
+        }
         assert_eq!(audio[i].map(f64::to_bits), frame.map(f64::to_bits));
     }
 
@@ -43,6 +52,11 @@ fn main() -> Result<(), CompressorError> {
     let expected_db = 3.0 + (10.0 * (-0.5_f64).exp() - 3.0) * (-1.0_f64).exp();
     let target_db = compressor.target_reduction_db(-40.).unwrap();
     assert!((target_db - 3.).abs() < 1e-11);
+    // Half the gap closes after ln(2) times 480 frames, between 332 and 333.
+    assert_eq!(
+        step_crossing(&release, initial_db, target_db, 0.5),
+        Some(StepCrossing::Reached(333))
+    );
     let reduction_db = compressor.gain_reduction_db();
     let from_audio_db = -20.0 * (audio[720][0] / 0.01).log10();
     assert!((reduction_db - from_audio_db).abs() < 1e-11);
