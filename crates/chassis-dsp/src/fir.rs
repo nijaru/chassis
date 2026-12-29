@@ -86,13 +86,17 @@ pub fn blackman_low_pass(cutoff: f64, taps: &mut [f64]) -> Result<usize, DesignE
     Ok(center)
 }
 
-/// Failure to prepare a [`Fir`].
+/// Failure to prepare a [`Fir`] or [`ComplementaryFir`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FirError {
     /// A filter needs at least the current-sample coefficient.
     Empty,
     /// All coefficients must be finite.
     NonFinite,
+    /// A complementary split requires an odd length for whole-sample alignment.
+    EvenLength,
+    /// A complementary split requires equal coefficients on either side of center.
+    Asymmetric,
     /// The input history could not be reserved.
     Allocation,
 }
@@ -102,6 +106,8 @@ impl fmt::Display for FirError {
         f.write_str(match self {
             Self::Empty => "expected at least one FIR coefficient",
             Self::NonFinite => "FIR coefficients must be finite",
+            Self::EvenLength => "expected an odd tap count for a complementary split",
+            Self::Asymmetric => "expected symmetric taps for a complementary split",
             Self::Allocation => "could not reserve FIR history",
         })
     }
@@ -145,13 +151,20 @@ impl<'a> Fir<'a> {
     /// # Errors
     /// Rejects empty or non-finite coefficients and history allocation failure.
     pub fn new(coefficients: impl Into<Cow<'a, [f64]>>) -> Result<Self, FirError> {
-        let coefficients = coefficients.into();
+        Self::prepare(coefficients.into(), |_| Ok(()))
+    }
+
+    fn prepare(
+        coefficients: Cow<'a, [f64]>,
+        validate: impl FnOnce(&[f64]) -> Result<(), FirError>,
+    ) -> Result<Self, FirError> {
         if coefficients.is_empty() {
             return Err(FirError::Empty);
         }
         if !coefficients.iter().all(|v| v.is_finite()) {
             return Err(FirError::NonFinite);
         }
+        validate(&coefficients)?;
         let history = DelayLine::new(coefficients.len() - 1).map_err(|_| FirError::Allocation)?;
         Ok(Self {
             coefficients,
@@ -198,5 +211,118 @@ impl<'a> Fir<'a> {
         for sample in samples {
             *sample = self.process_sample(*sample);
         }
+    }
+}
+
+/// A split block must provide an output for each input sample in both bands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BandLengthMismatch {
+    /// Input and low-band length.
+    pub low: usize,
+    /// High-band destination length.
+    pub high: usize,
+}
+
+impl fmt::Display for BandLengthMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "band lengths differ: low {}, high {}",
+            self.low, self.high
+        )
+    }
+}
+
+impl core::error::Error for BandLengthMismatch {}
+
+/// Split one channel into a filtered signal and its delayed complement.
+///
+/// With a low-pass response the outputs are low and high bands. Their sum
+/// reconstructs the input delayed by [`delay`](Self::delay), up to rounding.
+/// This is amplitude complementarity, not constant power. Supply finite input
+/// with headroom for filtering and subtraction. Each channel needs its own
+/// history; cloning copies it. Prepare, clone and drop outside processing.
+///
+/// ```
+/// use chassis_dsp::fir::{blackman_low_pass, ComplementaryFir};
+/// let mut taps = [0.; 65];
+/// blackman_low_pass(0.125, &mut taps)?;
+/// let mut split = ComplementaryFir::new(&taps)?;
+/// let mut low = [0.; 65];
+/// low[0] = 1.;
+/// let mut high = [0.; 65];
+/// split.process(&mut low, &mut high)?;
+/// let center = split.delay();
+/// assert!((low[center] + high[center] - 1.).abs() < 1e-15);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct ComplementaryFir<'a> {
+    filter: Fir<'a>,
+}
+
+impl<'a> ComplementaryFir<'a> {
+    /// Borrow or own an odd, symmetric response such as [`blackman_low_pass`].
+    /// No frequency shape or normalization is inferred or enforced.
+    ///
+    /// # Errors
+    /// In addition to [`Fir::new`] errors, rejects even lengths and coefficients
+    /// that are not exactly symmetric. A single tap gives zero delay.
+    pub fn new(coefficients: impl Into<Cow<'a, [f64]>>) -> Result<Self, FirError> {
+        let filter = Fir::prepare(coefficients.into(), |taps| {
+            if taps.len().is_multiple_of(2) {
+                return Err(FirError::EvenLength);
+            }
+            let center = taps.len() / 2;
+            if !taps[..center].iter().eq(taps[center + 1..].iter().rev()) {
+                return Err(FirError::Asymmetric);
+            }
+            Ok(())
+        })?;
+        Ok(Self { filter })
+    }
+
+    /// Alignment delay of the sum, in samples.
+    #[must_use]
+    pub fn delay(&self) -> usize {
+        self.filter.drain_samples() / 2
+    }
+
+    /// Number of zero inputs sufficient to drain both bands.
+    #[must_use]
+    pub fn drain_samples(&self) -> usize {
+        self.filter.drain_samples()
+    }
+
+    /// Clear both bands' shared history in place.
+    pub fn reset(&mut self) {
+        self.filter.reset();
+    }
+
+    /// Return `[low, high]` using one convolution and one history advance.
+    #[must_use]
+    pub fn process_sample(&mut self, input: f64) -> [f64; 2] {
+        // The only center outside the past inputs is age zero (one tap).
+        let aligned = self.filter.history.tap(self.delay()).unwrap_or(input);
+        let low = self.filter.process_sample(input);
+        [low, aligned - low]
+    }
+
+    /// Replace the input in `low` with the low band and overwrite `high`.
+    /// Empty blocks leave history unchanged.
+    ///
+    /// # Errors
+    /// Unequal lengths leave both slices and history unchanged.
+    pub fn process(&mut self, low: &mut [f64], high: &mut [f64]) -> Result<(), BandLengthMismatch> {
+        if low.len() != high.len() {
+            return Err(BandLengthMismatch {
+                low: low.len(),
+                high: high.len(),
+            });
+        }
+        for (l, h) in low.iter_mut().zip(high) {
+            [*l, *h] = self.process_sample(*l);
+        }
+        Ok(())
     }
 }

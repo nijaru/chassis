@@ -4,7 +4,7 @@
 mod heap;
 
 use chassis_dsp::{
-    fir::{Fir, FirError},
+    fir::{BandLengthMismatch, ComplementaryFir, Fir, FirError, blackman_low_pass},
     response::from_impulse,
 };
 use core::f64::consts::TAU;
@@ -19,6 +19,140 @@ fn convolve(input: &[f64], coefficients: &[f64]) -> Vec<f64> {
         }
     }
     output
+}
+
+#[test]
+fn split_matches_two_independent_convolutions_and_delayed_dry() {
+    let input: Vec<_> = (0..137)
+        .map(|i| f64::from(i * 43 % 59 - 29) / 29.)
+        .collect();
+    for n in [5, 17, 65, 129] {
+        let mut taps = vec![0.; n];
+        let delay = blackman_low_pass(0.125, &mut taps).unwrap();
+        let mut complement: Vec<_> = taps.iter().map(|x| -x).collect();
+        complement[delay] += 1.;
+        let low_reference = convolve(&input, &taps);
+        let high_reference = convolve(&input, &complement);
+        let mut split = ComplementaryFir::new(taps.as_slice()).unwrap();
+        assert_eq!(split.delay(), delay);
+        assert_eq!(split.drain_samples(), n - 1);
+        for size in [1, 2, 7, 32, 64, 127, 512] {
+            let mut low = vec![0.; low_reference.len()];
+            low[..input.len()].copy_from_slice(&input);
+            let mut high = vec![f64::NAN; low.len()];
+            let guard = HeapProbe::start();
+            split.reset();
+            for (l, h) in low.chunks_mut(size).zip(high.chunks_mut(size)) {
+                split.process(&mut [], &mut []).unwrap();
+                split.process(l, h).unwrap();
+            }
+            for i in 0..low.len() {
+                let dry = i
+                    .checked_sub(delay)
+                    .and_then(|j| input.get(j))
+                    .copied()
+                    .unwrap_or(0.);
+                assert!((low[i] - low_reference[i]).abs() < 2e-15);
+                assert!((high[i] - high_reference[i]).abs() < 2e-15);
+                assert!((low[i] + high[i] - dry).abs() < 3e-16);
+            }
+            assert_eq!(split.process_sample(0.).map(f64::to_bits), [0; 2]);
+            guard.assert_empty();
+        }
+    }
+}
+
+#[test]
+fn split_impulse_has_complementary_polarity_and_transition() {
+    let mut taps = [0.; 129];
+    blackman_low_pass(0.125, &mut taps).unwrap();
+    let mut split = ComplementaryFir::new(&taps).unwrap();
+    let mut low = [0.; 129];
+    let mut high = [0.; 129];
+    low[0] = 1.;
+    split.process(&mut low, &mut high).unwrap();
+    for i in 0..129 {
+        assert!((low[i] - taps[i]).abs() < 1e-15);
+        let expected = if i == 64 { 1. - taps[i] } else { -taps[i] };
+        assert!((high[i] - expected).abs() < 1e-15);
+    }
+    for (f, expected_low, tolerance) in [
+        (0., 1., 1e-15),
+        (0.0625, 1., 3e-5),
+        (0.125, 0.5, 1e-5),
+        (0.1875, 0., 4e-5),
+        (0.5, 0., 1e-6),
+    ] {
+        // The 64-frame shift spans whole cycles at each probe frequency.
+        let (l, li) = from_impulse(&low, f).unwrap();
+        let (h, hi) = from_impulse(&high, f).unwrap();
+        assert!((l - expected_low).hypot(li) < tolerance);
+        assert!((h - (1. - expected_low)).hypot(hi) < tolerance);
+    }
+}
+
+#[test]
+fn split_rejects_bad_blocks_before_writes_and_preserves_channel_history() {
+    let taps = [0.25, 0.5, 0.25];
+    let mut left = ComplementaryFir::new(&taps).unwrap();
+    let mut right = ComplementaryFir::new(&taps).unwrap();
+    assert_eq!(
+        left.process_sample(1.).map(f64::to_bits),
+        [0.25, -0.25].map(f64::to_bits)
+    );
+    let mut uninterrupted = left.clone();
+    let guard = HeapProbe::start();
+    for (l, h) in [(2, 3), (3, 2), (0, 1), (1, 0)] {
+        let mut low = [1., 2., 3.];
+        let mut high = [-1., -2., -3.];
+        assert_eq!(
+            left.process(&mut low[..l], &mut high[..h]),
+            Err(BandLengthMismatch { low: l, high: h })
+        );
+        assert_eq!(low.map(f64::to_bits), [1., 2., 3.].map(f64::to_bits));
+        assert_eq!(high.map(f64::to_bits), [-1., -2., -3.].map(f64::to_bits));
+    }
+    let mut low = [0., 1.];
+    let mut high = [0.; 2];
+    left.process(&mut low, &mut high).unwrap();
+    for (i, x) in [0., 1.].into_iter().enumerate() {
+        assert_eq!(
+            [low[i], high[i]].map(f64::to_bits),
+            uninterrupted.process_sample(x).map(f64::to_bits)
+        );
+    }
+    assert_eq!(right.process_sample(0.).map(f64::to_bits), [0; 2]);
+    left.reset();
+    assert_eq!(left.process_sample(0.).map(f64::to_bits), [0; 2]);
+    assert_eq!(
+        uninterrupted.process_sample(0.).map(f64::to_bits),
+        [0.5, 0.5].map(f64::to_bits)
+    );
+    guard.assert_empty();
+}
+
+#[test]
+fn split_requires_a_finite_whole_sample_center() {
+    assert_eq!(ComplementaryFir::new(&[]).unwrap_err(), FirError::Empty);
+    assert_eq!(
+        ComplementaryFir::new(&[1., f64::NAN, 1.]).unwrap_err(),
+        FirError::NonFinite
+    );
+    assert_eq!(
+        ComplementaryFir::new(&[0.5, 0.5]).unwrap_err(),
+        FirError::EvenLength
+    );
+    assert_eq!(
+        ComplementaryFir::new(&[1., 0., 1_f64.next_up()]).unwrap_err(),
+        FirError::Asymmetric
+    );
+    let mut single: ComplementaryFir<'static> = ComplementaryFir::new(vec![0.25]).unwrap();
+    assert_eq!(single.delay(), 0);
+    assert_eq!(single.drain_samples(), 0);
+    assert_eq!(
+        single.process_sample(-2.).map(f64::to_bits),
+        [-0.5, -1.5].map(f64::to_bits)
+    );
 }
 
 #[test]
