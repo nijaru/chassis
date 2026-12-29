@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — compare coherent input and output
+## Active milestone — identify two-tone intermodulation products
 
-The [settled EQ check](../crates/chassis-dsp/tests/tone.rs) divides output amplitude by a known input level. [Next task](next-runtime-slice.md): recover both gain and phase from a pair of captures without assuming a particular input phase or losing the ratio at extreme levels.
+Single-tone THD cannot describe the products of two interacting tones. [Next task](next-runtime-slice.md): identify and measure the two adjacent third-order products of a coherent tone pair, rejecting ambiguous bin choices rather than reporting a misleading level.
+
+## Completed — compare coherent input and output
+
+[Paired captures](design/measurement.md#paired-captures) measure complex gain without requiring an absolute peak reading. [Checks](design/validation.md#paired-captures) compare phase, delay and settled EQ response across levels.
 
 ## Completed — isolate a component in a coherent capture
 

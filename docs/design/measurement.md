@@ -24,6 +24,16 @@ Require 1 ≤ N ≤ u32::MAX and 0 ≤ k ≤ floor(N/2). Invalid requests, non-f
 
 One pass measures the scale and another projects the normalized samples using the same integer phase reduction and compensated sums as [THD](#harmonic-distortion). Work is linear per bin with constant space. THD uses relative magnitudes before absolute rescaling, so a harmonic can contribute to a valid ratio even if its absolute peak overflows. See [single-bin checks](validation.md#single-bin-measurement).
 
+## Paired captures
+
+Call [`tone::transfer(&input, &output, k)`](../../crates/chassis-dsp/src/tone.rs) for the complex output/input ratio at [bin k](#single-bin-measurement). Both captures must cover the same time interval at the same sample rate and contain the same nonzero number of frames, at most u32::MAX. Each can be f32 or f64. The caller aligns them and selects a settled, unwindowed interval. Keep any delay you want to measure. A delay of D frames contributes −2πkD/N radians before wrapping.
+
+For a returned pair (re, im), `re.hypot(im)` is linear gain and `im.atan2(re)` is wrapped phase change in radians. DC and even-length Nyquist give signed real ratios. Phase is undefined at zero gain. This is an observation at one level and frequency. Other energy in the same bin, time variation or nonlinear processing can change the ratio. It does not by itself establish a linear transfer function.
+
+Invalid lengths or bins, non-finite samples, gain overflow and missing references return `None`. The input DFT magnitude must exceed 16 ε Σ |input|, where ε is `f64::EPSILON`. Silent output with a usable reference returns zero. No floor is applied to the output. Near cancellation, leakage and rounding can dominate a component; tiny values can underflow.
+
+Each capture takes a peak scan and a normalized projection. The common bin calibration cancels. Divide the normalized projections before restoring relative scale, so neither absolute peak needs to fit. Work is linear with constant space. See [paired checks](validation.md#paired-captures).
+
 ## Harmonic distortion
 
 Call [`tone::harmonics(&capture, cycles, highest)`](../../crates/chassis-dsp/src/tone.rs) on a steady-state, unwindowed f32 or f64 capture. Supply the fundamental cycle count over **all** N samples: concatenating two identical periods doubles that count. A [coherent tone](#coherent-test-tones) is one possible source. No processor or generator state is required.

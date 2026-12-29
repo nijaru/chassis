@@ -1,9 +1,9 @@
-# Current task — compare coherent input and output
+# Current task — identify two-tone intermodulation products
 
-[Milestone](roadmap.md#active-milestone--compare-coherent-input-and-output) · [Single-bin measurement](design/measurement.md#single-bin-measurement)
+[Milestone](roadmap.md#active-milestone--identify-two-tone-intermodulation-products) · [Coherent bins](design/measurement.md#single-bin-measurement)
 
-The [settled EQ check](../crates/chassis-dsp/tests/tone.rs) measures gain against the generator’s nominal peak but does not compare phase. A paired capture can retain the actual input level and phase. Naive complex division can overflow or underflow even at unity gain.
+The [polynomial distortion checks](../crates/chassis-dsp/tests/harmonics.rs) cover a single drive tone. With two tones at bins a < b, cubic processing also creates nearby lines at 2a − b and 2b − a. Reading those bins without checking the pair can confuse harmonics or folded products with the intended lines.
 
-1. Return the complex output/input ratio at one coherent bin of equally sized captures. Use the existing phase convention. Define invalid bins, length mismatch, weak or missing references, silent output and scale limits. Keep absolute single-bin and impulse measurements independent.
-2. Compare a settled EQ against its analytical complex response. Check phase offsets, pure delay, polarity, unrelated bins and matched extreme scales. Distinguish an observed ratio at one operating point from a system-wide transfer function.
-3. Check heap behavior, f32/f64, independent numerical references, focused release builds and workspace gates. Record numerical limits and capture requirements.
+1. Provide a small checked operation for measuring the two adjacent third-order product levels in a coherent capture. State the amplitude convention and scope. Do not label a custom ratio as a standardized IMD measurement.
+2. Define bin ordering, DC, Nyquist, representability and collisions with the carriers and other products through third order, including folding. Reuse single-bin arithmetic. Leave stimulus levels, warmup and routing to the caller.
+3. Verify against independent two-tone cubic expansion, clean signals, asymmetric amplitudes and invalid or ambiguous pairs. Check heap behavior, f32/f64, focused release builds and workspace gates. Record what the measured levels can establish.
