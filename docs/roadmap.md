@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — delay samples without a component
+## Active milestone — apply a short impulse response
 
-The [stereo example](../crates/chassis-runtime/examples/support/stereo.rs) maintains a ring per channel to implement a fixed delay and an optional later echo. [Next task](next-runtime-slice.md): make that history available as standalone DSP without tying it to stereo routing or a processor lifecycle.
+A caller can [measure an impulse response](design/measurement.md#frequency-response) or mix a few [delay taps](design/delay.md#tap-order) explicitly. [Next task](next-runtime-slice.md): apply a caller-supplied short coefficient sequence to a stream with direct finite impulse response filtering.
+
+## Completed — delay samples without a component
+
+[DelayLine](design/delay.md) provides fixed delay and read-only taps for individual samples or whole frames. [Checks](design/validation.md#integer-sample-delay) cover history, reset, drain and the stereo example’s pure delay and optional echo.
 
 ## Completed — compare renders block by block
 

@@ -1,9 +1,9 @@
-# Current task — delay samples without a component
+# Current task — apply a short impulse response
 
-[Milestone](roadmap.md#active-milestone--delay-samples-without-a-component) · [DSP and analysis](architecture.md#dsp-and-analysis)
+[Milestone](roadmap.md#active-milestone--apply-a-short-impulse-response) · [Delay lines](design/delay.md) · [Response measurement](design/measurement.md#frequency-response)
 
-The [stereo delay example](../crates/chassis-runtime/examples/support/stereo.rs) and [delayed chain fixture](../crates/chassis-runtime/tests/support/linked_composition/chain.rs) maintain separate ring histories. A caller implementing a delay or a second tap should not need a component, bus layout or latency declaration.
+The [delayed mix reference](../crates/chassis-runtime/examples/support/delayed_mix.rs) scatters samples to two known destinations. Sparse echoes need only a few taps. A caller applying a short measured or designed impulse needs a general operation over the coefficient slice.
 
-1. Provide a standalone integer-sample delay line in `chassis-dsp`. Define storage preparation, zero delay, tap origin, bounds, reset and how to drain by feeding silence. Keep work per sample bounded and avoid allocation while processing. Leave mixing, feedback and reported latency or tail with the caller.
-2. Use it in the stereo example without changing its pure delay or optional echo. Retain independent references for impulse placement, tap order, wraparound, channel isolation, reset, arbitrary block sizes, end-of-input drain and heap behavior. Keep the runtime free of a new production dependency.
-3. Run focused release and workspace checks and isolated consumers. Document costs and distinguish a delayed signal from the runtime’s compensation and scheduling policy.
+1. Provide standalone direct FIR filtering for caller-supplied real coefficients. Define coefficient order, setup validation, ownership, history, reset and finite drain. Keep work bounded by the prepared tap count, without an FFT, runtime or per-block allocation.
+2. Check impulse and arbitrary input against independent linear convolution, including a sparse delay and echo, asymmetric coefficients, one tap, partitioning, independent channels, empty blocks and final drain. Compare a measured response with the supplied coefficients. Check heap behavior separately.
+3. Run focused release and workspace checks. Document cost and numerical limits. Do not replace efficient sparse delay paths with dense filtering or assume all filters have the same phase delay.
