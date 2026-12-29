@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — measure group delay from an impulse
+## Active milestone — generate coherent test tones
 
-Prioritize standalone measurements that can verify any linear processor without a host. Complex response gives wrapped phase, but subtracting adjacent readings can mistake a phase wrap for a delay. [Next task](next-runtime-slice.md): measure group delay in samples at a requested frequency, including explicit behavior at response nulls.
+Impulse measurements assume linearity. To check steady-state gain and eventually measure harmonics, callers need a tone with known amplitude and an integer number of cycles per capture. [Next task](next-runtime-slice.md): generate that tone independently of block boundaries and verify its level and spectral purity.
+
+## Completed — measure group delay from an impulse
+
+[Group delay](design/measurement.md#group-delay) gives the negative phase derivative in samples without unwrapping. [Checks](design/validation.md#impulse-group-delay) cover phase wraps, fractional and negative delay, extreme levels, notches and truncated tails.
 
 ## Completed — measure frequency response from an impulse
 

@@ -14,6 +14,14 @@ The measurement includes only the supplied samples. A short capture truncates ri
 
 Each frequency takes one pass and constant space. Phase reduction in turns precedes trigonometry; real and imaginary sums use separate compensation. Sample indices are converted to f64 (exact through 2⁵³). See [numerical checks](validation.md#finite-impulse-response-measurement).
 
+## Group delay
+
+[`response::group_delay(&capture, hz / sample_rate)`](../../crates/chassis-dsp/src/response.rs) returns delay in samples for the same [finite impulse](#frequency-response). Divide by sample rate for seconds. A pure delay of D samples measures D, including any leading silence. Frequency-dependent delay can be fractional or negative. It is not a processor’s reported scheduling latency.
+
+With ω = 2πf, let H be the measured response and M the transform of n h[n]. Since H′ = −i M, the negative phase derivative is Re(M/H). This needs neither phase unwrapping nor a finite difference step. The first pass checks finite input and finds the peak and first nonzero tap. The second divides by the peak before time weighting and measures relative to that tap, adding its index back at the end. Both transforms share phase evaluation and use compensated sums. Storage is constant. Response-only calls still need just one pass.
+
+Invalid frequencies, non-finite samples, empty captures and silence give `None`. So does |H| ≤ 16 ε Σ |h[n]|, where ε is `f64::EPSILON`. This relative floor rejects roundoff near cancellations without treating a quiet impulse as a null. It is not a noise estimate or an accuracy guarantee. A small denominator can amplify errors above the floor. Late taps carry extra weight in M, so check convergence with longer captures even when magnitude appears stable. See [delay checks](validation.md#impulse-group-delay).
+
 ## Sample peak
 
 See the [sample peak and RMS baseline](validation.md#sample-peak-and-rms-baseline) for partition, heap and timing checks.

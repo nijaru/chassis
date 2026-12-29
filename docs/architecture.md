@@ -32,7 +32,7 @@ These are entry points, not a mandatory stack. The design goal is to compose ord
 
 ### DSP and analysis
 
-[Frequency response from an impulse](design/measurement.md#frequency-response) works on a caller’s finite capture at arbitrary frequencies without an FFT. The caller drives the processor, chooses the capture length and decides whether the tail is negligible.
+[Frequency response](design/measurement.md#frequency-response) and [group delay](design/measurement.md#group-delay) from an impulse work on a caller’s finite capture at arbitrary frequencies without an FFT. The caller drives the processor, chooses the capture length and decides whether the tail is negligible.
 
 [Short-time analysis and reconstruction](design/spectral.md) share finite-stream framing behind the optional `spectral` feature. Independent channels share immutable FFT setup and can reuse one workspace when processed serially. Each channel retains its own history. An analyzer can [predict visitor counts](design/spectral.md#visitor-capacity) before accepting input. A [spectral preview](design/spectral.md#bounded-previews) can bound reads for frame-local edits; it cannot restore stateful processing. A [short reconstruction slice](design/spectral.md#slice-output) is rejected before edits or writes and can be retried. An [analysis visitor error](design/spectral.md#fallible-analysis) or [synthesis sink error](design/spectral.md#fallible-output) ends only the affected stream without rolling back caller-owned writes. Default DSP users do not need an FFT library.
 

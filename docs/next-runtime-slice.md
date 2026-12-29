@@ -1,10 +1,12 @@
-# Current task — measure group delay from an impulse
+# Current task — generate coherent test tones
 
-[Milestone](roadmap.md#active-milestone--measure-group-delay-from-an-impulse) · [Frequency response](design/measurement.md#frequency-response)
+[Milestone](roadmap.md#active-milestone--generate-coherent-test-tones) · [Measurement](design/measurement.md)
 
-1. Let a caller measure group delay in samples from a finite impulse at one frequency without choosing a difference step or unwrapping phase. Consider the ratio of the time-weighted transform to the ordinary transform. Keep the existing response-only path inexpensive.
-2. Define behavior at response zeros, near cancellations, invalid samples and extreme scales. Preserve delay from leading silence. Keep the operation standalone, allocation-free and independent of the optional FFT.
-3. Check pure delays across phase wraps, symmetric filters, a notch and an asymmetric reference. Distinguish finite capture effects from numerical error. Run focused release checks and workspace gates and record evidence.
+The [true peak tests](../crates/chassis-dsp/tests/true_peak.rs) and [repair tests](../crates/chassis-dsp/tests/repair.rs) synthesize their own phased tones. For steady-state and harmonic measurements, an integer cycle count over a known capture length lets callers avoid leakage without windowing.
+
+1. Generate a sine with a specified peak amplitude and phase into caller storage. Define frequency by cycles per capture. Keep phase reproducible across irregular blocks, repeated periods, warmup and late starts without accumulating rounded phase. Specify invalid lengths, DC, Nyquist, non-finite settings and overflow behavior.
+2. Use the tone to check a settled EQ against its analytical gain. Keep independent references. Verify period, phase, RMS, off-bin leakage, heap behavior and partition invariance without requiring an FFT dependency.
+3. Run focused release and workspace checks and record numerical limits. Leave harmonic measurement and general oscillator design out of this slice.
 
 ## Queued — evaluate a linear ramp from authored endpoints
 
