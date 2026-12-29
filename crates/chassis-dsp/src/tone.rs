@@ -2,9 +2,54 @@
 
 use crate::{
     fourier::{Sum, sin_cos},
-    meter::RmsMeter,
+    meter::{RmsMeter, sample_peak},
 };
 use core::f64::consts::TAU;
+
+/// Measure one component of a rectangular capture as `(real, imaginary)`.
+///
+/// Bin `k` spans `k` cycles in the supplied samples. Use `re.hypot(im)` for
+/// linear peak amplitude and `im.atan2(re)` for cosine phase in radians at
+/// sample zero. Phase is undefined at a null. This is the negative-exponent
+/// DFT scaled by `2/N`, except DC and even-length Nyquist use `1/N` and
+/// return a signed real coefficient. The last bin of an odd length is ordinary.
+///
+/// No window or noise threshold. Silence gives zero. A bin includes any
+/// leakage, aliases or noise at that frequency. Returns `None` for empty
+/// input, more than `u32::MAX` frames, `k > N/2`, non-finite input or peak
+/// overflow. Tiny components can round to zero. Two passes, constant space.
+///
+/// ```
+/// use chassis_dsp::tone::{CoherentTone, bin};
+/// let mut samples = [0.; 480];
+/// CoherentTone::new(480, 10, 0.5, 0.).unwrap().fill(0, &mut samples);
+/// let (re, im) = bin(&samples, 10).unwrap();
+/// assert!(re.abs() < 1e-14);
+/// assert!((im + 0.5).abs() < 1e-14); // sine lags cosine by a quarter turn
+/// ```
+#[must_use]
+pub fn bin<T: Copy + Into<f64>>(samples: &[T], k: u32) -> Option<(f64, f64)> {
+    let frames = u32::try_from(samples.len()).ok()?;
+    if frames == 0 || k > frames / 2 {
+        return None;
+    }
+    let scale = sample_peak(samples);
+    if !scale.is_finite() {
+        return None;
+    }
+    if scale == 0.0 {
+        return Some((0.0, 0.0));
+    }
+    let normalized = samples.iter().map(|&sample| sample.into() / scale);
+    let (cos, sin) = project(normalized, frames, k);
+    let n = f64::from(frames);
+    if k == 0 || 2 * k == frames {
+        return Some((cos / n * scale, 0.0));
+    }
+    let re = 2.0 * cos / n * scale;
+    let im = -2.0 * sin / n * scale;
+    re.hypot(im).is_finite().then_some((re, im))
+}
 
 /// Selected-bin measurement of a coherent capture. See [`harmonics`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -125,15 +170,8 @@ fn fundamental<T: Copy + Into<f64>>(
     if cycles == 0 || 2 * u64::from(cycles) >= u64::from(frames) {
         return None;
     }
-    let mut scale = 0.0_f64;
-    for &sample in samples {
-        let value = sample.into();
-        if !value.is_finite() {
-            return None;
-        }
-        scale = scale.max(value.abs());
-    }
-    if scale == 0.0 {
+    let scale = sample_peak(samples);
+    if !scale.is_finite() || scale == 0.0 {
         return None;
     }
 

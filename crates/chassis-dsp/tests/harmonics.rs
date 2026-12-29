@@ -3,7 +3,7 @@
 #[path = "../../test-support/heap.rs"]
 mod heap;
 
-use chassis_dsp::tone::{CoherentTone, harmonics, thd_plus_noise};
+use chassis_dsp::tone::{CoherentTone, bin, harmonics, thd_plus_noise};
 use heap::HeapProbe;
 use std::f64::consts::TAU;
 
@@ -45,6 +45,13 @@ fn dc_unrelated_bins_and_excluded_orders_do_not_count() {
         let t = TAU * f64::from(n) / 256.;
         *x = 2. + 0.25 * (7. * t + 0.3).cos() + 0.9 * (8. * t).sin() + 0.5 * (28. * t - 0.2).sin();
     }
+    let (re, im) = bin(&capture, 7).unwrap();
+    assert!((re.hypot(im) - 0.25).abs() < 1e-14);
+    assert!((im.atan2(re) - 0.3).abs() < 1e-14);
+    let (re, im) = bin(&capture, 8).unwrap();
+    assert!(re.hypot(im + 0.9) < 1e-14);
+    let (re, im) = bin(&capture, 28).unwrap();
+    assert!((re + 0.5 * 0.2_f64.sin()).hypot(im + 0.5 * 0.2_f64.cos()) < 1e-14);
     let low = harmonics(&capture, 7, 3).unwrap();
     assert!((low.fundamental_peak - 0.25).abs() < 1e-14);
     assert!(low.thd < 1e-14);
@@ -86,6 +93,68 @@ fn clean_high_bin_and_weak_harmonic_in_a_long_capture() {
     }
     let weak = harmonics(&capture, 16_383, 2).unwrap();
     assert!((weak.thd - 1e-10).abs() < 1e-15);
+    probe.assert_empty();
+}
+
+#[test]
+fn bin_scaling_depends_on_whether_the_negative_frequency_is_distinct() {
+    let probe = HeapProbe::start();
+    assert_eq!(bin(&[-0.75_f32], 0), Some((-0.75, 0.)));
+    assert_eq!(bin(&[-3., 1.], 0), Some((-1., 0.)));
+    assert_eq!(bin(&[-3., 1.], 1), Some((-2., 0.)));
+    assert_eq!(bin(&[0., 1., 0., -1.], 1), Some((0., -1.)));
+    for n in 3..=33_u32 {
+        let mut capture = [0_f32; 33];
+        capture[1] = 1.;
+        for k in 0..=n / 2 {
+            let (re, im) = bin(&capture[..n as usize], k).unwrap();
+            // A unit impulse delayed one sample has unit raw magnitude.
+            let angle = -TAU * f64::from(k) / f64::from(n);
+            let gain = if k == 0 || k * 2 == n { 1. } else { 2. } / f64::from(n);
+            assert!((re - gain * angle.cos()).hypot(im - gain * angle.sin()) < 1e-15);
+        }
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn weak_adjacent_bin_retains_phase_without_a_fundamental_gate() {
+    let mut capture = vec![0.; 65_537];
+    for (n, x) in (0_u32..).zip(&mut capture) {
+        // Independent synthesis, with integer residues to avoid large angles.
+        let angle = |k: u32| TAU * f64::from(n * k % 65_537) / 65_537.;
+        *x = angle(12_345).cos() + 1e-10 * (angle(12_346) - 0.7).cos();
+    }
+    let probe = HeapProbe::start();
+    let (re, im) = bin(&capture, 12_346).unwrap();
+    assert!((re - 1e-10 * 0.7_f64.cos()).hypot(im + 1e-10 * 0.7_f64.sin()) < 1e-15);
+    let a = 1e-17;
+    assert_eq!(bin(&[1., a, 1., -a], 1), Some((0., -a)));
+    probe.assert_empty();
+}
+
+#[test]
+fn bins_handle_silence_extreme_scale_and_unrepresentable_results() {
+    let probe = HeapProbe::start();
+    assert_eq!(bin::<f64>(&[], 0), None);
+    assert_eq!(bin(&[0.; 5], 2), Some((0., 0.)));
+    assert_eq!(bin(&[0.; 5], 3), None);
+    assert_eq!(bin(&[1.; 4], u32::MAX), None);
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(bin(&[0., 1., bad, -1.], 1), None);
+    }
+    for a in [f64::from_bits(1), f64::MIN_POSITIVE, f64::MAX] {
+        assert_eq!(bin(&[a; 7], 0), Some((a, 0.)));
+        assert_eq!(bin(&[-a, a, -a, a], 2), Some((-a, 0.)));
+        assert_eq!(bin(&[a, 0., -a, 0.], 1), Some((a, 0.)));
+    }
+    let a = f64::MAX;
+    assert_eq!(bin(&[a, a, -a, -a], 1), None);
+    // The second harmonic exceeds f64::MAX, but its relative level is finite.
+    let capture = [0.5 * a, a, -a, -a, a, a, -a, -a];
+    assert_eq!(bin(&capture, 2), None);
+    let thd = harmonics(&capture, 1, 2).unwrap().thd;
+    assert!((thd - 7_f64.hypot(8.)).abs() < 1e-14);
     probe.assert_empty();
 }
 
