@@ -26,6 +26,14 @@ Require N ≤ u32::MAX, cycles > 0, h ≥ 2 and 2 × h × cycles < N. Return `No
 
 One pass finds the peak for scaling. Each selected bin then takes one pass with integer phase reduction and compensated summation. Work is O(Nh), space is constant. This is an offline measurement for a limited number of orders, not a whole-spectrum FFT. See [harmonic checks](validation.md#coherent-harmonic-distortion).
 
+## Full-band residual
+
+Use [`tone::thd_plus_noise(&capture, cycles)`](../../crates/chassis-dsp/src/tone.rs) for the ratio of residual RMS to **fundamental RMS**, not total signal RMS. Multiply by 100 for percent. This unweighted THD+N measurement covers the entire sampled band through Nyquist, excluding DC and the fitted fundamental. It includes harmonics, unrelated tones, noise, leakage and transients. Energy at the fundamental cannot be separated from the fitted tone. Compare readings only at matching bandwidths and with the same denominator.
+
+Supply a complete unwindowed coherent capture as for [THD](#harmonic-distortion). The same length, finite input, representable peak and relative cancellation checks apply. Only the fundamental must be strictly between DC and Nyquist. There is no harmonic order to select. A ratio above one is valid.
+
+The first pass finds the scale. The second fits the mean and both fundamental quadratures. The last subtracts those components sample by sample and feeds the difference to the [RMS meter](#rms). Scaling cancels in the ratio. Direct subtraction keeps weak residuals that can disappear when subtracting nearly equal powers. The operation uses constant space and linear work. See [residual checks](validation.md#coherent-residual).
+
 ## Frequency response
 
 Use [`response::from_impulse(&capture, hz / sample_rate)`](../../crates/chassis-dsp/src/response.rs) for offline spot checks of a linear time-invariant path. Start at rest, send a unit impulse followed by zeros and collect one output channel as f32 or f64. Keep leading silence to include delay. Compare the result with a known transfer function such as the [prepared EQ response](equalization.md#frequency-response).

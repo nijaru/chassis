@@ -388,6 +388,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Coherent residual
+
+At `dcdf115` on macOS arm64 with Rust 1.98.0, [residual tests](../../crates/chassis-dsp/tests/harmonics.rs) recovered a 1e-12 RMS ratio within 1e-14 relative error on an eight-sample synthetic signal whose total and fundamental mean squares both rounded to 0.5. An odd 997-frame mixture of a 3e-10 harmonic and a 4e-10 unrelated tone measured 5e-10 within 1e-15 absolute error at three fundamental phases. These constructed cases do not establish an instrument noise floor.
+
+A 0.5-peak tone at bin 111 of 256 with a 0.8 DC offset measured below 1e-14. Adding an alternating ±0.125 component gave the expected 0.125/(0.5/√2) within 1e-14 despite no second harmonic fitting below Nyquist. Tests covered f32 and f64, scale extremes, residuals louder than the fundamental, invalid frequencies and missing fundamentals. Thread-local probes saw no heap activity in the measured paths.
+
+Default and all-feature release builds each passed 34 focused checks across harmonics, tone, response, EQ and tone doctests. Workspace totals were 616 default and 656 all features. Three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed. Formatting and warning-denied all-target all-feature Clippy passed on Rust 1.98.0 and 1.101.0.
+
 ### Coherent harmonic distortion
 
 At `f784bed` on macOS arm64 with Rust 1.98.0, [harmonic tests](../../crates/chassis-dsp/tests/harmonics.rs) compared fundamental peak and [THD](measurement.md#harmonic-distortion) with closed-form quadratic, cubic and combined distortion. Errors were below 1e-14 at three phases and highest orders 2, 3 and 16. A separate mixture excluded DC and an unrelated tone louder than the fundamental. Including the fundamental’s fourth harmonic raised the ratio from below 1e-14 to 2 within 1e-13.

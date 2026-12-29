@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — measure the residual after a coherent tone
+## Active milestone — evaluate linear automation from authored endpoints
 
-A loud unrelated tone can coexist with near-zero THD. [Next task](next-runtime-slice.md): measure full-band residual RMS relative to the fundamental after removing DC and the fitted sine. Verify small residuals that would disappear when subtracting nearly equal powers.
+With both selected harmonics and full-band residuals available, return to the [range renderer](../crates/chassis-runtime/examples/support/range_render.rs) and [compressor ramp](../crates/chassis-runtime/examples/support/compressor_ramp.rs). Both implement their own source interpolation. [Next task](next-runtime-slice.md): let callers supply the two authored positions and values without implementing interpolation or losing the original coordinates.
+
+## Completed — measure the residual after a coherent tone
+
+[Full-band THD+N](design/measurement.md#full-band-residual) measures the residual after subtracting DC and the fundamental. [Checks](design/validation.md#coherent-residual) distinguish unrelated tones from selected harmonics and recover weak residuals lost by power subtraction.
 
 ## Completed — measure harmonic distortion in a coherent capture
 
@@ -21,10 +25,6 @@ A loud unrelated tone can coexist with near-zero THD. [Next task](next-runtime-s
 ## Completed — measure frequency response from an impulse
 
 [Finite capture analysis](design/measurement.md#frequency-response) measures magnitude and phase off the FFT grid. [Checks](design/validation.md#finite-impulse-response-measurement) compare captured EQ output with two analytical references and demonstrate truncation error.
-
-## Queued — evaluate linear automation from authored endpoints
-
-The [range renderer](../crates/chassis-runtime/examples/support/range_render.rs) and [compressor ramp](../crates/chassis-runtime/examples/support/compressor_ramp.rs) each supply their own source interpolation to clip a straight line. Let a caller supply the two authored positions and values without implementing interpolation or losing the original coordinates.
 
 ## Completed — deliver a projected ramp as a slice
 
