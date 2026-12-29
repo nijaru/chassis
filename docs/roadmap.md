@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — compare aligned renders without fitting gain
+## Active milestone — compare renders block by block
 
-A [gain fit](design/measurement.md#constant-gain-fit) can explain away a level or polarity error. [Next task](next-runtime-slice.md): measure the unadjusted difference between aligned renders and locate its largest excursion.
+The [aligned stream check](../crates/chassis-runtime/examples/support/aligned_stream.rs) collects a second complete output to compare with an offline reference. [Next task](next-runtime-slice.md): measure differences as blocks arrive while preserving the location of the first largest error across blocks.
+
+## Completed — compare aligned renders without fitting gain
+
+[Render difference](design/measurement.md#render-difference) reports peak, first peak index and RMS without adjusting either render. [Checks](design/validation.md#render-difference) distinguish a cold EQ preview from an exact replay.
 
 ## Completed — measure gain and residual across an aligned capture
 

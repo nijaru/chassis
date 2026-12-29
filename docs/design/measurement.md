@@ -14,6 +14,16 @@ Compare `correlation.abs()` with `runner_up_magnitude`, the best magnitude at an
 
 An empty or silent probe, a shorter recording, any non-finite sample, or no nonzero correlation returns `None`. Silent windows are skipped. For P probe frames and N ≥ P capture frames, the offline search costs O(P × (N − P + 1)) work and constant storage without an FFT. See [alignment checks](validation.md#probe-alignment).
 
+## Render difference
+
+Use [`meter::difference(&reference, &render)`](../../crates/chassis-dsp/src/meter.rs) for a null test without adjusting gain, polarity or delay. Supply aligned slices of equal length. Samples widen to f64 before subtraction. Unequal lengths, non-finite samples or a difference that overflows return `None`.
+
+- `peak` is the largest absolute sample difference. `rms` is the [RMS](#rms) of all differences, including zeros. Both use linear amplitude units.
+- `peak_index` is the zero-based index of the **first** largest nonzero difference within the supplied slices. Compare one channel at a time and add the selection start for a source frame. For interleaved data the index counts samples, not frames.
+- A numerical null, including two empty slices, gives zero peak and RMS with `peak_index: None`. Use the peak or its index to detect a difference: a sparse subnormal error can have an RMS that rounds to zero. Signed zeros compare equal. Use separate bit comparisons when the representation matters.
+
+The meter scans once with constant storage and no difference buffer. A polarity inversion can leave zero [fitted residual](#constant-gain-fit) but doubles the magnitude of each nonzero sample in this comparison. Callers decide what error is acceptable. See [render difference checks](validation.md#render-difference).
+
 ## Constant-gain fit
 
 Call [`gain::fit(&input, &output)`](../../crates/chassis-dsp/src/gain.rs) on equal-length, [aligned](#probe-alignment) f32 or f64 slices. The model is y = g x with no offset. It includes DC. The result has two fields:

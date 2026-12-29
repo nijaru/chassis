@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Render difference
+
+At `c190feb` on macOS arm64 with Rust 1.98.0, the [EQ preview](../../crates/chassis-dsp/examples/eq_preview.rs) compared the selection 64..191 against a 256-frame render. Starting both filters at the selection produced peak difference 0.025021 at source frame 64 and RMS 0.003600. Replaying from the origin in 17-frame blocks gave a numerical null. A separate [EQ regression](../../crates/chassis-dsp/tests/eq.rs) verified zero peak, zero RMS and bitwise equality after reset and repartitioning.
+
+[Meter tests](../../crates/chassis-dsp/tests/meter.rs) checked isolated and sustained errors, tied peaks, gain and polarity changes, signed zeros, mixed precision, invalid inputs and overflow. A single minimum subnormal at index 5 in 16 frames remained detectable even though RMS rounded to zero. Thread-local probes saw no heap activity on measured paths.
+
+Release meter, EQ and gain-fit tests plus meter doctests passed 28 checks per feature configuration. Workspace totals were 677 default and 717 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Constant-gain fit
 
 At `1e2148a` on macOS arm64 with Rust 1.98.0, [fit tests](../../crates/chassis-dsp/tests/gain_fit.rs) located an eight-frame f32 probe at offset 7 in f64 audio. Applied gains −2, 0.25 and 1 were recovered within 1e-15. Opposite errors of magnitude e on two equal samples produced the expected e/2 residual RMS, including 2⁻⁴³ RMS within 1e-6 relative error. No injected error gave zero residual in those exact cases.

@@ -1,9 +1,9 @@
-# Current task — compare aligned renders without fitting gain
+# Current task — compare renders block by block
 
-[Milestone](roadmap.md#active-milestone--compare-aligned-renders-without-fitting-gain) · [Constant-gain fit](design/measurement.md#constant-gain-fit)
+[Milestone](roadmap.md#active-milestone--compare-renders-block-by-block) · [Render difference](design/measurement.md#render-difference)
 
-A constant-gain fit can give zero residual for an inverted render. A caller testing whether two routes produce the same audio needs an unadjusted null comparison, including the location of a short discrepancy that RMS alone can hide.
+The [aligned stream regression](../crates/chassis-runtime/examples/support/aligned_stream.rs) retains both full outputs to compare streaming and offline execution. A caller with an existing reference should be able to check each aligned output block and discard it.
 
-1. Measure peak absolute difference and RMS difference over aligned, equal-length samples without adjusting level, polarity or delay. Locate the first peak error. Define exact agreement, ties, empty input, invalid samples and overflow.
-2. Verify isolated and sustained errors, gain and polarity mismatches, mixed precision, extreme scales and no heap activity. Exercise a real pair of equivalent renders without weakening existing bitwise checks.
-3. Run focused release and workspace checks. Document frame origin, units and the difference between a numerical null, bitwise equality and a fitted residual.
+1. Accumulate the same peak, first peak index and RMS as the one-shot comparison across arbitrary aligned block pairs. Share the arithmetic. Define reset, empty blocks, cumulative index bounds and rejection without corrupting prior results.
+2. Verify partition equivalence, ties across boundaries, errors and retry, reset and heap behavior. Exercise the delayed streaming case against its offline reference, preserving latency, tail and exact sample checks. Keep alignment and scheduling with the caller.
+3. Run focused release and workspace checks. Document the index origin and storage requirements, distinguishing meter storage from the caller's reference.
