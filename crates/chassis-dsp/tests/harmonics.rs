@@ -3,7 +3,7 @@
 #[path = "../../test-support/heap.rs"]
 mod heap;
 
-use chassis_dsp::tone::{CoherentTone, harmonics};
+use chassis_dsp::tone::{CoherentTone, harmonics, thd_plus_noise};
 use heap::HeapProbe;
 use std::f64::consts::TAU;
 
@@ -48,6 +48,8 @@ fn dc_unrelated_bins_and_excluded_orders_do_not_count() {
     let low = harmonics(&capture, 7, 3).unwrap();
     assert!((low.fundamental_peak - 0.25).abs() < 1e-14);
     assert!(low.thd < 1e-14);
+    let residual = thd_plus_noise(&capture, 7).unwrap();
+    assert!((residual - 0.9_f64.hypot(0.5) / 0.25).abs() < 1e-13);
     let high = harmonics(&capture, 7, 4).unwrap();
     assert!((high.thd - 2.).abs() < 1e-13);
 }
@@ -58,11 +60,13 @@ fn scale_and_precision_do_not_change_the_ratio() {
     let wave = [0_f32, 1.25, 1.25, 0., -0.75, -0.75];
     let expected = 2. / 3_f64.sqrt();
     let measured = harmonics(&wave, 1, 2).unwrap();
+    assert!((thd_plus_noise(&wave, 1).unwrap() - expected / 8.).abs() < 1e-14);
     assert!((measured.fundamental_peak - expected).abs() < 1e-14);
     assert!((measured.thd - expected / 8.).abs() < 1e-14);
     for scale in [f64::MIN_POSITIVE, 1e-200, 1., 1e200, f64::MAX / 2.] {
         let capture = wave.map(|x| f64::from(x) * scale);
         let result = harmonics(&capture, 1, 2).unwrap();
+        assert!((thd_plus_noise(&capture, 1).unwrap() - measured.thd).abs() < 1e-14);
         assert!((result.fundamental_peak / scale - expected).abs() < 1e-14);
         assert!((result.thd - measured.thd).abs() < 1e-14);
     }
@@ -83,6 +87,75 @@ fn clean_high_bin_and_weak_harmonic_in_a_long_capture() {
     let weak = harmonics(&capture, 16_383, 2).unwrap();
     assert!((weak.thd - 1e-10).abs() < 1e-15);
     probe.assert_empty();
+}
+
+#[test]
+fn direct_residual_survives_equal_rounded_powers() {
+    // The quarter-rate cosine is zero on odd samples. The four added samples
+    // have zero mean and zero projection onto both fundamental quadratures.
+    let a = 1e-12_f64;
+    let wave = [1., a, -1., a, 1., -a, -1., -a];
+    let probe = HeapProbe::start();
+    let power = wave.iter().map(|x| x * x).sum::<f64>() / 8.;
+    assert_eq!(power.to_bits(), 0.5_f64.to_bits());
+    let ratio = thd_plus_noise(&wave, 2).unwrap();
+    assert!((ratio / a - 1.).abs() < 1e-14);
+    probe.assert_empty();
+}
+
+#[test]
+fn full_band_includes_nyquist_but_excludes_dc_and_both_quadratures() {
+    let mut capture = [0.; 256];
+    let probe = HeapProbe::start();
+    for phase in [0., 0.25, -0.173] {
+        CoherentTone::new(256, 111, 0.5, phase)
+            .unwrap()
+            .fill(113, &mut capture);
+        for x in &mut capture {
+            *x += 0.8;
+        }
+        assert!(thd_plus_noise(&capture, 111).unwrap() < 1e-14);
+        for (i, x) in capture.iter_mut().enumerate() {
+            *x += if i % 2 == 0 { 0.125 } else { -0.125 };
+        }
+        // Nyquist RMS equals its peak; no second harmonic fits below it.
+        let expected = 0.125 / (0.5 / 2_f64.sqrt());
+        assert!((thd_plus_noise(&capture, 111).unwrap() - expected).abs() < 1e-14);
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn odd_capture_mixes_weak_spur_and_harmonic_at_arbitrary_phase() {
+    let mut capture = [0.; 997];
+    for phase in [0.2, -0.15, 0.5] {
+        for (n, x) in (0_u32..).zip(&mut capture) {
+            let t = TAU * f64::from(n) / 997.;
+            *x = 0.3 + (3. * t + phase).sin() + 3e-10 * (6. * t).sin() + 4e-10 * (7. * t).cos();
+        }
+        let measured = thd_plus_noise(&capture, 3).unwrap();
+        assert!((measured - 5e-10).abs() < 1e-15);
+    }
+}
+
+#[test]
+fn residual_rejects_invalid_fundamentals_but_needs_no_higher_order() {
+    assert_eq!(thd_plus_noise::<f64>(&[], 1), None);
+    assert_eq!(thd_plus_noise(&[0.; 8], 1), None);
+    assert_eq!(thd_plus_noise(&[1.; 8], 1), None);
+    assert_eq!(thd_plus_noise(&[1., -1., 1., -1.], 1), None);
+    assert_eq!(thd_plus_noise(&[1., 1. + f64::EPSILON, 1., 1.], 1), None);
+    assert_eq!(
+        thd_plus_noise(&[f64::MAX, 0., -f64::MAX, -f64::MAX, 0., f64::MAX], 1),
+        None
+    );
+    for bad in [0, 2, 3, u32::MAX] {
+        assert_eq!(thd_plus_noise(&[1., 0., -1., 0.], bad), None);
+    }
+    for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert_eq!(thd_plus_noise(&[1., 0., -1., bad], 1), None);
+    }
+    assert!(thd_plus_noise(&[1., 0., -1.], 1).unwrap() < 1e-14);
 }
 
 #[test]

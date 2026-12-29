@@ -1,6 +1,9 @@
 //! Coherent sine generation and harmonic measurements.
 
-use crate::fourier::{Sum, sin_cos};
+use crate::{
+    fourier::{Sum, sin_cos},
+    meter::RmsMeter,
+};
 use core::f64::consts::TAU;
 
 /// Selected-bin measurement of a coherent capture. See [`harmonics`].
@@ -45,55 +48,136 @@ pub fn harmonics<T: Copy + Into<f64>>(
 ) -> Option<Harmonics> {
     let frames = u32::try_from(samples.len()).ok()?;
     let last = cycles.checked_mul(highest)?;
-    if cycles == 0 || highest < 2 || 2 * u64::from(last) >= u64::from(frames) {
+    if highest < 2 || 2 * u64::from(last) >= u64::from(frames) {
         return None;
     }
-    let mut peak = 0.0_f64;
+    let fit = fundamental(samples, frames, cycles, |_| {})?;
+    let mut distortion = 0.0_f64;
+    for order in 2..=highest {
+        let normalized = samples.iter().map(|&sample| sample.into() / fit.scale);
+        let (cos, sin) = project(normalized, frames, order * cycles);
+        distortion = distortion.hypot(cos.hypot(sin));
+    }
+    Some(Harmonics {
+        fundamental_peak: fit.peak,
+        thd: distortion / fit.magnitude,
+    })
+}
+
+/// Full-band THD+N as residual RMS divided by fundamental RMS.
+///
+/// Supply a complete, unwindowed capture with `cycles` fundamental cycles.
+/// Removes the mean and fitted sine (both quadratures), then measures the
+/// remaining samples directly. Includes harmonics, unrelated tones, noise,
+/// transients and Nyquist energy. No weighting or band limiting. Energy in
+/// the fitted bin is indistinguishable from the fundamental.
+///
+/// Returns `None` for zero cycles, a fundamental at or above Nyquist or the
+/// same capture and fundamental failures as [`harmonics`]. No second harmonic
+/// need fit. Three linear passes, constant space, no allocation or FFT.
+///
+/// ```
+/// use chassis_dsp::tone::{CoherentTone, thd_plus_noise};
+/// let mut capture = [0.; 480];
+/// CoherentTone::new(480, 10, 1., 0.).unwrap().fill(0, &mut capture);
+/// let mut spur = [0.; 480];
+/// CoherentTone::new(480, 13, 0.01, 0.).unwrap().fill(0, &mut spur);
+/// for (x, y) in capture.iter_mut().zip(spur) {
+///     *x += y;
+/// }
+/// assert!((thd_plus_noise(&capture, 10).unwrap() - 0.01).abs() < 1e-14);
+/// ```
+#[must_use]
+pub fn thd_plus_noise<T: Copy + Into<f64>>(samples: &[T], cycles: u32) -> Option<f64> {
+    let frames = u32::try_from(samples.len()).ok()?;
+    let mut dc = Sum::default();
+    let fit = fundamental(samples, frames, cycles, |x| dc.add(x))?;
+    let mean = dc.value() / f64::from(frames);
+    let factor = 2.0 / f64::from(frames);
+    let cosine = fit.cos * factor;
+    let sine = fit.sin * factor;
+    let mut residual = RmsMeter::new();
+    for (n, &sample) in (0_u32..).zip(samples) {
+        let (sin, cos) = basis(n, frames, cycles);
+        let centered = sample.into() / fit.scale - mean;
+        let error = (-sine).mul_add(sin, (-cosine).mul_add(cos, centered));
+        residual.observe_sample(error);
+    }
+    Some(residual.rms() * core::f64::consts::SQRT_2 / (fit.magnitude * factor))
+}
+
+// Raw projections use peak-normalized samples. Only the reported peak is
+// in input units; keep the scaling through subtraction to avoid overflow.
+struct Fundamental {
+    scale: f64,
+    cos: f64,
+    sin: f64,
+    magnitude: f64,
+    peak: f64,
+}
+
+fn fundamental<T: Copy + Into<f64>>(
+    samples: &[T],
+    frames: u32,
+    cycles: u32,
+    mut observe: impl FnMut(f64),
+) -> Option<Fundamental> {
+    if cycles == 0 || 2 * u64::from(cycles) >= u64::from(frames) {
+        return None;
+    }
+    let mut scale = 0.0_f64;
     for &sample in samples {
         let value = sample.into();
         if !value.is_finite() {
             return None;
         }
-        peak = peak.max(value.abs());
+        scale = scale.max(value.abs());
     }
-    if peak == 0.0 {
+    if scale == 0.0 {
         return None;
     }
 
-    let normalized = || samples.iter().map(|&sample| sample.into() / peak);
     let mut norm = Sum::default();
-    let fundamental = magnitude(normalized().inspect(|x| norm.add(x.abs())), frames, cycles);
-    let fundamental_peak = (2.0 * fundamental / f64::from(frames)) * peak;
-    if fundamental <= 16.0 * f64::EPSILON * norm.value()
-        || !fundamental_peak.is_finite()
-        || fundamental_peak == 0.0
-    {
+    let normalized = samples.iter().map(|&sample| {
+        let x = sample.into() / scale;
+        norm.add(x.abs());
+        observe(x);
+        x
+    });
+    let (cos, sin) = project(normalized, frames, cycles);
+    let magnitude = cos.hypot(sin);
+    let peak = (2.0 * magnitude / f64::from(frames)) * scale;
+    if magnitude <= 16.0 * f64::EPSILON * norm.value() || !peak.is_finite() || peak == 0.0 {
         return None;
     }
-    let mut distortion = 0.0_f64;
-    for order in 2..=highest {
-        distortion = distortion.hypot(magnitude(normalized(), frames, order * cycles));
-    }
-    Some(Harmonics {
-        fundamental_peak,
-        thd: distortion / fundamental,
+    Some(Fundamental {
+        scale,
+        cos,
+        sin,
+        magnitude,
+        peak,
     })
 }
 
-fn magnitude(samples: impl Iterator<Item = f64>, frames: u32, bin: u32) -> f64 {
-    let mut real = Sum::default();
-    let mut imaginary = Sum::default();
+// Real sine and cosine coefficients, with positive sine for reconstruction.
+fn project(samples: impl Iterator<Item = f64>, frames: u32, bin: u32) -> (f64, f64) {
+    let mut cosine = Sum::default();
+    let mut sine = Sum::default();
     for (n, value) in (0_u32..).zip(samples) {
-        // Reduce in integers before division: rounding bin/N first can
-        // leak a strong fundamental into weak bins on long captures.
-        let residue = u64::from(n) * u64::from(bin) % u64::from(frames);
-        #[allow(clippy::cast_precision_loss, reason = "residue is below frames (u32)")]
-        let turns = residue as f64 / f64::from(frames);
-        let (sin, cos) = sin_cos(turns - turns.round());
-        real.add(value * cos);
-        imaginary.add(-value * sin);
+        let (sin, cos) = basis(n, frames, bin);
+        cosine.add(value * cos);
+        sine.add(value * sin);
     }
-    real.value().hypot(imaginary.value())
+    (cosine.value(), sine.value())
+}
+
+fn basis(n: u32, frames: u32, bin: u32) -> (f64, f64) {
+    // Reduce in integers before division: rounding bin/N first can
+    // leak a strong fundamental into weak bins on long captures.
+    let residue = u64::from(n) * u64::from(bin) % u64::from(frames);
+    #[allow(clippy::cast_precision_loss, reason = "residue is below frames (u32)")]
+    let turns = residue as f64 / f64::from(frames);
+    sin_cos(turns - turns.round())
 }
 
 /// A sine completing an integer number of cycles per capture.
