@@ -4,6 +4,18 @@ These pre-alpha utilities in [`chassis-dsp`](../../crates/chassis-dsp) operate o
 
 For calibrated one-sided bin energy and finite selection boundaries, see [short-time spectral analysis](spectral.md#energy-and-phase). That path requires the optional `spectral` feature.
 
+## Step crossings
+
+Call [`response::step_crossing(&readings_db, initial_db, target_db, fraction)`](../../crates/chassis-dsp/src/response.rs) with the value just before a step, its expected destination and a fraction in (0, 1]. Record one f32 or f64 reading **after** each frame. Do not prepend the initial value. The target need not occur in the capture.
+
+The threshold is `initial + fraction × (target − initial)` in dB, not in linear amplitude. For a rise, count the first reading at or above the threshold; for a fall, at or below. The reading must move past the initial value in the requested direction even if the threshold rounds back to it. Comparisons use f64 without a tolerance. Equality and overshoot count, including a transient crossing followed by a reversal.
+
+- `Some(StepCrossing::Reached(n))` means the first crossing was observed after n frames. An immediate change gives 1. Divide by the capture rate for seconds.
+- `Some(StepCrossing::NotReached)` means no crossing was observed, including an empty capture.
+- `None` means equal endpoints, an invalid fraction or any non-finite input, including readings after the first crossing. The measurement scans the whole valid capture once, using constant space.
+
+For a [compressor](dynamics.md#timing-changes), use reduction readings rather than output levels when the program level also changes. A fraction of 1 − 1/e corresponds to one time constant only for an ideal first-order response in dB. This query neither interpolates between frames nor fits a time constant or tests settling. See [crossing checks](validation.md#step-crossings).
+
 ## Coherent test tones
 
 [`CoherentTone::new(frames, cycles, peak, phase_turns)`](../../crates/chassis-dsp/src/tone.rs) specifies a sine with an integer number of cycles per capture. For example, 10 cycles in 480 frames at 48 kHz gives 1 kHz. A quarter-turn phase starts at the positive peak. The peak is a nonnegative linear amplitude, not a dB value or the largest observed sample. Ideal RMS over any complete capture is peak/√2. Zero and above-unity peaks are allowed.

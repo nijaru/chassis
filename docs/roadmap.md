@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — measure a gain-reduction step
+## Active milestone — measure settling in a finite capture
 
-The [dynamics checks](../crates/chassis-dsp/tests/dynamics.rs) predict reduction from known time constants. A caller characterizing a detector needs the reverse: how long did it take the observed reduction to close a specified fraction of the gap? [Next task](next-runtime-slice.md): measure that crossing from a captured dB trajectory without assuming a particular envelope law.
+A step response can cross a threshold and then reverse. [Next task](next-runtime-slice.md): find when a dB trajectory entered a target band and remained there through the end of the capture, with a minimum observation window.
+
+## Completed — measure a gain-reduction step
+
+[Step crossings](design/measurement.md#step-crossings) report the first observed boundary in either direction. [Checks](design/validation.md#step-crossings) compare captured attack and release against analytical timing and exercise nonmonotonic trajectories.
 
 ## Completed — edit compressor timing without resetting history
 

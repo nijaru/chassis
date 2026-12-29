@@ -1,9 +1,9 @@
-# Current task — measure a gain-reduction step
+# Current task — measure settling in a finite capture
 
-[Milestone](roadmap.md#active-milestone--measure-a-gain-reduction-step) · [Dynamics](design/dynamics.md)
+[Milestone](roadmap.md#active-milestone--measure-settling-in-a-finite-capture) · [Step crossings](design/measurement.md#step-crossings)
 
-The [compressor timing checks](../crates/chassis-dsp/tests/dynamics.rs) predict a detector response from its settings. For a measured envelope, a caller instead needs to locate a crossing without assuming the detector follows that exponential model.
+A [first crossing](../crates/chassis-dsp/tests/step.rs) counts even if the trajectory immediately reverses. To judge when a measurement window can begin, a caller also needs to know whether the observed response stayed near its target.
 
-1. Measure the first sample boundary where a captured dB trajectory closes a caller-selected fraction of the gap from a known pre-step value to a known target. Support attack and release without a processor dependency. Define sample origin, invalid inputs, overshoot and a missing crossing. Keep units in frames.
-2. Check instantaneous and finite compressor steps against analytical boundaries, including a fractional rate. Use independent non-exponential and nonmonotonic trajectories. Preserve the distinction between observed crossing and a fitted time constant.
-3. Run focused release and workspace checks, verify heap behavior and document sample resolution and capture assumptions.
+1. Locate the first frame of the final uninterrupted run within a caller-selected dB tolerance of a known target. Require a minimum number of observed frames in the band. Keep frame numbering consistent with step crossings and distinguish invalid data from insufficient evidence.
+2. Check boundary equality, overshoot, late excursions, short captures, non-finite data and analytical compressor examples. Verify heap behavior. Do not infer behavior beyond the capture.
+3. Run focused release and workspace checks. Document the difference between first crossing, observed settling and an assumed time constant.

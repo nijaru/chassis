@@ -66,6 +66,8 @@ The current reduction and [static target](#static-curve) do not move at edit tim
 
 The compressor retains the original f64 sample rate, including fractional rates. Each positive time edit computes one coefficient using `exp_m1`; zero stores a unit step. No coefficient preparation runs during ordinary sample processing. Account for edits separately when budgeting automation work. See [timing checks](validation.md#compressor-timing-edits).
 
+To [measure a step](measurement.md#step-crossings), read `gain_reduction_db()` immediately before the edit and again after each processed frame. Supply the new static target for a held key. The [linked example](../../crates/chassis-dsp/examples/linked_compressor.rs) measures release toward 3 dB after a threshold edit, starting from the reduction remaining at the edit.
+
 ## Evidence
 
 `cargo test --release --locked -p chassis-dsp --test dynamics` checks the static curve, attack and release at both rate bounds, 1,234.5678 Hz and 44.1/48/96 kHz, the longest time constants at both extremes, silence, bypass, invalid settings, partitions, reset and asymmetric stereo input. The [preview regression](../../crates/chassis-dsp/tests/dynamics.rs) puts a transient one frame before selection: replay matches the full crop exactly; a cold start does not. Applications own history replay and selection.

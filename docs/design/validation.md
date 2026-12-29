@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Step crossings
+
+At `25c57b4` on macOS arm64 with Rust 1.98.0, [step tests](../../crates/chassis-dsp/tests/step.rs) checked 36 compressor crossings: attack and release at 1,234.5678 and 48,000 Hz, 0, 3.5 and 10 ms, and 10%, 50% and 90% of the dB gap. Immediate steps crossed at frame one. Finite steps matched the first boundary at or after −ln(1 − fraction) × time in frames. Every capture cut one frame earlier reported no crossing.
+
+Independent trajectories covered reversals, overshoot, equality, invalid samples after a crossing, empty captures and extreme finite endpoints. Thread-local probes saw no heap activity on measured paths. The [isolated linked example](../../crates/chassis-dsp/examples/linked_compressor.rs) first closed half the gap to 3 dB after 333 frames, consistent with 480 × ln(2). All three isolated core consumers passed.
+
+Release step, response and dynamics tests plus response doctests passed 41 checks per feature configuration. Workspace totals were 654 default and 694 all features. Warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Folded harmonics
 
 At `ba46f5a` on macOS arm64 with Rust 1.98.0, [folding tests](../../crates/chassis-dsp/tests/folding.rs) compared 64,584 placements with an independent reflection walk in half-bin units and direct enumeration of competing orders. They covered lengths 3 through 48, every valid carrier, and every order through limits 1, 3, 17 and 96. Additional checks exercised invalid settings, DC, Nyquist, u32 maximum orders and lengths, and next collisions beyond the representable range.
