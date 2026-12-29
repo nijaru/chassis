@@ -48,6 +48,10 @@ name = "checkpoint_preview"
 test = true
 
 [[example]]
+name = "fir_preview"
+test = true
+
+[[example]]
 name = "spectral_preview"
 test = true
 required-features = ["spectral"]
