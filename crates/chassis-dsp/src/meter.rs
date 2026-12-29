@@ -14,6 +14,81 @@ pub struct Difference {
     pub peak_index: Option<usize>,
 }
 
+/// Accumulate differences over successive aligned blocks, without storing samples.
+///
+/// The caller pairs the slices and handles latency. Indices count samples from
+/// the first accepted block after construction or reset, not from each block.
+///
+/// ```
+/// use chassis_dsp::meter::DifferenceMeter;
+/// let mut meter = DifferenceMeter::new();
+/// meter.observe(&[1., 0.], &[1., 0.]).unwrap();
+/// let error = meter.observe(&[0., 0.], &[0.5, 0.]).unwrap();
+/// assert_eq!(error.peak_index, Some(2));
+/// assert_eq!(error.rms, 0.25);
+/// ```
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DifferenceMeter {
+    count: usize,
+    peak: f64,
+    peak_index: Option<usize>,
+    rms: RmsMeter,
+}
+
+impl DifferenceMeter {
+    /// Start an empty comparison.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Discard all previous pairs and restart indexing at zero.
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    /// Include a block and return the cumulative reading. Empty pairs are a no-op.
+    ///
+    /// Returns `None` without accepting any of the block on invalid data (see
+    /// [`difference`]) or if the cumulative count exceeds `usize::MAX` or 2⁵³,
+    /// the exact counting limit of the RMS accumulator.
+    pub fn observe<A: Copy + Into<f64>, B: Copy + Into<f64>>(
+        &mut self,
+        reference: &[A],
+        render: &[B],
+    ) -> Option<Difference> {
+        let count = self.count.checked_add(reference.len())?;
+        if reference.len() != render.len() || count as u64 > 1 << 53 {
+            return None;
+        }
+        let mut next = *self;
+        for (index, (&a, &b)) in reference.iter().zip(render).enumerate() {
+            let error = (b.into() - a.into()).abs();
+            if !error.is_finite() {
+                return None;
+            }
+            if error > next.peak {
+                next.peak = error;
+                next.peak_index = Some(self.count + index);
+            }
+            next.rms.observe_sample(error);
+        }
+        next.count = count;
+        *self = next;
+        Some(self.reading())
+    }
+
+    /// Return the current comparison without consuming it.
+    #[must_use]
+    pub fn reading(&self) -> Difference {
+        Difference {
+            peak: self.peak,
+            rms: self.rms.rms(),
+            peak_index: self.peak_index,
+        }
+    }
+}
+
 /// Compare aligned renders without adjusting gain, polarity or delay.
 ///
 /// Samples are widened to f64 before subtraction. Compare one channel at a
@@ -22,7 +97,8 @@ pub struct Difference {
 /// tests numerical agreement, not bitwise identity.
 ///
 /// Returns `None` for unequal lengths, non-finite samples or subtraction
-/// overflow. Uses one pass and constant storage without a difference buffer.
+/// overflow, or more than 2⁵³ samples. Uses one pass and constant storage
+/// without a difference buffer. For successive blocks use [`DifferenceMeter`].
 ///
 /// ```
 /// use chassis_dsp::meter::difference;
@@ -36,28 +112,7 @@ pub fn difference<A: Copy + Into<f64>, B: Copy + Into<f64>>(
     reference: &[A],
     render: &[B],
 ) -> Option<Difference> {
-    if reference.len() != render.len() {
-        return None;
-    }
-    let mut peak = 0.0;
-    let mut peak_index = None;
-    let mut rms = RmsMeter::new();
-    for (index, (&a, &b)) in reference.iter().zip(render).enumerate() {
-        let error = (b.into() - a.into()).abs();
-        if !error.is_finite() {
-            return None;
-        }
-        if error > peak {
-            peak = error;
-            peak_index = Some(index);
-        }
-        rms.observe_sample(error);
-    }
-    Some(Difference {
-        peak,
-        rms: rms.rms(),
-        peak_index,
-    })
+    DifferenceMeter::new().observe(reference, render)
 }
 
 /// Streaming sample-peak meter.
@@ -303,4 +358,22 @@ where
     let mut meter = RmsMeter::new();
     meter.observe(samples);
     meter.rms()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DifferenceMeter;
+
+    #[test]
+    fn cumulative_limit_accepts_the_last_sample_but_not_one_more() {
+        let limit = usize::try_from(1_u64 << 53).unwrap_or(usize::MAX);
+        let mut meter = DifferenceMeter {
+            count: limit - 1,
+            ..DifferenceMeter::new()
+        };
+        let last = meter.observe(&[0.], &[1.]).unwrap();
+        assert_eq!(last.peak_index, Some(limit - 1));
+        assert_eq!(meter.observe(&[0.], &[2.]), None);
+        assert_eq!(meter.observe::<f64, f64>(&[], &[]), Some(last));
+    }
 }

@@ -8,7 +8,51 @@
 #[path = "../../test-support/heap.rs"]
 mod heap;
 
-use chassis_dsp::meter::{Difference, PeakMeter, RmsMeter, difference, rms, sample_peak};
+use chassis_dsp::meter::{
+    Difference, DifferenceMeter, PeakMeter, RmsMeter, difference, rms, sample_peak,
+};
+
+#[test]
+fn every_partition_preserves_first_peak_and_cumulative_rms() {
+    let a = [0_f32, 1., -1., 0., 0., 0.5, -0.25, 0.];
+    let b = [0.25, 1., 1., 1e-9, -2., 0.125, 0.25, 1.];
+    let expected = difference(&a, &b).unwrap();
+    assert_eq!(expected.peak_index, Some(2));
+    let probe = heap::HeapProbe::start();
+    let mut meter = DifferenceMeter::new();
+    for mask in 0..128 {
+        meter.reset();
+        let mut start = 0;
+        for end in 1..=a.len() {
+            if end == a.len() || mask & (1 << (end - 1)) != 0 {
+                let reading = meter.observe(&a[start..end], &b[start..end]).unwrap();
+                assert_eq!(Some(reading), difference(&a[..end], &b[..end]));
+                assert_eq!(meter.observe(&a[end..end], &b[end..end]), Some(reading));
+                start = end;
+            }
+        }
+        assert_eq!(meter.reading(), expected);
+    }
+    probe.assert_empty();
+}
+
+#[test]
+fn invalid_blocks_leave_the_same_index_and_energy_for_retry() {
+    let mut meter = DifferenceMeter::new();
+    let probe = heap::HeapProbe::start();
+    let before = meter.observe(&[1., 2.], &[1., 2.5]).unwrap();
+    assert_eq!(meter.observe(&[0.], &[1., 2.]), None);
+    for bad in [f64::NAN, f64::INFINITY, f64::MAX] {
+        assert_eq!(meter.observe(&[0., -bad], &[10., bad]), None);
+        assert_eq!(meter.reading(), before);
+    }
+    let retried = meter.observe(&[0_f32, 0.], &[0., 2.]);
+    assert_eq!(retried, difference(&[1., 2., 0., 0.], &[1., 2.5, 0., 2.]));
+    assert_eq!(meter.reading().peak_index, Some(3));
+    meter.reset();
+    assert_eq!(meter.reading(), DifferenceMeter::new().reading());
+    probe.assert_empty();
+}
 
 #[test]
 fn numerical_null_includes_empty_and_opposite_signed_zeros() {

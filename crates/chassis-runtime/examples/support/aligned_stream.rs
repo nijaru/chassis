@@ -4,6 +4,7 @@ use super::{
     source_tails::{MAX, activate},
     stereo::{Delay, DelayProcessor, context},
 };
+use chassis_dsp::meter::DifferenceMeter;
 use chassis_runtime::{
     automation::{ParameterEvent, ParameterEventValue},
     composition::StereoCompensation,
@@ -24,9 +25,9 @@ fn delayed(samples: usize) -> InstanceRuntime<DelayProcessor> {
 
 fn offline(
     plan: &RenderPlan,
+    output: &mut [f64],
     mut process: impl FnMut(usize, &mut [f64]) -> TailLength,
-) -> Vec<f64> {
-    let mut output = vec![0.; plan.source.len()];
+) {
     let report = plan
         .run(
             &[4, 5],
@@ -45,10 +46,18 @@ fn offline(
         (report.consumed, report.written, report.drained),
         (output.len(), output.len(), plan.tail_limit)
     );
-    output
 }
 
-fn run(mode: ProcessMode, end: usize) -> Vec<f64> {
+enum Pass<'a> {
+    Render(&'a mut [f64]),
+    Compare(&'a [f64], usize),
+}
+
+fn run(pass: Pass<'_>) {
+    let (mode, end) = match &pass {
+        Pass::Render(output) => (ProcessMode::Offline, output.len()),
+        Pass::Compare(reference, _) => (ProcessMode::Realtime, reference.len()),
+    };
     let mut fast = delayed(1);
     let mut slow = delayed(3);
     let gain = fast.schema().parameter_index("gain").unwrap();
@@ -102,8 +111,8 @@ fn run(mode: ProcessMode, end: usize) -> Vec<f64> {
         assert_eq!(slow.active_tail(), Some(tail));
         tail
     };
-    let output = if mode == ProcessMode::Offline {
-        offline(
+    match pass {
+        Pass::Render(output) => offline(
             &RenderPlan {
                 source: 0..end,
                 max_frames,
@@ -111,21 +120,32 @@ fn run(mode: ProcessMode, end: usize) -> Vec<f64> {
                 trim_latency: true,
                 tail_limit: delay,
             },
+            output,
             process,
-        )
-    } else {
-        let mut output = vec![0.; end + delay];
-        // Device-sized calls can span the source end. No render driver here.
-        for (i, chunk) in output.chunks_mut(3).enumerate() {
+        ),
+        Pass::Compare(reference, frames) => {
+            let mut meter = DifferenceMeter::new();
+            let mut compared = 0;
             let probe = heap::HeapProbe::start();
-            assert_eq!(process(i * 3, chunk), TailLength::FiniteSamples(3));
+            // The scheduler owns alignment. Calls can cross either the end of
+            // the leading delay or the end of the source.
+            for start in (0..end + delay).step_by(frames) {
+                let mut scratch = [0.; MAX];
+                let chunk = &mut scratch[..frames.min(end + delay - start)];
+                assert_eq!(process(start, chunk), TailLength::FiniteSamples(3));
+                let skip = delay.saturating_sub(start).min(chunk.len());
+                assert!(chunk[..skip].iter().all(|&sample| sample == 0.));
+                let aligned = &chunk[skip..];
+                let expected = &reference[compared..compared + aligned.len()];
+                meter.observe(expected, aligned).unwrap();
+                assert_eq!(aligned, expected);
+                compared += aligned.len();
+            }
+            assert_eq!(compared, reference.len());
+            assert_eq!(meter.reading().peak_index, None);
             probe.assert_empty();
         }
-        assert_eq!(&output[..delay], &[0.; 3]);
-
-        output.drain(..delay);
-        output
-    };
+    }
     assert_eq!(
         fast.parameters().get("gain"),
         Some(&ParameterValue::Float(0.5))
@@ -137,14 +157,18 @@ fn run(mode: ProcessMode, end: usize) -> Vec<f64> {
     for instance in [&mut fast, &mut slow] {
         instance.deactivate().unwrap();
     }
-    output
 }
 
 #[test]
 fn streaming_is_heap_free_and_matches_offline_and_preview() {
-    let full = run(ProcessMode::Offline, A.len());
-    assert_eq!(full, EXPECTED);
-    assert_eq!(run(ProcessMode::Realtime, A.len()), full);
+    let mut full = [0.; A.len()];
+    run(Pass::Render(&mut full));
+    assert_eq!(full.map(f64::to_bits), EXPECTED.map(f64::to_bits));
+    for frames in [1, 3, 4] {
+        run(Pass::Compare(&full, frames));
+    }
     // Replay from the same origin, then keep the requested overlap.
-    assert_eq!(&run(ProcessMode::Offline, 8)[3..], &full[3..8]);
+    let mut preview = [0.; 8];
+    run(Pass::Render(&mut preview));
+    assert_eq!(&preview[3..], &full[3..8]);
 }
