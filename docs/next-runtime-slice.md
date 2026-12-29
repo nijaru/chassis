@@ -1,12 +1,12 @@
-# Current task — measure harmonic distortion in a coherent capture
+# Current task — measure the residual after a coherent tone
 
-[Milestone](roadmap.md#active-milestone--measure-harmonic-distortion-in-a-coherent-capture) · [Coherent tones](design/measurement.md#coherent-test-tones)
+[Milestone](roadmap.md#active-milestone--measure-the-residual-after-a-coherent-tone) · [Harmonic distortion](design/measurement.md#harmonic-distortion)
 
-The [settled EQ check](../crates/chassis-dsp/tests/tone.rs) measures gain from total RMS. That works for a clean sine through a linear filter but cannot separate the fundamental from harmonics.
+The [harmonic tests](../crates/chassis-dsp/tests/harmonics.rs) deliberately exclude a louder unrelated tone. A caller checking total contamination needs a separate full-band THD+N measurement.
 
-1. Measure fundamental amplitude and THD relative to the fundamental through a specified highest harmonic in a complete coherent capture. Keep it standalone and allocation-free. Document the cost for selected bins. Avoid a mandatory FFT or a general measurement framework.
-2. Define invalid orders, Nyquist and alias limits, weak or missing fundamentals, non-finite input and level scaling. Distinguish THD from THD+N. Do not infer that a measured bin proves the origin of its energy.
-3. Check against closed-form quadratic and cubic distortion, phase shifts, DC and unrelated bins, a clean sine and scaled captures. Retain independent references, check heap behavior, run focused release and workspace gates and record numerical limits.
+1. Measure residual RMS relative to fundamental RMS after removing DC and the coherent fundamental from a complete capture. State the denominator and bandwidth explicitly. No mandatory FFT, window, filter, allocation or selected-order scan.
+2. Preserve weak residuals by measuring the difference signal rather than subtracting nearly equal powers. Share coherent bin arithmetic and fundamental admission with THD where applicable. Keep the existing selected-order measurement independent.
+3. Check clean signals, phase and scale changes, DC, weak and loud unrelated bins, harmonics, Nyquist energy, invalid settings and missing fundamentals. Compare against analytical mixtures and distinguish numerical limits from instrument accuracy. Run focused release and workspace checks and record evidence.
 
 ## Queued — evaluate a linear ramp from authored endpoints
 

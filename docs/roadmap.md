@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — measure harmonic distortion in a coherent capture
+## Active milestone — measure the residual after a coherent tone
 
-RMS includes both the intended tone and any distortion. [Next task](next-runtime-slice.md): isolate the fundamental and measure total harmonic distortion through a caller-selected order below Nyquist. Verify the result against a nonlinear transfer with known harmonics.
+A loud unrelated tone can coexist with near-zero THD. [Next task](next-runtime-slice.md): measure full-band residual RMS relative to the fundamental after removing DC and the fitted sine. Verify small residuals that would disappear when subtracting nearly equal powers.
+
+## Completed — measure harmonic distortion in a coherent capture
+
+[Harmonic analysis](design/measurement.md#harmonic-distortion) reports fundamental peak and THD through a chosen order. [Checks](design/validation.md#coherent-harmonic-distortion) cover polynomial distortion, unrelated bins, weak harmonics and settled EQ gain.
 
 ## Completed — generate coherent test tones
 

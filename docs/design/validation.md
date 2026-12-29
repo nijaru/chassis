@@ -388,6 +388,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Coherent harmonic distortion
+
+At `f784bed` on macOS arm64 with Rust 1.98.0, [harmonic tests](../../crates/chassis-dsp/tests/harmonics.rs) compared fundamental peak and [THD](measurement.md#harmonic-distortion) with closed-form quadratic, cubic and combined distortion. Errors were below 1e-14 at three phases and highest orders 2, 3 and 16. A separate mixture excluded DC and an unrelated tone louder than the fundamental. Including the fundamental’s fourth harmonic raised the ratio from below 1e-14 to 2 within 1e-13.
+
+A 65,537-frame capture at bin 16,383 measured below 1e-14 THD through the second harmonic before distortion and recovered a 1e-10 ratio within 1e-15 after a quadratic edit. These are absolute errors on specific synthetic captures, not a general noise floor. Checks covered f32 and f64 samples, scaling from minimum normal to half the largest finite f64, invalid orders, missing fundamentals and overflow. The [settled EQ check](../../crates/chassis-dsp/tests/tone.rs) matched analytical gain within 1e-11 and measured THD below 1e-11 through order ten at six settings. Thread-local probes observed no heap activity in the measured paths.
+
+Default and all-feature release builds each passed 29 focused checks across harmonics, tone, response, EQ and tone doctests. Workspace totals were 611 default and 651 all features. Three isolated core consumers passed as regressions, as did warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on Rust 1.98.0 and 1.101.0.
+
 ### Coherent test tones
 
 At `445f39f` on macOS arm64 with Rust 1.98.0, [tone tests](../../crates/chassis-dsp/tests/tone.rs) checked 127, 128, 192 and 257 frame captures at peak 0.8. Samples agreed with an independent sine formula within 2e-15 and RMS with peak/√2 within 1e-14. A direct rectangular DFT found complex error below 1e-14 at the target bin and amplitude below 1e-14 at every other nonnegative bin, using 2/N scaling throughout. These are absolute bounds for the tested signals, not a general distortion floor.

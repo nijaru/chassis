@@ -14,6 +14,18 @@ Call `tone.fill(start, &mut samples)` to overwrite an f64 slice at an absolute u
 
 Warm up the processor separately, then measure complete captures without adding a taper. Integer cycles align the stimulus with a rectangular DFT bin. They do not remove transients, noise or harmonics from the output. See [tone checks](validation.md#coherent-test-tones) for gain and leakage measurements.
 
+## Harmonic distortion
+
+Call [`tone::harmonics(&capture, cycles, highest)`](../../crates/chassis-dsp/src/tone.rs) on a steady-state, unwindowed f32 or f64 capture. Supply the fundamental cycle count over **all** N samples: concatenating two identical periods doubles that count. A [coherent tone](#coherent-test-tones) is one possible source. No processor or generator state is required.
+
+For order k, let Aₖ be 2/N times the magnitude of the unnormalized DFT at bin k × cycles. The result reports `fundamental_peak` = A₁ and `thd` = hypot(A₂, …, Aₕ)/A₁ through order h = `highest`. Multiply by 100 for percent. For example, 0.01 is 1% or −40 dB relative to the fundamental. The ratio can exceed one.
+
+This is not THD+N. DC, unselected harmonics and unrelated bins are excluded. A selected bin can contain noise, leakage or folded energy. The measurement cannot determine its origin or verify coherence. Reject orders reaching Nyquist rather than folding or silently truncating the request.
+
+Require N ≤ u32::MAX, cycles > 0, h ≥ 2 and 2 × h × cycles < N. Return `None` for invalid requests, non-finite samples, silence or a fundamental peak that rounds to zero or overflows. Reject fundamental DFT magnitudes at or below 16 ε Σ |sample|, with ε = `f64::EPSILON`. This guards against cancellation, not measurement noise. Near that floor the ratio can be unreliable.
+
+One pass finds the peak for scaling. Each selected bin then takes one pass with integer phase reduction and compensated summation. Work is O(Nh), space is constant. This is an offline measurement for a limited number of orders, not a whole-spectrum FFT. See [harmonic checks](validation.md#coherent-harmonic-distortion).
+
 ## Frequency response
 
 Use [`response::from_impulse(&capture, hz / sample_rate)`](../../crates/chassis-dsp/src/response.rs) for offline spot checks of a linear time-invariant path. Start at rest, send a unit impulse followed by zeros and collect one output channel as f32 or f64. Keep leading silence to include delay. Compare the result with a known transfer function such as the [prepared EQ response](equalization.md#frequency-response).
