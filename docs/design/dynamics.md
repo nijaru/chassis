@@ -32,6 +32,14 @@ The [standalone example](../../crates/chassis-dsp/examples/linked_compressor.rs)
 
 Self-detection uses the same steps internally. Switch sources at frame boundaries without resetting history. Calling a gain step **and** a self-detecting process method for one frame advances twice. Use the readout below to inspect the last step without advancing.
 
+## Static curve
+
+Call `target_reduction_db(level_dbfs)` on the prepared compressor to evaluate its hard knee without advancing or reading the envelope. The argument is a **detector level in dBFS**, not a signed sample. Use [`amplitude_to_db`](gain.md#amplitude-conversions) on the absolute mono key or larger stereo magnitude. Any finite level is valid, independently of the threshold setting limits. Negative infinity means silence and returns zero reduction. NaN and positive infinity return `None`.
+
+For a self-keyed static transfer plot, subtract the result from the input dBFS level. At −24 dBFS threshold and 4:1, an input of −12 dBFS targets 9 dB reduction, giving −21 dBFS out. With an external key, apply the reduction to the program level instead. Neither calculation includes a wet/dry mix.
+
+Threshold and ratio edits affect the query immediately. Attack, release, sample rate and previous peaks do not. After switching to 1:1 the target is zero even while [observed reduction](#gain-reduction) is still releasing. The [standalone example](../../crates/chassis-dsp/examples/linked_compressor.rs) compares both readings after a threshold edit. See [static curve checks](validation.md#compressor-static-curve).
+
 ## Gain reduction
 
 `gain_reduction_db()` reads the nonnegative smoothed reduction from the most recent detector update, whether self-detected or externally keyed. After a block this is the last frame’s value, not a maximum. It starts at zero and returns to zero on reset. At 1:1 it can still show release from an earlier ratio. Reading copies one scalar without advancing history. Empty blocks, threshold edits and ratio edits leave it unchanged. Clones initially agree and then evolve independently.

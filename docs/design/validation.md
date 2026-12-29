@@ -646,6 +646,14 @@ All 10 dynamics and 11 insert tests passed, along with 359 release DSP/runtime t
 
 The [setter](dynamics.md#threshold-changes) is additive. No constructor, fixed-setting arithmetic, component parameter, serialized state or deployment identity changed. Heap probes covered valid and rejected edits with processing. The preflights check correctness, not timing.
 
+### Compressor static curve
+
+At `7925b04` on macOS arm64 with Rust 1.98.0, [dynamics tests](../../crates/chassis-dsp/tests/dynamics.rs) compared 30 static points against independent output levels and instantaneous processing within 1e-11 dB. Checks covered silence, both finite f64 extremes, invalid levels and reset. At 1 kHz with 4 ms attack and 8 ms release, edits changed the target to 10, 4, 0 and 6 dB without changing the current reduction. Observed reduction matched the analytical time-constant response and every gain step matched an uninterrupted clone bitwise. Thread-local probes saw no heap activity during the measured paths.
+
+The [isolated linked compressor](../../crates/chassis-dsp/examples/linked_compressor.rs) reported a 3 dB target at −40 dBFS after the threshold edit. Smoothed reduction was 4.127663 dB after 721 frames and 2.503554 dB after a further 5 ms of silence. All three isolated core consumers passed.
+
+Default and all-feature release builds each passed 21 dynamics tests and six dynamics doctests. Workspace totals were 645 default and 685 all features. Compressor and stereo layout benchmark correctness preflights passed, without new timing measurements. Warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Compressor gain reduction
 
 At `a5a64aa` on macOS arm64, all 11 [release dynamics tests](../../crates/chassis-dsp/tests/dynamics.rs) passed on Rust 1.98.0. A right-only unit peak at −20 dBFS threshold, 2:1 ratio and zero attack produced 10 dB reduction. After 240 silent frames at 48 kHz with 10 ms release, the reading matched `10 × exp(−0.5)` within 10⁻¹¹ dB. Repeated reads between 17-frame chunks preserved sample bits and final reduction against an uninterrupted clone. The thread-local heap probe recorded no allocations or frees during the measured reads, processing and reset.

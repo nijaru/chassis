@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — inspect the compressor’s static curve
+## Active milestone — edit compressor timing without resetting history
 
-The [compressor](../crates/chassis-dsp/src/dynamics.rs) exposes smoothed gain reduction, but checking its target at another level requires duplicating the curve or advancing a detector. [Next task](next-runtime-slice.md): query the current static reduction without changing history.
+[Threshold and ratio edits](design/dynamics.md#threshold-changes) preserve current reduction. Changing attack or release still requires constructing a fresh detector. [Next task](next-runtime-slice.md): let callers change the time constants without interrupting an attack or release.
+
+## Completed — inspect the compressor’s static curve
+
+[Static reduction](design/dynamics.md#static-curve) is available independently of smoothed reduction. [Checks](design/validation.md#compressor-static-curve) compare instantaneous audio, analytical curves and uninterrupted history.
 
 ## Completed — locate folded harmonics
 
