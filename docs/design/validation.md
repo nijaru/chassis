@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Blockwise comparison
+
+At `5ccc97c` on macOS arm64 with Rust 1.98.0, [meter tests](../../crates/chassis-dsp/tests/meter.rs) compared every cumulative reading with the matching one-shot prefix across all 128 partitions of eight mixed-precision pairs. Tests included tied peaks, empty blocks, reset and invalid blocks followed by retry. A private boundary test seeded the counter immediately below its limit and checked acceptance of the final pair, rejection of another and an empty read.
+
+The [aligned stream check](../../crates/chassis-runtime/examples/support/aligned_stream.rs) compared one-, three- and four-frame calls with a ten-frame offline reference after skipping three leading frames and draining three. Each aligned chunk matched the reference exactly and the cumulative peak index remained absent. The streaming path retained one scratch block rather than a full output. Thread-local probes saw no heap activity during measured comparison and streaming paths.
+
+Release meter and EQ tests, counter check, meter doctests and aligned-input example tests passed 43 checks per feature configuration. Workspace totals were 681 default and 721 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Render difference
 
 At `c190feb` on macOS arm64 with Rust 1.98.0, the [EQ preview](../../crates/chassis-dsp/examples/eq_preview.rs) compared the selection 64..191 against a 256-frame render. Starting both filters at the selection produced peak difference 0.025021 at source frame 64 and RMS 0.003600. Replaying from the origin in 17-frame blocks gave a numerical null. A separate [EQ regression](../../crates/chassis-dsp/tests/eq.rs) verified zero peak, zero RMS and bitwise equality after reset and repartitioning.

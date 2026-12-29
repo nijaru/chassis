@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — compare renders block by block
+## Active milestone — delay samples without a component
 
-The [aligned stream check](../crates/chassis-runtime/examples/support/aligned_stream.rs) collects a second complete output to compare with an offline reference. [Next task](next-runtime-slice.md): measure differences as blocks arrive while preserving the location of the first largest error across blocks.
+The [stereo example](../crates/chassis-runtime/examples/support/stereo.rs) maintains a ring per channel to implement a fixed delay and an optional later echo. [Next task](next-runtime-slice.md): make that history available as standalone DSP without tying it to stereo routing or a processor lifecycle.
+
+## Completed — compare renders block by block
+
+[Blockwise comparison](design/measurement.md#blockwise-comparison) retains the first peak index and RMS across aligned blocks. [Checks](design/validation.md#blockwise-comparison) cover arbitrary partitions, rejected blocks and delayed streaming against an offline reference.
 
 ## Completed — compare aligned renders without fitting gain
 
@@ -172,7 +176,7 @@ The [mixed-rate checks](design/validation.md#mixed-rate-clip-boundaries) establi
 
 ## Choosing subsequent work
 
-Review the remaining gaps against real callers before choosing the next task. Prioritize reproduced defects, missing operations and measured consumer costs over more variations of existing examples. Keep the [foundation review](design/validation.md#sdk-foundation-review) as historical evidence.
+Prioritize reusable DSP and engine operations that work without a format adapter. Keep [plug-in deployment](#plug-in-deployment) working as a consumer; expand it when a concrete export or host requirement justifies the work. Review the remaining gaps against real callers before choosing the next task. Prioritize reproduced defects, missing operations and measured consumer costs over more variations of existing examples. Keep the [foundation review](design/validation.md#sdk-foundation-review) as historical evidence.
 
 ## Shared core stability
 

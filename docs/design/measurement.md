@@ -16,13 +16,21 @@ An empty or silent probe, a shorter recording, any non-finite sample, or no nonz
 
 ## Render difference
 
-Use [`meter::difference(&reference, &render)`](../../crates/chassis-dsp/src/meter.rs) for a null test without adjusting gain, polarity or delay. Supply aligned slices of equal length. Samples widen to f64 before subtraction. Unequal lengths, non-finite samples or a difference that overflows return `None`.
+Use [`meter::difference(&reference, &render)`](../../crates/chassis-dsp/src/meter.rs) for a null test without adjusting gain, polarity or delay. Supply aligned slices of equal length. Samples widen to f64 before subtraction. Unequal lengths, non-finite samples, a difference that overflows or more than 2⁵³ samples return `None`.
 
 - `peak` is the largest absolute sample difference. `rms` is the [RMS](#rms) of all differences, including zeros. Both use linear amplitude units.
 - `peak_index` is the zero-based index of the **first** largest nonzero difference within the supplied slices. Compare one channel at a time and add the selection start for a source frame. For interleaved data the index counts samples, not frames.
 - A numerical null, including two empty slices, gives zero peak and RMS with `peak_index: None`. Use the peak or its index to detect a difference: a sparse subnormal error can have an RMS that rounds to zero. Signed zeros compare equal. Use separate bit comparisons when the representation matters.
 
 The meter scans once with constant storage and no difference buffer. A polarity inversion can leave zero [fitted residual](#constant-gain-fit) but doubles the magnitude of each nonzero sample in this comparison. Callers decide what error is acceptable. See [render difference checks](validation.md#render-difference).
+
+## Blockwise comparison
+
+Use [`DifferenceMeter::new()`](../../crates/chassis-dsp/src/meter.rs) when aligned samples arrive in blocks. `observe(reference, render)` returns the cumulative [difference](#render-difference). The index counts sample pairs since construction or `reset()`. Equal peaks in later blocks keep the first index. An empty pair returns the current reading, as does `reading()` without supplying any samples.
+
+Each block is accepted in full or rejected with `None`. Invalid pairs and counts beyond the smaller of usize::MAX and 2⁵³ leave the peak, index and RMS history unchanged. Correct and retry the rejected block. This bound keeps both the index and the [RMS count](#rms) exact.
+
+Work is linear in the block length. The meter retains only fixed-size statistics. The caller supplies corresponding slices and handles latency, channel order and reference storage. The [streaming regression](../../crates/chassis-runtime/examples/support/aligned_stream.rs) keeps the offline reference but discards each compared streaming block. See [partition checks](validation.md#blockwise-comparison).
 
 ## Constant-gain fit
 
