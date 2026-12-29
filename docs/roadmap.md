@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — generate coherent test tones
+## Active milestone — measure harmonic distortion in a coherent capture
 
-Impulse measurements assume linearity. To check steady-state gain and eventually measure harmonics, callers need a tone with known amplitude and an integer number of cycles per capture. [Next task](next-runtime-slice.md): generate that tone independently of block boundaries and verify its level and spectral purity.
+RMS includes both the intended tone and any distortion. [Next task](next-runtime-slice.md): isolate the fundamental and measure total harmonic distortion through a caller-selected order below Nyquist. Verify the result against a nonlinear transfer with known harmonics.
+
+## Completed — generate coherent test tones
+
+[Coherent tones](design/measurement.md#coherent-test-tones) fill arbitrary blocks from an absolute start. [Checks](design/validation.md#coherent-test-tones) cover phase, level, leakage, repeated captures and settled EQ gain.
 
 ## Completed — measure group delay from an impulse
 

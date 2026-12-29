@@ -388,6 +388,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Coherent test tones
+
+At `445f39f` on macOS arm64 with Rust 1.98.0, [tone tests](../../crates/chassis-dsp/tests/tone.rs) checked 127, 128, 192 and 257 frame captures at peak 0.8. Samples agreed with an independent sine formula within 2e-15 and RMS with peak/√2 within 1e-14. A direct rectangular DFT found complex error below 1e-14 at the target bin and amplitude below 1e-14 at every other nonnegative bin, using 2/N scaling throughout. These are absolute bounds for the tested signals, not a general distortion floor.
+
+Six 170-frame captures at each of three frequencies repeated bitwise across irregular blocks and at the matching phase for a start of `u64::MAX`. A separate check compared the largest u32 capture length and highest valid cycle count against u128 position arithmetic. At 48 kHz, a Q 4 peaking band centered at 1,200 Hz with ±12 dB gain settled for four 960-frame periods. Fifth-period RMS gain at 600, 1,200 and 2,350 Hz matched the prepared magnitude within 1e-11. Thread-local probes observed no heap activity in measured generation and EQ paths. The warmup length is specific to this check.
+
+Default and all-feature release builds each passed 23 focused checks across tone, response, EQ and the tone doctest. Workspace totals were 605 default and 645 all features. Three isolated core consumers passed as regressions, as did warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-target all-feature Clippy passed on Rust 1.98.0 and 1.101.0.
+
 ### Impulse group delay
 
 At `b67a883` on macOS arm64 with Rust 1.98.0, [response tests](../../crates/chassis-dsp/tests/response.rs) measured exactly 65,537 samples of pure delay at five frequencies from DC to Nyquist for the smallest positive subnormal, −1 and the largest finite f64. Symmetric f32 taps with leading silence measured 2.5 samples within 1e-12 away from nulls. A five-sample echo at half amplitude matched the closed-form derivative within 1e-13 samples over 258 frequencies, including −5 samples at Nyquist. Nulls and residuals on either side of the [relative floor](measurement.md#group-delay) were checked at scales from 1e−250 to 1e250.

@@ -4,6 +4,16 @@ These pre-alpha utilities in [`chassis-dsp`](../../crates/chassis-dsp) operate o
 
 For calibrated one-sided bin energy and finite selection boundaries, see [short-time spectral analysis](spectral.md#energy-and-phase). That path requires the optional `spectral` feature.
 
+## Coherent test tones
+
+[`CoherentTone::new(frames, cycles, peak, phase_turns)`](../../crates/chassis-dsp/src/tone.rs) specifies a sine with an integer number of cycles per capture. For example, 10 cycles in 480 frames at 48 kHz gives 1 kHz. A quarter-turn phase starts at the positive peak. The peak is a nonnegative linear amplitude, not a dB value or the largest observed sample. Ideal RMS over any complete capture is peak/√2. Zero and above-unity peaks are allowed.
+
+Both counts are u32. Require 0 < 2 × cycles < frames, so DC, Nyquist and captures shorter than three frames are excluded. Invalid counts, negative peak or non-finite settings return `None`. Only the fractional part of the supplied phase matters. Integer turns cannot restore precision already lost in a large floating-point argument.
+
+Call `tone.fill(start, &mut samples)` to overwrite an f64 slice at an absolute u64 position. The generator reduces the start modulo the capture length before multiplying by the cycle count. It advances an integer residue, not a floating-point phase or absolute clock. A single call may span multiple captures or cross the largest u64 position. Empty output is a no-op. Generation uses constant space and no heap.
+
+Warm up the processor separately, then measure complete captures without adding a taper. Integer cycles align the stimulus with a rectangular DFT bin. They do not remove transients, noise or harmonics from the output. See [tone checks](validation.md#coherent-test-tones) for gain and leakage measurements.
+
 ## Frequency response
 
 Use [`response::from_impulse(&capture, hz / sample_rate)`](../../crates/chassis-dsp/src/response.rs) for offline spot checks of a linear time-invariant path. Start at rest, send a unit impulse followed by zeros and collect one output channel as f32 or f64. Keep leading silence to include delay. Compare the result with a known transfer function such as the [prepared EQ response](equalization.md#frequency-response).
