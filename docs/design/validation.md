@@ -646,6 +646,12 @@ All 10 dynamics and 11 insert tests passed, along with 359 release DSP/runtime t
 
 The [setter](dynamics.md#threshold-changes) is additive. No constructor, fixed-setting arithmetic, component parameter, serialized state or deployment identity changed. Heap probes covered valid and rejected edits with processing. The preflights check correctness, not timing.
 
+### Compressor timing edits
+
+At `b0b279d` on macOS arm64 with Rust 1.98.0, [dynamics tests](../../crates/chassis-dsp/tests/dynamics.rs) changed attack during attack and release during release at 1,000, 1,234.5678, 48,000 and 768,000 Hz. Reduction matched independent exponential steps within 1e-11 dB, including 0 and 60,000 ms edits. Static targets and reduction at the edit were unchanged. Failed edits preserved both time constants and subsequent gain bits against an uninterrupted clone. Reset retained successful edits. Stereo blocks split into 2, 0 and 5 frames matched per-frame output bitwise. Thread-local probes saw no heap activity in measured paths.
+
+Default and all-feature release builds each passed 24 dynamics tests and seven dynamics doctests. Workspace totals were 649 default and 689 all features. The linked compressor example and three isolated core consumers passed. Compressor and stereo layout benchmark correctness preflights passed; they do not measure edit cost or qualify deadlines. Warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Compressor static curve
 
 At `7925b04` on macOS arm64 with Rust 1.98.0, [dynamics tests](../../crates/chassis-dsp/tests/dynamics.rs) compared 30 static points against independent output levels and instantaneous processing within 1e-11 dB. Checks covered silence, both finite f64 extremes, invalid levels and reset. At 1 kHz with 4 ms attack and 8 ms release, edits changed the target to 10, 4, 0 and 6 dB without changing the current reduction. Observed reduction matched the analytical time-constant response and every gain step matched an uninterrupted clone bitwise. Thread-local probes saw no heap activity during the measured paths.

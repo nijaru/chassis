@@ -1,9 +1,9 @@
-# Current task — edit compressor timing without resetting history
+# Current task — measure a gain-reduction step
 
-[Milestone](roadmap.md#active-milestone--edit-compressor-timing-without-resetting-history) · [Dynamics](design/dynamics.md)
+[Milestone](roadmap.md#active-milestone--measure-a-gain-reduction-step) · [Dynamics](design/dynamics.md)
 
-A caller can edit threshold or ratio on the [compressor](../crates/chassis-dsp/src/dynamics.rs), but changing attack or release currently requires replacing it and losing the active envelope.
+The [compressor timing checks](../crates/chassis-dsp/tests/dynamics.rs) predict a detector response from its settings. For a measured envelope, a caller instead needs to locate a crossing without assuming the detector follows that exponential model.
 
-1. Allow a caller to change attack and release for the next detector step at the prepared sample rate. Share constructor validation and coefficient calculation. Preserve current reduction, static curve and input rate. Reject invalid edits before changing settings. Keep coefficient preparation out of the per-frame path.
-2. Check edits partway through attack and release against independent analytical steps. Cover zero times, rate and duration bounds, fractional rates, reset, clones and failed edits. Confirm block partition equivalence and no heap activity.
-3. Run focused release and workspace checks, compressor and layout benchmark correctness preflights and isolated consumers. Document the edit cost separately from ordinary processing and avoid deadline claims.
+1. Measure the first sample boundary where a captured dB trajectory closes a caller-selected fraction of the gap from a known pre-step value to a known target. Support attack and release without a processor dependency. Define sample origin, invalid inputs, overshoot and a missing crossing. Keep units in frames.
+2. Check instantaneous and finite compressor steps against analytical boundaries, including a fractional rate. Use independent non-exponential and nonmonotonic trajectories. Preserve the distinction between observed crossing and a fitted time constant.
+3. Run focused release and workspace checks, verify heap behavior and document sample resolution and capture assumptions.

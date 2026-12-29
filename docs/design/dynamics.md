@@ -48,7 +48,7 @@ The reading describes the compressor before any wet/dry mix. It follows release 
 
 ## Threshold changes
 
-Call `set_threshold_db(db)` immediately before the affected detector step. For a block, split the slices at the edit and process the two parts with the same instance. The setter checks the same inclusive −120 to +24 dBFS range as construction, then writes one scalar. Invalid or non-finite edits return `CompressorError::Threshold` without changing settings or history. The last accepted edit before processing wins. Rate and time constants remain fixed.
+Call `set_threshold_db(db)` immediately before the affected detector step. For a block, split the slices at the edit and process the two parts with the same instance. The setter checks the same inclusive −120 to +24 dBFS range as construction, then writes one scalar. Invalid or non-finite edits return `CompressorError::Threshold` without changing settings or history. The last accepted edit before processing wins. A threshold edit leaves the sample rate and time constants unchanged.
 
 Changing threshold preserves the current reduction in dB. The next frame computes a new target and applies the usual attack or release before returning or applying the multiplier. There is no threshold interpolation or click-free guarantee: zero attack or release can make gain step. Clones carry their own settings and history; reset clears reduction but keeps the edited threshold. Reconstructing the compressor instead would discard the release from earlier peaks.
 
@@ -57,6 +57,14 @@ Changing threshold preserves the current reduction in dB. The next frame compute
 Call `set_ratio(ratio)` before the next detector frame. Construction and edits accept finite ratios from 1 through 100 inclusive. Invalid edits return `CompressorError::Ratio` without changing the active ratio or detector history. Threshold and ratio edits can be made in either order before the frame. Each setter changes only its own setting. Reset clears the reduction but keeps both settings.
 
 Changing ratio preserves the current reduction. At 1:1 no input causes new compression, but existing reduction releases toward zero on each processed frame. Zero release reaches unity on the next frame. A fresh or fully released detector at 1:1 returns exactly unity. If the ratio changes again during release, attack or release starts from the [remaining reduction](validation.md#compressor-ratio-edits), not from silence or the value at the previous edit.
+
+## Timing changes
+
+Call `set_attack_ms(ms)` or `set_release_ms(ms)` before the affected frame. Each accepts the same finite 0–60,000 ms range as construction. Invalid values return `CompressorError::Attack` or `CompressorError::Release` without mutation. These are independent edits, not a transaction: if the second fails, the first still applies.
+
+The current reduction and [static target](#static-curve) do not move at edit time. The next increase in reduction uses the current attack, and the next decrease uses the current release. A zero time reaches the target on that step, not in the setter. Split a block at the edit for frame-accurate timing. Reset retains both settings; clones can be edited independently.
+
+The compressor retains the original f64 sample rate, including fractional rates. Each positive time edit computes one coefficient using `exp_m1`; zero stores a unit step. No coefficient preparation runs during ordinary sample processing. Account for edits separately when budgeting automation work. See [timing checks](validation.md#compressor-timing-edits).
 
 ## Evidence
 

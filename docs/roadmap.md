@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — edit compressor timing without resetting history
+## Active milestone — measure a gain-reduction step
 
-[Threshold and ratio edits](design/dynamics.md#threshold-changes) preserve current reduction. Changing attack or release still requires constructing a fresh detector. [Next task](next-runtime-slice.md): let callers change the time constants without interrupting an attack or release.
+The [dynamics checks](../crates/chassis-dsp/tests/dynamics.rs) predict reduction from known time constants. A caller characterizing a detector needs the reverse: how long did it take the observed reduction to close a specified fraction of the gap? [Next task](next-runtime-slice.md): measure that crossing from a captured dB trajectory without assuming a particular envelope law.
+
+## Completed — edit compressor timing without resetting history
+
+[Attack and release edits](design/dynamics.md#timing-changes) preserve the active envelope and static curve. [Checks](design/validation.md#compressor-timing-edits) cover analytical timing, rejected edits, reset and stereo partitioning.
 
 ## Completed — inspect the compressor’s static curve
 
