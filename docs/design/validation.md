@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Constant-gain fit
+
+At `1e2148a` on macOS arm64 with Rust 1.98.0, [fit tests](../../crates/chassis-dsp/tests/gain_fit.rs) located an eight-frame f32 probe at offset 7 in f64 audio. Applied gains −2, 0.25 and 1 were recovered within 1e-15. Opposite errors of magnitude e on two equal samples produced the expected e/2 residual RMS, including 2⁻⁴³ RMS within 1e-6 relative error. No injected error gave zero residual in those exact cases.
+
+Independent examples checked unequal input magnitudes, output during input silence, mute, non-finite data and rejection of unrepresentable gains or residuals. Inversion was exact from the smallest subnormal through f64::MAX at the tested scales. Cases where the peak ratio overflowed or rounded to zero retained representable fits. Thread-local probes saw no heap activity on measured paths.
+
+Release alignment, gain, gain-fit and transfer tests plus gain and tone doctests passed 35 checks per feature configuration. Workspace totals were 672 default and 712 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Probe alignment
 
 At `f14c573` on macOS arm64 with Rust 1.98.0, [alignment tests](../../crates/chassis-dsp/tests/alignment.rs) compared all 4,096 pairs of four-frame bipolar probes and eight-frame bipolar recordings against an independent bit-agreement reference. Offset, signed correlation, runner-up magnitude, ties and absence of a nonzero match agreed.

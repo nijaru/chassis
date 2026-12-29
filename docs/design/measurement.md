@@ -14,6 +14,19 @@ Compare `correlation.abs()` with `runner_up_magnitude`, the best magnitude at an
 
 An empty or silent probe, a shorter recording, any non-finite sample, or no nonzero correlation returns `None`. Silent windows are skipped. For P probe frames and N ≥ P capture frames, the offline search costs O(P × (N − P + 1)) work and constant storage without an FFT. See [alignment checks](validation.md#probe-alignment).
 
+## Constant-gain fit
+
+Call [`gain::fit(&input, &output)`](../../crates/chassis-dsp/src/gain.rs) on equal-length, [aligned](#probe-alignment) f32 or f64 slices. The model is y = g x with no offset. It includes DC. The result has two fields:
+
+- `gain`: the signed linear multiplier g = Σ(x y) / Σ(x²). Negative means inversion. This minimizes squared error, giving louder input frames more influence than quieter ones.
+- `residual_rms`: RMS of y − g x over **all** frames, in linear output units. A silent input frame contributes no information about gain but any output there still counts as error.
+
+A silent output gives zero gain and zero error for nonsilent input. Empty, unequal, entirely silent input or non-finite data returns `None`, as does overflow of the gain or an individual residual. Very small terms can round to zero. Roundoff in the fitted multiplier can limit the smallest measurable residual.
+
+Three linear passes use constant storage: validate and find independent peak scales on frames with nonzero input, accumulate normalized products with compensation, then measure the residual directly using fused multiply-add and a scaled RMS meter. Subtracting model energy from output energy can lose a [weak residual](validation.md#constant-gain-fit).
+
+This tests how well **one multiplier** explains a window. It does not identify the source of a mismatch. For changing gain use [paired samples](#gain-reduction-from-audio); for complex frequency response at one bin use [paired tone captures](#paired-captures).
+
 ## Gain reduction from audio
 
 Call [`gain::reduction_db(input, output)`](../../crates/chassis-dsp/src/gain.rs) on corresponding f32 or f64 samples from the same channel. The result is 20 log10(|input| / |output|) in dB. Attenuation is positive, boost negative. Equal magnitudes give zero even if polarity flips.

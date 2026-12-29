@@ -10,6 +10,8 @@ Either signed zero maps to −∞ dB. Negative ratios, including −∞, give Na
 
 For [reduction from aligned audio](measurement.md#gain-reduction-from-audio), use `gain::reduction_db(input, output)` instead of forming a ratio first. The sign convention is reversed from a gain in dB: halving the magnitude gives about **+6.02 dB of reduction**. Within a factor of two the operation uses `ln_1p` of the magnitude difference divided by the smaller magnitude. Otherwise it subtracts the two dB levels. This preserves small relative changes and avoids overflowing or underflowing an intermediate ratio. See [numerical checks](validation.md#gain-reduction-from-audio).
 
+For a [constant-gain fit](measurement.md#constant-gain-fit), `gain::fit(input, output)` returns a signed linear multiplier and the RMS error across aligned frames. Unlike `reduction_db`, its sign describes polarity, not attenuation.
+
 ## Signal and coordinates
 
 `new(trim_db, points)` rejects non-increasing positions and requires the trim alone and the trim plus each offset to convert to finite, strictly positive amplitudes. There is no implicit mute, clipping, smoothing or saturation of output samples. An empty series applies trim alone. A single point applies everywhere. Otherwise hold the nearest endpoint outside the series.

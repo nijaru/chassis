@@ -1,9 +1,9 @@
-# Current task — measure gain and residual across an aligned capture
+# Current task — compare aligned renders without fitting gain
 
-[Milestone](roadmap.md#active-milestone--measure-gain-and-residual-across-an-aligned-capture) · [Probe alignment](design/measurement.md#probe-alignment)
+[Milestone](roadmap.md#active-milestone--compare-aligned-renders-without-fitting-gain) · [Constant-gain fit](design/measurement.md#constant-gain-fit)
 
-A normalized probe match discards level. [Sample-pair reduction](design/measurement.md#gain-reduction-from-audio) measures local magnitudes but loses polarity and is undefined for silent inputs. A caller testing a constant gain stage needs a window-level estimate and a check of how well it explains the output.
+A constant-gain fit can give zero residual for an inverted render. A caller testing whether two routes produce the same audio needs an unadjusted null comparison, including the location of a short discrepancy that RMS alone can hide.
 
-1. Fit one signed linear gain to aligned input and output slices by least squares through the origin. Measure the remaining RMS error directly rather than subtracting nearly equal energies. Define silence, invalid captures and representability limits.
-2. Test exact gain, inversion, zero crossings, noise orthogonal to the input, weak residuals and extreme scales. Check a delayed probe after alignment, independent numerical references and heap behavior.
-3. Run focused release and workspace checks. Document that the fit is a constant-gain model, not a time-varying detector trajectory or a frequency response.
+1. Measure peak absolute difference and RMS difference over aligned, equal-length samples without adjusting level, polarity or delay. Locate the first peak error. Define exact agreement, ties, empty input, invalid samples and overflow.
+2. Verify isolated and sustained errors, gain and polarity mismatches, mixed precision, extreme scales and no heap activity. Exercise a real pair of equivalent renders without weakening existing bitwise checks.
+3. Run focused release and workspace checks. Document frame origin, units and the difference between a numerical null, bitwise equality and a fitted residual.

@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — measure gain and residual across an aligned capture
+## Active milestone — compare aligned renders without fitting gain
 
-[Probe alignment](design/measurement.md#probe-alignment) reports similarity but discards level. [Per-sample reduction](design/measurement.md#gain-reduction-from-audio) cannot measure gain at a zero crossing. [Next task](next-runtime-slice.md): estimate one signed gain over a whole window and measure the residual after applying it.
+A [gain fit](design/measurement.md#constant-gain-fit) can explain away a level or polarity error. [Next task](next-runtime-slice.md): measure the unadjusted difference between aligned renders and locate its largest excursion.
+
+## Completed — measure gain and residual across an aligned capture
+
+[Constant-gain fitting](design/measurement.md#constant-gain-fit) estimates one signed multiplier and measures residual RMS directly. [Checks](design/validation.md#constant-gain-fit) cover delayed probes, weak orthogonal errors, silent frames and extreme scales.
 
 ## Completed — locate a probe in a delayed capture
 
