@@ -116,11 +116,30 @@ impl<S: Copy> DelayLine<S> {
     /// # Ok::<(), std::collections::TryReserveError>(())
     /// ```
     pub fn prime(&mut self, preceding: &[S]) {
-        let delay = self.delay();
-        let recent = &preceding[preceding.len().saturating_sub(delay)..];
-        let (padding, inputs) = self.history.split_at_mut(delay - recent.len());
+        self.prime_with_trailing_silence(preceding, 0);
+    }
+
+    /// Replace history as if `preceding` had been followed by `silent` silent
+    /// inputs. No output is emitted. Work is bounded by the prepared delay,
+    /// even when `silent` exceeds it, in which case the line is reset.
+    ///
+    /// ```
+    /// use chassis_dsp::delay::DelayLine;
+    /// let mut line = DelayLine::new(3)?;
+    /// line.prime_with_trailing_silence(&[1, 2, 3, 4], 1);
+    /// let mut tail = [0; 3];
+    /// line.process(&mut tail);
+    /// assert_eq!(tail, [3, 4, 0]);
+    /// # Ok::<(), std::collections::TryReserveError>(())
+    /// ```
+    pub fn prime_with_trailing_silence(&mut self, preceding: &[S], silent: usize) {
+        let keep = self.delay().saturating_sub(silent);
+        let recent = &preceding[preceding.len().saturating_sub(keep)..];
+        let (earlier, trailing) = self.history.split_at_mut(keep);
+        let (padding, inputs) = earlier.split_at_mut(keep - recent.len());
         padding.fill(self.silence);
         inputs.copy_from_slice(recent);
+        trailing.fill(self.silence);
         self.next = 0;
     }
 

@@ -22,6 +22,39 @@ fn convolve(input: &[f64], coefficients: &[f64]) -> Vec<f64> {
 }
 
 #[test]
+fn priming_inside_drain_matches_explicit_zero_inputs() {
+    let source = [0.7, -0.3, 1., -0.8, 0.125, -0.5];
+    for taps in [&[0.25][..], &[0.1, 0.2, 0.4, 0.2, 0.1]] {
+        let mut direct = Fir::new(taps).unwrap();
+        let mut split = ComplementaryFir::new(taps).unwrap();
+        let mut reference = split.clone();
+        let drain = split.drain_samples();
+        let guard = HeapProbe::start();
+        for len in 0..=source.len() {
+            for silent in (0..=drain + 1).chain([usize::MAX]) {
+                reference.reset();
+                for &x in &source[..len] {
+                    let _ = reference.process_sample(x);
+                }
+                for _ in 0..silent.min(drain + 1) {
+                    let _ = reference.process_sample(0.);
+                }
+                let _ = split.process_sample(8.);
+                let _ = direct.process_sample(-7.);
+                split.prime_with_trailing_silence(&source[..len], silent);
+                direct.prime_with_trailing_silence(&source[..len], silent);
+                for x in std::iter::repeat_n(0., drain).chain(source) {
+                    let expected = reference.process_sample(x).map(f64::to_bits);
+                    assert_eq!(split.process_sample(x).map(f64::to_bits), expected);
+                    assert_eq!(direct.process_sample(x).to_bits(), expected[0]);
+                }
+            }
+        }
+        guard.assert_empty();
+    }
+}
+
+#[test]
 fn primed_filters_resume_bitwise_through_the_last_drain_sample() {
     let source: Vec<_> = (0..173)
         .map(|i| f64::from(i * 71 % 113 - 56) / 57.)

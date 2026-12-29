@@ -7,6 +7,36 @@ use chassis_dsp::delay::DelayLine;
 use heap::HeapProbe;
 
 #[test]
+fn trailing_silence_matches_explicit_frames_even_beyond_drain() {
+    let source = [[1, -1], [2, -2], [3, -3], [4, -4]];
+    for d in [0, 1, 3, 7] {
+        let mut line = DelayLine::new(d).unwrap();
+        let mut reference = DelayLine::new(d).unwrap();
+        let guard = HeapProbe::start();
+        for len in 0..=source.len() {
+            for silent in (0..=d + 1).chain([usize::MAX]) {
+                reference.reset();
+                for &frame in &source[..len] {
+                    let _ = reference.process_sample(frame);
+                }
+                for _ in 0..silent.min(d + 1) {
+                    let _ = reference.process_sample([0; 2]);
+                }
+                line.process(&mut [[99; 2]; 9]);
+                line.prime_with_trailing_silence(&source[..len], silent);
+                for age in 1..=d {
+                    assert_eq!(line.tap(age), reference.tap(age));
+                }
+                for frame in source.into_iter().chain([[0; 2]; 7]) {
+                    assert_eq!(line.process_sample(frame), reference.process_sample(frame));
+                }
+            }
+        }
+        guard.assert_empty();
+    }
+}
+
+#[test]
 fn priming_replaces_wrapped_history_and_preserves_frame_order() {
     let source: Vec<_> = (1..=257).map(|i| [i, -i]).collect();
     for d in [0, 1, 4, 17] {

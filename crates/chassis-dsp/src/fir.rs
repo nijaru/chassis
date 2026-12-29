@@ -202,6 +202,13 @@ impl<'a> Fir<'a> {
         self.history.prime(preceding);
     }
 
+    /// Like [`prime`](Self::prime), with `silent` zero inputs after the slice.
+    /// Resume partway through a drain without scratch or discarded convolution.
+    /// At or beyond [`drain_samples`](Self::drain_samples), history is silent.
+    pub fn prime_with_trailing_silence(&mut self, preceding: &[f64], silent: usize) {
+        self.history.prime_with_trailing_silence(preceding, silent);
+    }
+
     /// Discard pending output without changing coefficients or reallocating.
     pub fn reset(&mut self) {
         self.history.reset();
@@ -315,6 +322,13 @@ impl<'a> ComplementaryFir<'a> {
     /// The sum still lags the input by [`delay`](Self::delay) samples.
     pub fn prime(&mut self, preceding: &[f64]) {
         self.filter.prime(preceding);
+    }
+
+    /// Like [`prime`](Self::prime), with `silent` zero inputs after the slice.
+    /// Resume partway through a drain without scratch or discarded convolution.
+    /// At or beyond [`drain_samples`](Self::drain_samples), history is silent.
+    pub fn prime_with_trailing_silence(&mut self, preceding: &[f64], silent: usize) {
+        self.filter.prime_with_trailing_silence(preceding, silent);
     }
 
     /// Clear both bands' shared history in place.
