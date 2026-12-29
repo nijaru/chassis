@@ -1,4 +1,4 @@
-//! Observed step crossings and analytical compressor time checks.
+//! Observed step crossings, settling and analytical compressor time checks.
 
 #[path = "../../test-support/heap.rs"]
 mod heap;
@@ -6,11 +6,45 @@ mod heap;
 use chassis_dsp::{
     dynamics::Compressor,
     response::{
+        Settling::{FromFrame, NotObserved},
         StepCrossing::{NotReached, Reached},
-        step_crossing,
+        settling, step_crossing,
     },
 };
 use heap::HeapProbe;
+
+#[test]
+fn settling_requires_an_uninterrupted_suffix_including_both_edges() {
+    let readings = [-5_f32, -4., -4.25, -3.5, -3., -4.5, -3.5, -4.];
+    let probe = HeapProbe::start();
+    assert_eq!(settling(&readings[..4], -4., 0.5, 3), Some(FromFrame(2)));
+    assert_eq!(settling(&readings[..5], -4., 0.5, 1), Some(NotObserved));
+    assert_eq!(settling(&readings, -4., 0.5, 2), Some(FromFrame(6)));
+    assert_eq!(settling(&readings, -4., 0.5, 4), Some(NotObserved));
+    assert_eq!(settling(&readings, -4., 0., 1), Some(FromFrame(8)));
+    assert_eq!(settling(&readings, -4., 1., 8), Some(FromFrame(1)));
+    assert_eq!(settling(&readings, -4., 1., usize::MAX), Some(NotObserved));
+    assert_eq!(settling::<f64>(&[], 0., 0., 1), Some(NotObserved));
+    probe.assert_empty();
+}
+
+#[test]
+fn settling_validates_the_entire_capture_even_when_too_short() {
+    let probe = HeapProbe::start();
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(settling(&[bad, 0., 0.], 0., 0., 2), None);
+        assert_eq!(settling(&[0., bad], 0., 0., 3), None);
+        assert_eq!(settling(&[0.], bad, 0., 1), None);
+        assert_eq!(settling(&[0.], 0., bad, 1), None);
+    }
+    assert_eq!(settling(&[0.], 0., -0.1, 1), None);
+    assert_eq!(settling(&[0.], 0., 0., 0), None);
+    assert_eq!(
+        settling(&[f64::MIN], f64::MAX, f64::MAX, 1),
+        Some(NotObserved)
+    );
+    probe.assert_empty();
+}
 
 #[test]
 fn first_crossing_counts_equality_or_overshoot_not_settling() {
@@ -86,6 +120,18 @@ fn observed_attack_and_release_match_first_analytical_boundary() {
                         let boundary = f64::from(u32::try_from(frames).unwrap());
                         assert!(boundary - 1. < elapsed && elapsed <= boundary);
                     }
+                    // Here the ideal trajectory is monotonic. Every sample
+                    // after the crossing must remain inside the residual band.
+                    let tolerance = 10. * (1. - fraction);
+                    let run = capture.len() - frames + 1;
+                    assert_eq!(
+                        settling(&capture, target, tolerance, run),
+                        Some(FromFrame(frames))
+                    );
+                    assert_eq!(
+                        settling(&capture, target, tolerance, run + 1),
+                        Some(NotObserved)
+                    );
                     assert_eq!(
                         step_crossing(&capture[..frames - 1], initial, target, fraction),
                         Some(NotReached)

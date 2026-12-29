@@ -71,6 +71,61 @@ pub fn step_crossing<T: Copy + Into<f64>>(
     Some(result)
 }
 
+/// Outcome of a valid settling measurement on a finite capture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settling {
+    /// First frame of the final qualifying run, counting from one.
+    FromFrame(usize),
+    /// Too few consecutive readings in the band at the end of the capture.
+    NotObserved,
+}
+
+/// Find when a dB trajectory entered the target band and stayed there
+/// through the end of the capture for at least `min_frames` readings.
+///
+/// As in [`step_crossing`], record one reading after each frame. A reading
+/// qualifies if its absolute difference from the target is at most
+/// `tolerance_db`. An excursion discards the entire preceding run. The
+/// result says nothing about frames beyond the capture.
+///
+/// Returns `None` for zero `min_frames`, negative tolerance or any non-finite
+/// input. An empty capture gives [`Settling::NotObserved`]. Uses one pass
+/// and constant space.
+///
+/// ```
+/// use chassis_dsp::response::{settling, Settling};
+/// let readings = [4., 5., 5.25, 6., 5.5, 5.];
+/// assert_eq!(settling(&readings, 5., 0.5, 2), Some(Settling::FromFrame(5)));
+/// assert_eq!(settling(&readings, 5., 0.5, 3), Some(Settling::NotObserved));
+/// ```
+#[must_use]
+pub fn settling<T: Copy + Into<f64>>(
+    readings_db: &[T],
+    target_db: f64,
+    tolerance_db: f64,
+    min_frames: usize,
+) -> Option<Settling> {
+    if !target_db.is_finite() || !tolerance_db.is_finite() || tolerance_db < 0.0 || min_frames == 0
+    {
+        return None;
+    }
+    let mut start = 0;
+    for (index, &reading) in readings_db.iter().enumerate() {
+        let value = reading.into();
+        if !value.is_finite() {
+            return None;
+        }
+        if (value - target_db).abs() > tolerance_db {
+            start = index + 1;
+        }
+    }
+    Some(if readings_db.len() - start >= min_frames {
+        Settling::FromFrame(start + 1)
+    } else {
+        Settling::NotObserved
+    })
+}
+
 /// Measure `(real, imaginary)` at one frequency in cycles per sample.
 ///
 /// Supply the output of a linear time-invariant system initially at rest,

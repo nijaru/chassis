@@ -2,7 +2,7 @@
 
 use chassis_dsp::{
     dynamics::{Compressor, CompressorError},
-    response::{StepCrossing, step_crossing},
+    response::{Settling, StepCrossing, settling, step_crossing},
 };
 
 const EDIT: usize = 241;
@@ -56,6 +56,15 @@ fn main() -> Result<(), CompressorError> {
     assert_eq!(
         step_crossing(&release, initial_db, target_db, 0.5),
         Some(StepCrossing::Reached(333))
+    );
+    // Only the final 50 frames are within 1.25 dB of the target.
+    assert_eq!(
+        settling(&release, target_db, 1.25, 50),
+        Some(Settling::FromFrame(431))
+    );
+    assert_eq!(
+        settling(&release, target_db, 1.25, 51),
+        Some(Settling::NotObserved)
     );
     let reduction_db = compressor.gain_reduction_db();
     let from_audio_db = -20.0 * (audio[720][0] / 0.01).log10();
