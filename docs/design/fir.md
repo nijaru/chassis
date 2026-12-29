@@ -30,6 +30,12 @@ Feed `drain_samples()` zeros after the last input to collect the remaining outpu
 
 The drain bound is not a latency declaration. Leading zeros delay the first possible output. A nonzero symmetric N-tap response has group delay (N − 1)/2 samples away from nulls; arbitrary coefficients can have frequency-dependent delay. Use [frequency response](measurement.md#frequency-response) and [group delay](measurement.md#group-delay) directly on the coefficient slice.
 
+## Priming a preview
+
+Both `Fir::prime` and `ComplementaryFir::prime` [replace input history](delay.md#priming) without changing coefficients. To resume at input index n, pass `&source[..n]` and process from `source[n]` onward. Only the last N − 1 inputs matter. Supply each channel’s own history. Missing older inputs count as zeros, so a short slice matches continuous processing only when the omitted context is unnecessary or silent. One tap ignores history.
+
+Priming does O(N) work without allocating or computing the N − 1 discarded convolutions of a full warm-up. It restores causal output at index n, not latency-compensated output. For example, with a 65-tap symmetric filter, output centered on source index 100 occurs at causal index 132. Prime with the 64 inputs at indices 68 through 131 and process input 132. Beyond the source, include zeros in both history and current input as needed. The full drain remains 64 samples. See [continuous-render comparisons](validation.md#finite-history-priming).
+
 ## Cost and limits
 
 Setup validates the taps and prepares a [delay line](delay.md) of N − 1 inputs, returning `FirError::Allocation` if reservation fails. Prepare, clone and destroy outside processing. Reset is linear in the history length. Processing takes N products per sample and compensated summation in tap order, with no heap traffic or FFT. The caller chooses N to fit the work budget. For a few widely spaced echoes, use individual [delay taps](delay.md#tap-order) rather than evaluating every intervening zero.

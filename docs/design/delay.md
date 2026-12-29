@@ -10,6 +10,12 @@ Before processing input `x[n]`, `tap(k)` reads `x[n − k]` for `1 ≤ k ≤ d`.
 
 The [stereo example](../../crates/chassis-runtime/examples/support/stereo.rs) prepares one line per channel. A pure delay uses block processing. For latency L and an extra echo distance E > 0, the line holds L + E samples. Read `tap(L)` before advancing, then add half the returned oldest sample. The caller chooses the mix and reports L frames of latency and L + E frames of tail. The delay line itself does not schedule a drain, compensate other paths or infer component timing. See [fixed stereo compensation](composition.md#fixed-stereo-compensation).
 
+## Priming
+
+Before processing source frame n, call `line.prime(&source[..n])` to replace all prior state. The slice ends just before the next input and runs oldest to newest. A line of length d reads only the last d entries, so passing just that suffix is equivalent. Shorter slices put silence before the supplied frames, never stale history. An empty slice resets the line; zero delay ignores the slice.
+
+The line writes d slots in chronological order and makes the first slot the next output. This takes O(d) work without allocation, traversal of the skipped prefix or generation of discarded output. Supply the values actually fed to the line: for a feedback loop, raw source samples alone may not contain those values. See [priming checks](validation.md#finite-history-priming).
+
 ## Storage and lifecycle
 
 Construction reserves space for `d` values and initializes them with `S::default()`, which must represent silence. Reservation failure returns `TryReserveError`. Zero delay needs no heap storage. Prepare, clone and destroy lines outside audio processing. Clones copy the cursor and history, then evolve independently.

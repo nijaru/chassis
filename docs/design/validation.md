@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Finite history priming
+
+At `2dbb9be` on macOS arm64 with Rust 1.98.0, [delay tests](../../crates/chassis-dsp/tests/delay.rs) replaced wrapped stereo history at delays 0, 1, 4 and 17. Tests checked every tap and output against source positions through two more wraps, including empty, short and overlong prefixes and reset.
+
+[FIR tests](../../crates/chassis-dsp/tests/fir.rs) resumed at all 174 boundaries of a 173-sample source after unrelated input. A four-tap asymmetric FIR on the reversed stream and both bands of separate 1-, 3- and 65-tap splits on the forward stream matched their continuous outputs bit for bit through drain. Thread-local probes saw no heap activity during measured priming and processing. The linear work bound follows from copying the retained suffix and filling only unused slots; no throughput measurement was made.
+
+Release delay, FIR, low-pass and response tests and corresponding doctests passed 41 checks per feature configuration. Workspace totals were 707 default and 747 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Complementary FIR bands
 
 At `904a9b0` on macOS arm64 with Rust 1.98.0, [split tests](../../crates/chassis-dsp/tests/fir.rs) checked 137 inputs plus drain with 5, 17, 65 and 129 taps at cutoff 0.125 cycles/sample. Seven block sizes from 1 to 512 included empty calls between blocks. Each band matched independent forward convolution within 2e-15 absolute error. Their sum matched the delayed input within 3e-16 on that signal.
