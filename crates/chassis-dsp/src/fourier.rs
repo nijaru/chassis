@@ -24,15 +24,27 @@ pub(crate) fn sin_cos(turns: f64) -> (f64, f64) {
 }
 
 // Neumaier summation: either the running sum or the new tap can dominate.
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Sum {
     total: f64,
     correction: f64,
 }
 
 impl Sum {
+    pub(crate) const fn new() -> Self {
+        Self {
+            total: 0.0,
+            correction: 0.0,
+        }
+    }
+
     pub(crate) fn value(&self) -> f64 {
         self.total + self.correction
+    }
+
+    pub(crate) fn scale(&mut self, factor: f64) {
+        self.total *= factor;
+        self.correction *= factor;
     }
 
     pub(crate) fn add(&mut self, term: f64) {

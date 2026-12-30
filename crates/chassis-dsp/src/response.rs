@@ -94,6 +94,166 @@ pub fn locate_probe<P: Copy + Into<f64>, C: Copy + Into<f64>>(
     best.filter(|hit| hit.correlation != 0.0)
 }
 
+/// Streaming signed correlation between aligned sample streams.
+///
+/// Accumulates the normalized dot product `sum(x y) / sqrt(sum(x^2) sum(y^2))`
+/// without removing the mean. Each stream is scaled by its own running peak,
+/// so finite samples across the full `f64` range do not overflow or underflow
+/// merely from squaring. Partial blocks in order give the same reading as one
+/// block over the concatenated pairs.
+///
+/// A rejected block (unequal lengths, a non-finite sample, or more than 2^53
+/// cumulative pairs) leaves the state unchanged; correct and retry it. The
+/// caller supplies corresponding slices and handles alignment and windowing.
+///
+/// ```
+/// use chassis_dsp::response::CorrelationMeter;
+/// let mut meter = CorrelationMeter::new();
+/// meter.observe(&[1., 2.], &[2., 4.]).unwrap();
+/// assert_eq!(meter.correlation(), Some(1.0));
+/// assert_eq!(meter.observe(&[1.], &[f64::NAN]), None);
+/// assert_eq!(meter.correlation(), Some(1.0));
+/// meter.reset();
+/// assert_eq!(meter.correlation(), None);
+/// ```
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CorrelationMeter {
+    scale_x: f64,
+    scale_y: f64,
+    dot: Sum,
+    energy_x: Sum,
+    energy_y: Sum,
+    count: usize,
+}
+
+impl CorrelationMeter {
+    /// Start an empty correlation.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            scale_x: 0.0,
+            scale_y: 0.0,
+            dot: Sum::new(),
+            energy_x: Sum::new(),
+            energy_y: Sum::new(),
+            count: 0,
+        }
+    }
+
+    /// Discard all accumulated pairs.
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    /// Include one aligned block. Empty pairs are a no-op.
+    ///
+    /// Returns `None` without changing any state on unequal lengths, a
+    /// non-finite sample, or a cumulative count above `usize::MAX` or 2^53.
+    pub fn observe<A: Copy + Into<f64>, B: Copy + Into<f64>>(
+        &mut self,
+        x: &[A],
+        y: &[B],
+    ) -> Option<()> {
+        if x.len() != y.len() {
+            return None;
+        }
+        let count = self.count.checked_add(x.len())?;
+        if count as u64 > 1 << 53 {
+            return None;
+        }
+        for (&a, &b) in x.iter().zip(y) {
+            if !a.into().is_finite() || !b.into().is_finite() {
+                return None;
+            }
+        }
+        let mut next = *self;
+        for (&a, &b) in x.iter().zip(y) {
+            let x = a.into();
+            let y = b.into();
+            if x != 0.0 {
+                next.raise_scale(true, x.abs());
+            }
+            if y != 0.0 {
+                next.raise_scale(false, y.abs());
+            }
+            let xn = if next.scale_x == 0.0 {
+                0.0
+            } else {
+                x / next.scale_x
+            };
+            let yn = if next.scale_y == 0.0 {
+                0.0
+            } else {
+                y / next.scale_y
+            };
+            next.dot.add(xn * yn);
+            next.energy_x.add(xn * xn);
+            next.energy_y.add(yn * yn);
+        }
+        next.count = count;
+        *self = next;
+        Some(())
+    }
+
+    fn raise_scale(&mut self, is_x: bool, magnitude: f64) {
+        let scale = if is_x {
+            &mut self.scale_x
+        } else {
+            &mut self.scale_y
+        };
+        if *scale == 0.0 {
+            *scale = magnitude;
+            return;
+        }
+        if magnitude > *scale {
+            let ratio = *scale / magnitude;
+            // A dot term carries one power of each stream's ratio;
+            // each energy carries two powers of its own.
+            self.dot.scale(ratio);
+            if is_x {
+                self.energy_x.scale(ratio * ratio);
+            } else {
+                self.energy_y.scale(ratio * ratio);
+            }
+            *scale = magnitude;
+        }
+    }
+
+    /// Current signed correlation in `[-1, 1]`, or `None` when undefined.
+    ///
+    /// Returns `Some(0.0)` for orthogonal nonsilent streams. Returns `None`
+    /// for no pairs or a silent stream, where no direction is defined.
+    #[must_use]
+    pub fn correlation(&self) -> Option<f64> {
+        if self.count == 0 || self.scale_x == 0.0 || self.scale_y == 0.0 {
+            return None;
+        }
+        let denominator = (self.energy_x.value() * self.energy_y.value()).sqrt();
+        let value = self.dot.value() / denominator;
+        value.is_finite().then_some(value.clamp(-1.0, 1.0))
+    }
+}
+
+/// Signed zero-lag correlation of aligned slices.
+///
+/// Equivalent to feeding both slices once to a fresh [`CorrelationMeter`].
+/// Returns `None` for unequal lengths, non-finite samples, no pairs or a
+/// silent stream. Orthogonal nonsilent streams give `Some(0.0)`. Uses one
+/// pass and constant storage.
+///
+/// ```
+/// use chassis_dsp::response::correlation;
+/// assert_eq!(correlation(&[1., 2.], &[2., 4.]), Some(1.0));
+/// assert_eq!(correlation(&[1., 0.], &[0., 1.]), Some(0.0));
+/// assert_eq!(correlation(&[0., 0.], &[1., 2.]), None);
+/// ```
+#[must_use]
+pub fn correlation<X: Copy + Into<f64>, Y: Copy + Into<f64>>(x: &[X], y: &[Y]) -> Option<f64> {
+    let mut meter = CorrelationMeter::new();
+    meter.observe(x, y)?;
+    meter.correlation()
+}
+
 /// Outcome of a valid step measurement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepCrossing {
