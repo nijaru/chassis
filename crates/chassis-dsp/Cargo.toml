@@ -36,6 +36,10 @@ name = "true_peak"
 harness = false
 
 [[bench]]
+name = "fir"
+harness = false
+
+[[bench]]
 name = "eq"
 harness = false
 

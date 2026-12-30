@@ -41,7 +41,7 @@ fn check_history(shadow: &mut Compressor, actual: &Compressor, dry: &[Frame]) {
     );
 }
 
-fn check(window: &Stream, output: &[Frame]) {
+fn check(window: &Stream, _: &Compressor, output: &[Frame]) {
     for (i, (&actual, &expected)) in output.iter().zip(&window.reference).enumerate() {
         assert!(actual.into_iter().all(f64::is_finite));
         assert_eq!(

@@ -30,7 +30,7 @@ impl Window<PeakingEq, f64> {
         }
     }
 
-    fn check(&self, output: &[f64]) {
+    fn check(&self, _: &PeakingEq, output: &[f64]) {
         for (i, (actual, expected)) in output.iter().zip(&self.reference).enumerate() {
             assert_eq!(
                 actual.to_bits(),

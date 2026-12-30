@@ -24,7 +24,7 @@ impl<P: Clone, F: Copy> Case<'_, P, F> {
         &mut self,
         work: &mut [F],
         process: impl Fn(&mut P, &mut [F]),
-        check: fn(&Window<P, F>, &[F]),
+        check: fn(&Window<P, F>, &P, &[F]),
     ) {
         work.copy_from_slice(&self.window.dry);
         let mut filter = black_box(self.window.start.clone());
@@ -33,8 +33,7 @@ impl<P: Clone, F: Copy> Case<'_, P, F> {
             process(&mut filter, black_box(block));
         }
         let elapsed = start.elapsed();
-        black_box(filter);
-        check(self.window, work);
+        check(self.window, black_box(&filter), work);
         self.batches.push(elapsed.as_nanos());
 
         // A separate pass keeps per-call clock reads out of the throughput measurement.
@@ -45,15 +44,14 @@ impl<P: Clone, F: Copy> Case<'_, P, F> {
             process(&mut filter, black_box(block));
             self.calls.push(start.elapsed().as_nanos());
         }
-        black_box(filter);
-        check(self.window, work);
+        check(self.window, black_box(&filter), work);
     }
 }
 
 pub fn measure<P: Clone, F: Copy>(
     windows: &[Window<P, F>],
     process: impl Fn(&mut P, &mut [F]) + Copy,
-    check: fn(&Window<P, F>, &[F]),
+    check: fn(&Window<P, F>, &P, &[F]),
     probe: impl Fn(&mut P, &P, &[F]),
 ) {
     let verify = std::env::args().any(|arg| arg == "--verify-only");
@@ -80,7 +78,7 @@ pub fn measure<P: Clone, F: Copy>(
                 process(&mut processor, part);
                 probe(&mut shadow, &processor, dry);
             }
-            check(window, &work);
+            check(window, &processor, &work);
             cases.push(case);
         }
     }
