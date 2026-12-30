@@ -144,6 +144,8 @@ pub struct Fir<'a> {
     history: DelayLine<f64>,
 }
 
+const GROUP: usize = 4;
+
 impl<'a> Fir<'a> {
     /// Borrow a slice or take ownership of a `Vec<f64>` without copying it.
     /// For N coefficients, reserve N − 1 samples of input history.
@@ -217,21 +219,41 @@ impl<'a> Fir<'a> {
     /// Advance the filter by one input and return the corresponding output.
     #[must_use]
     pub fn process_sample(&mut self, input: f64) -> f64 {
-        let mut sum = Sum::default();
-        sum.add(self.coefficients[0] * input);
+        self.process_group([input])[0]
+    }
+
+    // At tap k, lane i needs input n + i - k. Shift in one older
+    // sample per tap, preserving the scalar summation order in every lane.
+    fn process_group<const N: usize>(&mut self, inputs: [f64; N]) -> [f64; N] {
+        let mut sums = inputs.map(|x| {
+            let mut sum = Sum::default();
+            sum.add(self.coefficients[0] * x);
+            sum
+        });
+        let mut window = inputs;
         for (&tap, sample) in self.coefficients[1..]
             .iter()
             .zip(self.history.newest_first())
         {
-            sum.add(tap * sample);
+            window.rotate_right(1);
+            window[0] = sample;
+            for (sum, x) in sums.iter_mut().zip(window) {
+                sum.add(tap * x);
+            }
         }
-        let _ = self.history.process_sample(input);
-        sum.value()
+        for x in inputs {
+            let _ = self.history.process_sample(x);
+        }
+        sums.map(|sum| sum.value())
     }
 
     /// Filter a block in place. Empty blocks leave the history untouched.
     pub fn process(&mut self, samples: &mut [f64]) {
-        for sample in samples {
+        let (groups, tail) = samples.as_chunks_mut::<GROUP>();
+        for group in groups {
+            *group = self.process_group(*group);
+        }
+        for sample in tail {
             *sample = self.process_sample(*sample);
         }
     }
@@ -357,8 +379,25 @@ impl<'a> ComplementaryFir<'a> {
                 high: high.len(),
             });
         }
-        for (l, h) in low.iter_mut().zip(high) {
-            [*l, *h] = self.process_sample(*l);
+        // Without a full group, avoid the extra passes over the high band.
+        if low.len() < GROUP {
+            for (l, h) in low.iter_mut().zip(high) {
+                [*l, *h] = self.process_sample(*l);
+            }
+            return Ok(());
+        }
+        // Stage the aligned input before filtering overwrites the block.
+        let delay = self.delay();
+        let (past, current) = high.split_at_mut(delay.min(high.len()));
+        // The prefix needs ages delay through delay - past.len() + 1.
+        let history = self.filter.history.newest_first().skip(delay - past.len());
+        for (sample, x) in past.iter_mut().rev().zip(history) {
+            *sample = x;
+        }
+        current.copy_from_slice(&low[..current.len()]);
+        self.filter.process(low);
+        for (h, l) in high.iter_mut().zip(low) {
+            *h -= *l;
         }
         Ok(())
     }

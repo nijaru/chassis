@@ -304,6 +304,73 @@ fn shared_coefficients_keep_independent_histories_and_clone_state() {
 }
 
 #[test]
+fn block_processing_preserves_scalar_bits_across_wrap_and_cancellation() {
+    let mut designed = [0.; 65];
+    blackman_low_pass(0.137, &mut designed).unwrap();
+    let source: Vec<_> = (0..139)
+        .map(|i| match i % 17 {
+            0 => -0.,
+            1..=5 => 1.,
+            _ => f64::from(i * 37 % 101 - 50) / 51.,
+        })
+        .collect();
+    for taps in [
+        &[0.375][..],
+        &[0.5, -0.7],
+        &[0.3, 0.4, 0.3],
+        &[1e20, 1., -1e20],
+        &[1e20, 1., -2e20, 1., 1e20],
+        &[0.3, -0.2, 0.1, 0.7],
+        &designed,
+    ] {
+        let mut direct = Fir::new(taps).unwrap();
+        let mut split = taps
+            .iter()
+            .eq(taps.iter().rev())
+            .then(|| ComplementaryFir::new(taps).unwrap());
+        let mut input = source.clone();
+        input.resize(source.len() + direct.drain_samples(), 0.);
+        for prefix in [0, 3, 113] {
+            let mut scalar = Fir::new(taps).unwrap();
+            scalar.prime(&source[..prefix]);
+            let expected: Vec<_> = input
+                .iter()
+                .map(|&x| scalar.process_sample(x).to_bits())
+                .collect();
+            let bands = split.as_ref().map(|filter| {
+                let mut scalar = filter.clone();
+                scalar.prime(&source[..prefix]);
+                input
+                    .iter()
+                    .map(|&x| scalar.process_sample(x).map(f64::to_bits))
+                    .collect::<Vec<_>>()
+            });
+            for size in [1, 2, 3, 4, 5, 7, 8, 13, 32, 63, 128, 512] {
+                let mut low = input.clone();
+                let mut high = vec![f64::NAN; low.len()];
+                let guard = HeapProbe::start();
+                direct.prime(&source[..prefix]);
+                for block in low.chunks_mut(size) {
+                    direct.process(block);
+                }
+                assert!(low.iter().map(|x| x.to_bits()).eq(expected.iter().copied()));
+                if let (Some(filter), Some(reference)) = (&mut split, &bands) {
+                    low.copy_from_slice(&input);
+                    filter.prime(&source[..prefix]);
+                    for (l, h) in low.chunks_mut(size).zip(high.chunks_mut(size)) {
+                        filter.process(l, h).unwrap();
+                    }
+                    for (i, &pair) in reference.iter().enumerate() {
+                        assert_eq!([low[i], high[i]].map(f64::to_bits), pair);
+                    }
+                }
+                guard.assert_empty();
+            }
+        }
+    }
+}
+
+#[test]
 fn compensation_recovers_a_small_term_between_opposite_products() {
     let mut filter = Fir::new(&[1e20, 1., -1e20]).unwrap();
     filter.process(&mut [1., 1.]);
