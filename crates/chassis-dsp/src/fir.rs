@@ -86,7 +86,7 @@ pub fn blackman_low_pass(cutoff: f64, taps: &mut [f64]) -> Result<usize, DesignE
     Ok(center)
 }
 
-/// Failure to prepare a [`Fir`] or [`ComplementaryFir`].
+/// Failure to analyze or prepare a [`Fir`] or [`ComplementaryFir`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FirError {
     /// A filter needs at least the current-sample coefficient.
@@ -97,6 +97,8 @@ pub enum FirError {
     EvenLength,
     /// A complementary split requires equal coefficients on either side of center.
     Asymmetric,
+    /// The computed sample peak gain was not finite.
+    GainOverflow,
     /// The input history could not be reserved.
     Allocation,
 }
@@ -108,12 +110,97 @@ impl fmt::Display for FirError {
             Self::NonFinite => "FIR coefficients must be finite",
             Self::EvenLength => "expected an odd tap count for a complementary split",
             Self::Asymmetric => "expected symmetric taps for a complementary split",
+            Self::GainOverflow => "FIR sample peak gain overflowed",
             Self::Allocation => "could not reserve FIR history",
         })
     }
 }
 
 impl core::error::Error for FirError {}
+
+fn validate(taps: &[f64]) -> Result<(), FirError> {
+    if taps.is_empty() {
+        return Err(FirError::Empty);
+    }
+    if !taps.iter().all(|v| v.is_finite()) {
+        return Err(FirError::NonFinite);
+    }
+    Ok(())
+}
+
+fn split_center(taps: &[f64]) -> Result<usize, FirError> {
+    validate(taps)?;
+    if taps.len().is_multiple_of(2) {
+        return Err(FirError::EvenLength);
+    }
+    let center = taps.len() / 2;
+    if !taps[..center].iter().eq(taps[center + 1..].iter().rev()) {
+        return Err(FirError::Asymmetric);
+    }
+    Ok(center)
+}
+
+fn magnitude_sum(terms: impl Iterator<Item = f64>) -> Result<f64, FirError> {
+    let mut sum = Sum::default();
+    for term in terms {
+        sum.add(term.abs());
+    }
+    let gain = sum.value();
+    if gain.is_finite() {
+        Ok(gain)
+    } else {
+        Err(FirError::GainOverflow)
+    }
+}
+
+/// Worst-case linear output sample magnitude for inputs bounded by one.
+///
+/// In exact arithmetic this is the sum of absolute tap values: choose each
+/// input's sign to match its tap at one output instant. This is not sinusoidal
+/// gain or an intersample peak. The compensated f64 result is an estimate,
+/// not an upward-rounded safety margin. Takes linear work and no allocation.
+///
+/// # Errors
+/// Rejects empty or non-finite taps and a non-finite computed sum.
+///
+/// ```
+/// use chassis_dsp::fir::sample_peak_gain;
+/// // Zero DC gain, but a transition from -1 to +1 produces +2.
+/// assert_eq!(sample_peak_gain(&[1., -1.])?, 2.);
+/// # Ok::<(), chassis_dsp::fir::FirError>(())
+/// ```
+pub fn sample_peak_gain(taps: &[f64]) -> Result<f64, FirError> {
+    validate(taps)?;
+    magnitude_sum(taps.iter().copied())
+}
+
+/// Return separate `[low, high]` [sample peak gains](sample_peak_gain) for
+/// a [`ComplementaryFir`]. Each maximum may require a different input.
+/// Only the center tap changes magnitude in the complement. Takes linear
+/// work without storing a second response or allocating filter history.
+///
+/// # Errors
+/// Rejects empty, non-finite, even-length or asymmetric taps and non-finite
+/// computed gains.
+///
+/// ```
+/// use chassis_dsp::fir::complementary_sample_peak_gains;
+/// let gains = complementary_sample_peak_gains(&[0.25, 0.375, 0.25])?;
+/// assert_eq!(gains, [0.875, 1.125]);
+/// # Ok::<(), chassis_dsp::fir::FirError>(())
+/// ```
+pub fn complementary_sample_peak_gains(taps: &[f64]) -> Result<[f64; 2], FirError> {
+    let center = split_center(taps)?;
+    let low = magnitude_sum(taps.iter().copied())?;
+    // Form the center directly: subtracting its magnitude from the rounded
+    // low gain would lose small side taps near an identity response.
+    let high = magnitude_sum(
+        taps.iter()
+            .enumerate()
+            .map(|(i, &tap)| if i == center { 1. - tap } else { -tap }),
+    )?;
+    Ok([low, high])
+}
 
 /// One channel of causal finite impulse response filtering.
 ///
@@ -153,20 +240,12 @@ impl<'a> Fir<'a> {
     /// # Errors
     /// Rejects empty or non-finite coefficients and history allocation failure.
     pub fn new(coefficients: impl Into<Cow<'a, [f64]>>) -> Result<Self, FirError> {
-        Self::prepare(coefficients.into(), |_| Ok(()))
+        let coefficients = coefficients.into();
+        validate(&coefficients)?;
+        Self::from_validated(coefficients)
     }
 
-    fn prepare(
-        coefficients: Cow<'a, [f64]>,
-        validate: impl FnOnce(&[f64]) -> Result<(), FirError>,
-    ) -> Result<Self, FirError> {
-        if coefficients.is_empty() {
-            return Err(FirError::Empty);
-        }
-        if !coefficients.iter().all(|v| v.is_finite()) {
-            return Err(FirError::NonFinite);
-        }
-        validate(&coefficients)?;
+    fn from_validated(coefficients: Cow<'a, [f64]>) -> Result<Self, FirError> {
         let history = DelayLine::new(coefficients.len() - 1).map_err(|_| FirError::Allocation)?;
         Ok(Self {
             coefficients,
@@ -314,16 +393,9 @@ impl<'a> ComplementaryFir<'a> {
     /// In addition to [`Fir::new`] errors, rejects even lengths and coefficients
     /// that are not exactly symmetric. A single tap gives zero delay.
     pub fn new(coefficients: impl Into<Cow<'a, [f64]>>) -> Result<Self, FirError> {
-        let filter = Fir::prepare(coefficients.into(), |taps| {
-            if taps.len().is_multiple_of(2) {
-                return Err(FirError::EvenLength);
-            }
-            let center = taps.len() / 2;
-            if !taps[..center].iter().eq(taps[center + 1..].iter().rev()) {
-                return Err(FirError::Asymmetric);
-            }
-            Ok(())
-        })?;
+        let coefficients = coefficients.into();
+        split_center(&coefficients)?;
+        let filter = Fir::from_validated(coefficients)?;
         Ok(Self { filter })
     }
 
