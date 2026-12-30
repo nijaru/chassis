@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — measure correlation between aligned streams
+## Active milestone — search correlation over a bounded integer lag
 
-[Separate peak gains](design/fir.md#sample-peak-gain) describe worst cases, not how two rendered streams reinforce or cancel on actual audio. [Probe alignment](design/measurement.md#probe-alignment) searches offsets and rejects zero correlation. [Next task](next-runtime-slice.md): measure signed zero-lag correlation across aligned blocks, distinguishing orthogonal signals from silence without retaining the recording.
+[Zero-lag correlation](design/measurement.md#zero-lag-correlation) assumes the caller already aligned the streams. [Probe alignment](design/measurement.md#probe-alignment) searches every offset against a known probe. [Next task](next-runtime-slice.md): find the best integer lag between two longer streams within a caller-bounded range, reporting the runner-up so a weak or ambiguous peak is visible.
+
+## Completed — measure correlation between aligned streams
+
+[Zero-lag correlation](design/measurement.md#zero-lag-correlation) distinguishes reinforcement, inversion and orthogonality without mean removal. [Checks](design/validation.md#zero-lag-correlation) cover extreme levels, partition invariance and rejected blocks.
 
 ## Completed — combine fixed band gains into one response
 

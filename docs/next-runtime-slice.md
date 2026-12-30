@@ -1,9 +1,9 @@
-# Current task — measure correlation between aligned streams
+# Current task — search correlation over a bounded integer lag
 
-[Milestone](roadmap.md#active-milestone--measure-correlation-between-aligned-streams) · [Probe alignment](design/measurement.md#probe-alignment) · [Blockwise comparison](design/measurement.md#blockwise-comparison)
+[Milestone](roadmap.md#active-milestone--search-correlation-over-a-bounded-integer-lag) · [Zero-lag correlation](design/measurement.md#zero-lag-correlation) · [Probe alignment](design/measurement.md#probe-alignment)
 
-A caller combining two rendered paths or checking stereo polarity needs to distinguish reinforcement, cancellation and orthogonality over a common interval. Separate RMS values omit the cross term. A probe search is unnecessary once the streams are aligned.
+A caller comparing two rendered paths often knows the lag is small but not its exact value. Realigning by hand discards the evidence that the alignment is right. A full probe search answers a different question and gives up on silent windows.
 
-1. Measure the signed normalized dot product without mean subtraction on aligned slices and across consecutive blocks. Use bounded state without heap allocation. Specify empty and silent inputs, unequal lengths, invalid samples, reset, retry and numerical range. Keep alignment and window choice with the caller.
-2. Compare with independent references for identical, inverted, orthogonal and partially correlated inputs, including unequal channel levels and extreme scales. Verify partitions, heap behavior and the relation to measured sum and difference energy. Preserve probe-search semantics.
-3. Run focused release and workspace checks. Document why zero correlation differs from an undefined reading and why correlation alone does not predict peak headroom or mono level.
+1. For a caller-supplied inclusive lag range, compute zero-lag correlation over each lag's overlap using the existing meter semantics. Define positive lag precisely, require a minimum overlap, and reject non-finite samples without partial results. Use constant storage and linear work per lag; keep window choice with the caller.
+2. Return the strongest lag with its correlation and the best magnitude at any other lag, mirroring the probe runner-up. Check identical, inverted, orthogonal, partially correlated, short-overlap and extreme-scale inputs. Verify that a zero correlation at the best lag is still reported, unlike the probe search.
+3. Run focused release and workspace checks. Document why this differs from probe alignment and what a small runner-up gap does and does not imply about timing.

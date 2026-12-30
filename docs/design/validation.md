@@ -412,6 +412,12 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Zero-lag correlation
+
+At `c17bf58` on macOS arm64 with Rust 1.98.0, [correlation tests](../../crates/chassis-dsp/tests/correlation.rs) matched scaled, inverted and orthogonal references exactly. DC was preserved (no mean removal), and streams 500 orders of magnitude apart in level, including `f64::MAX` and the smallest subnormal, still measured direction exactly. Block partitions of 211 pairs at sizes 1, 2, 3, 7, 64 and 211 matched the one-shot result bit for bit, including a late peak that rescaled earlier sums. Empty, silent, unequal and non-finite blocks returned `None` without changing state; a corrected retry then accumulated. Sum and difference energies satisfied `E(x+y) + E(x-y) = 2(E_x + E_y)` and the cross-term identity to 1e-14. Thread-local probes saw no heap traffic on measured paths.
+
+Focused release correlation, response, FIR, mix, headroom, delay, low-pass, preview and corresponding doctests passed 57 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 732 default and 772 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Adjacent FIR outputs
 
 Compared `d0d9bed` (scalar) with `caae6db` (four adjacent outputs) using the [same benchmark and environment](#direct-fir-processing-cost). Build each revision with `cargo +1.98.0 bench --locked -p chassis-dsp --bench fir -- --verify-only` and retain each resulting bench executable separately. Run six pairs without arguments, alternating which executable runs first. Each cell below reports ns per mono input frame at 128-frame blocks: median of the six batch medians (range of those medians).

@@ -14,6 +14,12 @@ Compare `correlation.abs()` with `runner_up_magnitude`, the best magnitude at an
 
 An empty or silent probe, a shorter recording, any non-finite sample, or no nonzero correlation returns `None`. Silent windows are skipped. For P probe frames and N ≥ P capture frames, the offline search costs O(P × (N − P + 1)) work and constant storage without an FFT. See [alignment checks](validation.md#probe-alignment).
 
+## Zero-lag correlation
+
+Call [`response::correlation(&x, &y)`](../../crates/chassis-dsp/src/response.rs) for aligned, equal-length slices, or feed consecutive blocks to a [`CorrelationMeter`](../../crates/chassis-dsp/src/response.rs). Both compute the signed normalized dot product `sum(x y) / sqrt(sum(x^2) sum(y^2))` with no mean removal. Identical direction gives 1, inversion −1, and orthogonal nonsilent streams give `Some(0.0)`. A zero reading is defined; `None` means empty input, unequal lengths, a non-finite sample or a silent stream, where no direction is defined. This differs from [probe alignment](#probe-alignment), which searches offsets and reports no nonzero match.
+
+Each stream is scaled by its own running peak during accumulation, so finite samples across the full `f64` range do not overflow merely from squaring. Rejected blocks leave the meter unchanged; correct and retry them. Constant storage, linear work, no allocation. Correlation alone does not predict sample peak or mono level: the sum stream's energy also depends on each stream's own energy, and the [sample peak](fir.md#sample-peak-gain) is a worst case over inputs, not over this recording. See [correlation checks](validation.md#zero-lag-correlation).
+
 ## Render difference
 
 Use [`meter::difference(&reference, &render)`](../../crates/chassis-dsp/src/meter.rs) for a null test without adjusting gain, polarity or delay. Supply aligned slices of equal length. Samples widen to f64 before subtraction. Unequal lengths, non-finite samples, a difference that overflows or more than 2⁵³ samples return `None`.
