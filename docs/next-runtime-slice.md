@@ -1,9 +1,9 @@
-# Current task — measure direct FIR processing costs
+# Current task — test independent FIR accumulators
 
-[Milestone](roadmap.md#active-milestone--measure-direct-fir-processing-costs) · [Direct filtering](design/fir.md#cost-and-limits) · [Low-pass response](design/validation.md#blackman-low-pass)
+[Milestone](roadmap.md#active-milestone--test-independent-fir-accumulators) · [Cost baseline](design/validation.md#direct-fir-processing-cost) · [Filter contract](design/fir.md#order-and-history)
 
-Longer filters can narrow the transition but increase work per frame. Measure the prepared streaming path used by the standalone split before proposing optimizations.
+The 129-tap split measured about 115 ns per frame at 128-frame blocks on the baseline machine. Direct filtering and splitting share the same tap loop. Each output depends on its own previous partial sum, not the previous output.
 
-1. Add a reproducible chassis-dsp benchmark for direct filtering and complementary splitting at 33, 65 and 129 taps with representative block sizes. Keep setup, design and input generation out of the timed region. Consume both outputs and preserve history across blocks.
-2. Provide a verification-only run that checks results against an independent reference. Account for any input copies or other work included in timings. Keep correctness and heap probes separate from timing.
-3. Run repeated release-profile measurements and workspace checks. Report environment, variation and cost per frame, without inferring hard realtime deadlines. Use the evidence to decide whether a specific optimization warrants investigation.
+1. Compare a bounded prototype computing adjacent outputs together with the current kernel. Keep the same compensated operation order per output, preserve original inputs during in-place writes and account for history advancement. Avoid new dependencies and public API changes.
+2. Require bitwise agreement with sequential sample processing for both paths across wrapped and primed history, short and odd blocks, asymmetric direct filters, cancellation and drain. Check prepared heap behavior separately.
+3. Interleave repeated baseline and candidate measurements across the existing FIR matrix. Keep a production change only for a repeatable benefit beyond variation without material regressions or extra caller storage. Record negative results too. Run the affected workspace checks and retain CI correctness checks without timing thresholds.

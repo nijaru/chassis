@@ -396,6 +396,40 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Direct FIR processing cost
+
+At `b7b3dea`, Apple M3 Max, macOS 26.7.5 arm64, AC power, no core pinning, Rust 1.98.0, default features and Cargo bench profile:
+
+```sh
+cargo +1.98.0 bench --locked -p chassis-dsp --bench fir -- --verify-only
+for run in 1 2 3 4 5; do cargo +1.98.0 bench --locked -p chassis-dsp --bench fir; done
+```
+
+The [benchmark](../../crates/chassis-dsp/benches/fir.rs) processes 65,536 mono f64 frames of deterministic noise through a Blackman low-pass at 0.125 cycles/sample. Each pass starts primed with the suffix of the same period and advances continuously across blocks. The reference scatters weighted inputs forward and wraps the tail to the start. Both the low output and the high output (delayed input minus reference) must agree within 3e-15 absolute error per frame.
+
+The [harness](../../crates/chassis-dsp/benches/support/mod.rs) copies dry input, clones prepared state and initializes output storage before timing. Batch times include block iteration, dispatch, in-place processing and, for splits, high-band slicing, writes and cursor advancement. Checks consume all outputs after timing. A separate per-call pass does not contribute to batch times. Neither pass measures seeking, preview setup or heap activity.
+
+Each run takes the median of nine batches per case, reversing case order each round. Values are ns per input frame: median of five run medians (minimum–maximum of those medians), not individual call latencies.
+
+| Taps | Block | Direct | Split |
+| ---: | ---: | ---: | ---: |
+| 33 | 32 | 27.60 (27.47–28.19) | 28.14 (27.49–28.16) |
+| 33 | 128 | 27.71 (27.45–28.40) | 28.08 (27.54–28.39) |
+| 33 | 512 | 27.87 (27.43–28.13) | 27.58 (27.33–27.85) |
+| 33 | 2048 | 27.68 (27.51–28.28) | 27.94 (27.40–28.60) |
+| 65 | 32 | 57.58 (56.17–58.31) | 57.96 (56.68–58.40) |
+| 65 | 128 | 57.73 (57.23–58.49) | 58.06 (57.13–58.43) |
+| 65 | 512 | 57.52 (57.31–58.64) | 57.55 (56.92–58.55) |
+| 65 | 2048 | 57.41 (56.49–58.49) | 57.26 (57.05–58.16) |
+| 129 | 32 | 115.22 (114.24–116.03) | 114.39 (113.75–115.75) |
+| 129 | 128 | 114.63 (113.37–115.35) | 114.97 (114.58–116.68) |
+| 129 | 512 | 114.11 (113.89–116.14) | 114.88 (114.02–116.01) |
+| 129 | 2048 | 114.44 (114.27–116.01) | 115.37 (114.58–116.12) |
+
+At 128 frames, increasing the split from 65 to 129 taps cost 1.98× as much per frame. Direct and split ranges overlap at every matched setting. No consistent block-size advantage or separate split bottleneck emerged. These steady-state timings do not establish callback deadlines. Investigate the shared convolution before changing band output handling. Independent adjacent outputs could overlap work without reordering the compensated sum within each frame; the measurements do not establish a speedup.
+
+All 24 FIR cases passed verification with default and all features. The CI verification command also passed for EQ, compressor, meter, true peak and stereo layout. Separate release delay, FIR and preview tests passed 20 checks including heap probes. Workspace totals were 713 default and 753 all features. Formatting and warning-denied all-target all-feature Clippy passed on Rust 1.98.0 and 1.101.0, as did cargo-deny and cargo-machete. Arbitre passed; ShellCheck was unavailable.
+
 ### Priming with trailing silence
 
 At `835d1f8` on macOS arm64 with Rust 1.98.0, [packed delay tests](../../crates/chassis-dsp/tests/delay.rs) and [FIR tests](../../crates/chassis-dsp/tests/fir.rs) compared priming against explicit silent frames from zero through one beyond the drain bound. For `usize::MAX`, the reference stopped one frame beyond full drain. Tests replaced unrelated state at delays 0, 1, 3 and 7 and with 1- and 5-tap filters. Taps and subsequent frames matched; direct and complementary filter outputs agreed bitwise. Thread-local probes observed no heap activity during measured priming and processing.

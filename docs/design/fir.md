@@ -46,6 +46,6 @@ The prepared split and two outputs of length b − a suffice. No separate histor
 
 ## Cost and limits
 
-Setup validates the taps and prepares a [delay line](delay.md) of N − 1 inputs, returning `FirError::Allocation` if reservation fails. Prepare, clone and destroy outside processing. Reset is linear in the history length. Processing takes N products per sample and compensated summation in tap order, with no heap traffic or FFT. The caller chooses N to fit the work budget. For a few widely spaced echoes, use individual [delay taps](delay.md#tap-order) rather than evaluating every intervening zero.
+Setup validates the taps and prepares a [delay line](delay.md) of N − 1 inputs, returning `FirError::Allocation` if reservation fails. Prepare, clone and destroy outside processing. Reset is linear in the history length. Processing takes N products per sample and compensated summation in tap order, with no heap traffic or FFT. The caller chooses N to fit the work budget. See [measured costs](validation.md#direct-fir-processing-cost) for 33, 65 and 129 taps. For a few widely spaced echoes, use individual [delay taps](delay.md#tap-order) rather than evaluating every intervening zero.
 
 There is no coefficient normalization, clipping or input repair. Supply finite audio with headroom for products and partial sums. Compensation reduces summation error but cannot restore underflowed products or prevent overflow. See [convolution and response checks](validation.md#direct-fir-filtering).
