@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — test independent FIR accumulators
+## Active milestone — quantify FIR sample headroom
 
-[Direct and complementary filtering](design/validation.md#direct-fir-processing-cost) cost about twice as much per frame at 129 taps as at 65. Block size had little effect. [Next task](next-runtime-slice.md): test whether computing adjacent outputs together reduces that cost while preserving tap order and bitwise results. Keep the current kernel if the comparison does not justify a change.
+The [low-pass design](design/fir.md#blackman-low-pass) normalizes DC, but a bounded signal can produce larger peaks in either band before recombination. [Next task](next-runtime-slice.md): let a caller quantify worst-case sample gain from the coefficients without rendering test signals or allocating a second response.
+
+## Completed — test independent FIR accumulators
+
+[Four adjacent outputs](design/fir.md#cost-and-limits) preserve tap order and require no extra caller storage. [Paired measurements](design/validation.md#adjacent-fir-outputs) supported keeping the grouped block path and scalar handling for short splits.
 
 ## Completed — measure direct FIR processing costs
 

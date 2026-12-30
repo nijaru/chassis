@@ -396,6 +396,27 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### Adjacent FIR outputs
+
+Compared `d0d9bed` (scalar) with `caae6db` (four adjacent outputs) using the [same benchmark and environment](#direct-fir-processing-cost). Build each revision with `cargo +1.98.0 bench --locked -p chassis-dsp --bench fir -- --verify-only` and retain each resulting bench executable separately. Run six pairs without arguments, alternating which executable runs first. Each cell below reports ns per mono input frame at 128-frame blocks: median of the six batch medians (range of those medians).
+
+| Path | Taps | Scalar | Grouped |
+| --- | ---: | ---: | ---: |
+| Direct | 33 | 28.23 (27.03–28.97) | 14.84 (14.61–15.69) |
+| Split | 33 | 28.29 (28.02–28.41) | 15.26 (15.02–15.51) |
+| Direct | 65 | 58.43 (56.84–59.12) | 30.22 (29.50–30.76) |
+| Split | 65 | 58.39 (57.75–59.08) | 30.90 (30.69–31.63) |
+| Direct | 129 | 116.80 (115.72–117.32) | 61.33 (60.29–64.75) |
+| Split | 129 | 116.71 (115.95–118.42) | 63.61 (62.67–64.25) |
+
+Across both paths, three tap counts and blocks of 32, 128, 512 and 2,048 frames, the ratio of scalar to grouped medians ranged from 1.81 to 1.94. The largest grouped run median was below the smallest scalar run median for each matched case. This supports keeping the change on the measured workload. It does not predict other CPUs, individual call deadlines or whole-application speedups.
+
+A separate short-block check used the same harness with 8,192 frames, blocks of 1, 2, 4 and 8, and three runs per binary compiled with Rust 1.98.0 `-O`. Staging the high band even for a one-frame 33-tap split raised median cost from 29.68 to 34.38 ns/frame. Keeping blocks under four frames on the scalar split path gave 28.83 versus 29.30 ns/frame for its paired baseline. These exploratory numbers are separate from the Cargo bench matrix.
+
+[Block tests](../../crates/chassis-dsp/tests/fir.rs) matched sequential sample bits for direct and split outputs across 12 block sizes from 1 to 512, three priming lengths, wrapped histories, cancellation, asymmetric direct filters and drain. Thread-local probes saw no heap activity in the measured paths. Release FIR, delay, response, low-pass, preview and corresponding doctests passed 48 checks per feature mode. All 24 benchmark partitions passed verification in both modes, without CI timing thresholds.
+
+Workspace totals were 714 default and 754 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Direct FIR processing cost
 
 At `b7b3dea`, Apple M3 Max, macOS 26.7.5 arm64, AC power, no core pinning, Rust 1.98.0, default features and Cargo bench profile:
