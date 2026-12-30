@@ -396,6 +396,14 @@ At `d26448c` on macOS arm64 with Rust 1.98.0, [gain tests](../../crates/chassis-
 
 The [compressor example](../../crates/chassis-dsp/examples/linked_compressor.rs) reported 4.127663 dB reduction, falling to 2.503554 dB after 5 ms of silence. The external key case retained 6.065307 dB after 5 ms of silent key. Release checks passed (39 across default DSP library, gain, dynamics, EQ and default DSP doctests), as did compressor, EQ and stereo layout correctness preflights. Workspace tests passed (575 default, 615 all features), along with three isolated core consumer regressions, warning-denied DSP rustdoc, cargo-deny and cargo-machete. Formatting and warning-denied all-feature all-target Clippy passed on 1.98.0 and 1.101.0. No timing claim.
 
+### FIR sample peak gain
+
+At `7726ae6` on macOS arm64 with Rust 1.98.0, [headroom tests](../../crates/chassis-dsp/tests/fir_headroom.rs) constructed separate unit-magnitude inputs for the 65-tap Blackman split at cutoff 0.125. The final samples matched the predicted low and high peaks of approximately 1.56718839235 and 2.06722077857 within 1e-15 of the computed gains. The bands recombined to one within 1e-15 on both inputs.
+
+Exhaustive sign patterns matched exact sample gains for eight short dyadic responses, including mute, inversion, asymmetric taps and DC cancellation. With a unit center and two smallest-positive subnormal side taps, the direct gain rounded to one while the complement retained both side magnitudes. Other checks covered compensated summation, finite limits, overflow, agreement with constructor validation and absence of thread-local heap traffic in measured analysis paths.
+
+Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Adjacent FIR outputs
 
 Compared `d0d9bed` (scalar) with `caae6db` (four adjacent outputs) using the [same benchmark and environment](#direct-fir-processing-cost). Build each revision with `cargo +1.98.0 bench --locked -p chassis-dsp --bench fir -- --verify-only` and retain each resulting bench executable separately. Run six pairs without arguments, alternating which executable runs first. Each cell below reports ns per mono input frame at 128-frame blocks: median of the six batch medians (range of those medians).

@@ -22,6 +22,16 @@ For blocks, `process(&mut low, &mut high)` takes input in the first slice, repla
 
 Unmodified bands sum to the input delayed by D up to floating-point rounding. Near an equal split each band can have half the amplitude, so their separate powers need not sum to input power. Preserve headroom for the subtraction. Changes to either band can change the sum, phase or timing. See [reconstruction checks](validation.md#complementary-fir-bands).
 
+## Sample peak gain
+
+Call `fir::sample_peak_gain(&taps)` for a direct filter or `fir::complementary_sample_peak_gains(&taps)` for the `[low, high]` pair. Both operate on coefficient slices in linear time and constant space without preparing a filter. They use the same coefficient checks as the corresponding constructors. Direct analysis accepts asymmetric and even-length responses; complementary analysis needs an odd, exactly symmetric response.
+
+For input samples bounded in magnitude by P, including all retained history, the exact output magnitude is at most P times the sum of absolute tap values. This bound is tight: to maximize output at n, choose x[n − k] = P times the sign of tap k. Positive and negative coefficients can cancel at DC but add on this input. For the high band, use the magnitudes of the negated taps except at the center, where the coefficient is 1 − h[D]. The two maxima generally require different inputs. Adding them can greatly overestimate the peak of a recombined signal.
+
+For the 65-tap design at cutoff 0.125, the gains are about 1.5672 and 2.0672, while unchanged bands together have unit gain in exact arithmetic. These numbers describe sample magnitudes, not [sinusoidal response](measurement.md#frequency-response) or peaks between samples. The caller chooses any attenuation and safety margin.
+
+The calculation uses compensated f64 sums, not directed rounding. A result can round down, and the high band’s final subtraction can introduce additional rounding during processing. A non-finite computed gain returns `FirError::GainOverflow`; a mathematical value slightly above `f64::MAX` may still round to that finite value. A failed unit-input gain calculation does not by itself prevent preparing a filter for smaller inputs. See [attainment and numerical checks](validation.md#fir-sample-peak-gain).
+
 ## Order and history
 
 For N coefficients h, output sample n is the sum of `h[k] × x[n − k]` for k from 0 to N − 1. The first coefficient multiplies the current input. Earlier inputs start at zero. `process_sample` returns one output; `process` applies the same operation in place. Arbitrary partitions, including empty blocks, preserve history.

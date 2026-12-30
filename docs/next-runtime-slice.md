@@ -1,9 +1,9 @@
-# Current task — quantify FIR sample headroom
+# Current task — combine fixed band gains into one response
 
-[Milestone](roadmap.md#active-milestone--quantify-fir-sample-headroom) · [Filter limits](design/fir.md#cost-and-limits) · [Complementary bands](design/fir.md#complementary-bands)
+[Milestone](roadmap.md#active-milestone--combine-fixed-band-gains-into-one-response) · [Complementary bands](design/fir.md#complementary-bands) · [Headroom](design/fir.md#sample-peak-gain)
 
-The 65-tap preview filter at 0.125 cycles/sample has unity DC gain. Summing absolute coefficients gives about 1.57 for low and 2.07 for high. A caller budgeting headroom before band processing cannot infer those peaks from DC or the recombined output.
+The two band maxima do not predict the peak of their sum. With fixed linear gains, the weighted sum is itself an FIR. A caller can reuse the resulting coefficients for filtering, frequency response and sample peak analysis.
 
-1. Provide standalone analysis of worst-case linear sample gain for a finite response and its aligned complement. Reuse the existing coefficient and center rules. Avoid allocating a second response or preparing a processor. Specify accuracy, invalid inputs and overflow.
-2. Construct bounded sign-matched sequences that attain each gain in exact arithmetic and check actual direct and split outputs. Cover asymmetric direct taps, one tap, mute, cancellation, very small and large values and heap behavior.
-3. Run focused release and workspace checks. Distinguish this time-domain gain from sinusoidal response, intersample peaks and a guaranteed floating-point safety margin. Leave gain policy to callers.
+1. Derive the combined response in caller storage from an odd symmetric response and two finite linear gains. Preserve the center alignment, avoid heap allocation and leave storage unchanged on rejection. Keep gain choice and time-varying processing outside this operation.
+2. Compare against separately weighted split outputs through drain. Check equal gains, band isolation, inversion, mute, cancellation, overflow and headroom on sign-matched inputs. Distinguish mathematical equivalence from bitwise equality.
+3. Run focused release and workspace checks. Document the scope, conditioning limits and how to inspect the combined response with the existing analysis operations.

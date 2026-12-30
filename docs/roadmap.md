@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — quantify FIR sample headroom
+## Active milestone — combine fixed band gains into one response
 
-The [low-pass design](design/fir.md#blackman-low-pass) normalizes DC, but a bounded signal can produce larger peaks in either band before recombination. [Next task](next-runtime-slice.md): let a caller quantify worst-case sample gain from the coefficients without rendering test signals or allocating a second response.
+The [individual sample gains](design/fir.md#sample-peak-gain) sum to about 3.63 in the preview, yet the unchanged bands recombine to unit gain. [Next task](next-runtime-slice.md): derive the actual response for caller-supplied constant band gains so a caller can inspect or render the mix without keeping separate band outputs.
+
+## Completed — quantify FIR sample headroom
+
+[Sample peak gain](design/fir.md#sample-peak-gain) works on direct and complementary coefficient slices. [Sign-matched inputs](design/validation.md#fir-sample-peak-gain) attain the predicted peaks without assuming the two bands peak together.
 
 ## Completed — test independent FIR accumulators
 
