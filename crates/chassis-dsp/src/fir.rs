@@ -86,7 +86,7 @@ pub fn blackman_low_pass(cutoff: f64, taps: &mut [f64]) -> Result<usize, DesignE
     Ok(center)
 }
 
-/// Failure to analyze or prepare a [`Fir`] or [`ComplementaryFir`].
+/// Failure to mix, analyze or prepare a [`Fir`] or [`ComplementaryFir`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FirError {
     /// A filter needs at least the current-sample coefficient.
@@ -97,6 +97,10 @@ pub enum FirError {
     EvenLength,
     /// A complementary split requires equal coefficients on either side of center.
     Asymmetric,
+    /// Both linear band gains must be finite.
+    NonFiniteGain,
+    /// A mixed coefficient was not finite.
+    MixOverflow,
     /// The computed sample peak gain was not finite.
     GainOverflow,
     /// The input history could not be reserved.
@@ -110,6 +114,8 @@ impl fmt::Display for FirError {
             Self::NonFinite => "FIR coefficients must be finite",
             Self::EvenLength => "expected an odd tap count for a complementary split",
             Self::Asymmetric => "expected symmetric taps for a complementary split",
+            Self::NonFiniteGain => "FIR band gains must be finite",
+            Self::MixOverflow => "mixed FIR coefficient overflowed",
             Self::GainOverflow => "FIR sample peak gain overflowed",
             Self::Allocation => "could not reserve FIR history",
         })
@@ -136,6 +142,66 @@ fn split_center(taps: &[f64]) -> Result<usize, FirError> {
     let center = taps.len() / 2;
     if !taps[..center].iter().eq(taps[center + 1..].iter().rev()) {
         return Err(FirError::Asymmetric);
+    }
+    Ok(center)
+}
+
+/// Replace a symmetric response with the fixed linear mix of its two bands.
+///
+/// Gains are `[low, high]` in [`ComplementaryFir`] output order. Returns the
+/// unchanged alignment delay D. The result is `(low - high) * taps` plus
+/// `high` at D. Equal gains give a scaled delay. Use [`Fir`] to process the
+/// result or [`sample_peak_gain`] to inspect it. This takes linear work and
+/// constant space without allocation.
+///
+/// The mix is equivalent in exact arithmetic, not necessarily bitwise. Near
+/// cancellation, rounding can be large relative to the remaining signal.
+/// Use separate bands for time-varying gains or other band processing.
+///
+/// # Errors
+/// Leaves the slice unchanged for empty, non-finite, even-length or asymmetric
+/// taps, non-finite gains or a non-finite computed coefficient.
+///
+/// ```
+/// use chassis_dsp::fir::{mix_complementary, sample_peak_gain};
+/// let mut taps = [0.25, 0.5, 0.25];
+/// let delay = mix_complementary(&mut taps, [1., 0.5])?;
+/// assert_eq!(delay, 1);
+/// assert_eq!(taps, [0.125, 0.75, 0.125]);
+/// assert_eq!(sample_peak_gain(&taps)?, 1.);
+/// # Ok::<(), chassis_dsp::fir::FirError>(())
+/// ```
+pub fn mix_complementary(taps: &mut [f64], [low, high]: [f64; 2]) -> Result<usize, FirError> {
+    let center = split_center(taps)?;
+    if !low.is_finite() || !high.is_finite() {
+        return Err(FirError::NonFiniteGain);
+    }
+    // Opposite finite gains can overflow their difference even when all
+    // weighted taps fit. Scale both down only in that case.
+    let (low, high, scale) = if (low - high).is_finite() {
+        (low, high, 1.)
+    } else {
+        (low * 0.5, high * 0.5, 2.)
+    };
+    // Recover the rounding error in the difference before cancellation
+    // against the aligned high gain can expose it at the center tap.
+    let delta = low - high;
+    let residual = if low.abs() >= high.abs() {
+        (low - delta) - high
+    } else {
+        (-high - delta) + low
+    };
+    let t = taps[center];
+    let middle = residual.mul_add(t, delta.mul_add(t, high)) * scale;
+    let side = |x: f64| (x * delta) * scale;
+    if !middle.is_finite() || taps[..center].iter().any(|&x| !side(x).is_finite()) {
+        return Err(FirError::MixOverflow);
+    }
+    taps[center] = middle;
+    let (left, rest) = taps.split_at_mut(center);
+    for (a, b) in left.iter_mut().zip(rest[1..].iter_mut().rev()) {
+        *a = side(*a);
+        *b = *a;
     }
     Ok(center)
 }
