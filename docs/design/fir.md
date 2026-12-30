@@ -22,6 +22,18 @@ For blocks, `process(&mut low, &mut high)` takes input in the first slice, repla
 
 Unmodified bands sum to the input delayed by D up to floating-point rounding. Near an equal split each band can have half the amplitude, so their separate powers need not sum to input power. Preserve headroom for the subtraction. Changes to either band can change the sum, phase or timing. See [reconstruction checks](validation.md#complementary-fir-bands).
 
+## Fixed band mixes
+
+Use `fir::mix_complementary(&mut taps, [low, high])` when the only band processing is constant linear gain followed by addition. It replaces the original response in place and returns the alignment delay D. Keep a copy of the original taps if you need other mixes. Prepare a single `Fir` from the result for rendering. This avoids writing separate band outputs; it does not reduce the number of convolutions relative to the split.
+
+For original response h, each mixed tap is (low − high) × h[k], with high added at k = D. Equal gains therefore produce a scaled delay, [1, 0] retains h and [0, 1] isolates its complement. Negative gains invert polarity. The length and symmetry stay unchanged even for mute. D is the alignment index, not a promise of defined group delay at a null.
+
+For example, mix [0.25, 0.5, 0.25] with gains [1, 0.5] to get [0.125, 0.75, 0.125]. Pass those taps to [`sample_peak_gain`](#sample-peak-gain) for the combined peak gain (one here) or [`response::from_impulse`](measurement.md#frequency-response) for complex gain at a chosen frequency. The two separate peak gains need not occur on the same input.
+
+The operation takes linear work and constant space without heap allocation. It checks the same tap constraints as `ComplementaryFir`, requires finite gains and checks all distinct output coefficients before writing. A non-finite computed coefficient returns `FirError::MixOverflow`. If the gain difference overflows, the calculation halves both gains and doubles the result. The center calculation accounts for rounding in the difference before adding the aligned contribution.
+
+Equivalence holds in exact arithmetic. Coefficient rounding, underflow and different summation order can change the rendered bits, particularly near cancellation. Finite coefficients alone do not ensure headroom for a given input. Use separate bands for automation or nonlinear processing. See [fixed mix checks](validation.md#fixed-fir-band-mixes).
+
 ## Sample peak gain
 
 Call `fir::sample_peak_gain(&taps)` for a direct filter or `fir::complementary_sample_peak_gains(&taps)` for the `[low, high]` pair. Both operate on coefficient slices in linear time and constant space without preparing a filter. They use the same coefficient checks as the corresponding constructors. Direct analysis accepts asymmetric and even-length responses; complementary analysis needs an odd, exactly symmetric response.

@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — combine fixed band gains into one response
+## Active milestone — measure correlation between aligned streams
 
-The [individual sample gains](design/fir.md#sample-peak-gain) sum to about 3.63 in the preview, yet the unchanged bands recombine to unit gain. [Next task](next-runtime-slice.md): derive the actual response for caller-supplied constant band gains so a caller can inspect or render the mix without keeping separate band outputs.
+[Separate peak gains](design/fir.md#sample-peak-gain) describe worst cases, not how two rendered streams reinforce or cancel on actual audio. [Probe alignment](design/measurement.md#probe-alignment) searches offsets and rejects zero correlation. [Next task](next-runtime-slice.md): measure signed zero-lag correlation across aligned blocks, distinguishing orthogonal signals from silence without retaining the recording.
+
+## Completed — combine fixed band gains into one response
+
+[Fixed mixes](design/fir.md#fixed-band-mixes) replace an odd symmetric response in place for direct filtering and analysis. [Checks](design/validation.md#fixed-fir-band-mixes) compare weighted split renders, complex responses and attainable peaks.
 
 ## Completed — quantify FIR sample headroom
 

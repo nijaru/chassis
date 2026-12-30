@@ -1,9 +1,9 @@
-# Current task — combine fixed band gains into one response
+# Current task — measure correlation between aligned streams
 
-[Milestone](roadmap.md#active-milestone--combine-fixed-band-gains-into-one-response) · [Complementary bands](design/fir.md#complementary-bands) · [Headroom](design/fir.md#sample-peak-gain)
+[Milestone](roadmap.md#active-milestone--measure-correlation-between-aligned-streams) · [Probe alignment](design/measurement.md#probe-alignment) · [Blockwise comparison](design/measurement.md#blockwise-comparison)
 
-The two band maxima do not predict the peak of their sum. With fixed linear gains, the weighted sum is itself an FIR. A caller can reuse the resulting coefficients for filtering, frequency response and sample peak analysis.
+A caller combining two rendered paths or checking stereo polarity needs to distinguish reinforcement, cancellation and orthogonality over a common interval. Separate RMS values omit the cross term. A probe search is unnecessary once the streams are aligned.
 
-1. Derive the combined response in caller storage from an odd symmetric response and two finite linear gains. Preserve the center alignment, avoid heap allocation and leave storage unchanged on rejection. Keep gain choice and time-varying processing outside this operation.
-2. Compare against separately weighted split outputs through drain. Check equal gains, band isolation, inversion, mute, cancellation, overflow and headroom on sign-matched inputs. Distinguish mathematical equivalence from bitwise equality.
-3. Run focused release and workspace checks. Document the scope, conditioning limits and how to inspect the combined response with the existing analysis operations.
+1. Measure the signed normalized dot product without mean subtraction on aligned slices and across consecutive blocks. Use bounded state without heap allocation. Specify empty and silent inputs, unequal lengths, invalid samples, reset, retry and numerical range. Keep alignment and window choice with the caller.
+2. Compare with independent references for identical, inverted, orthogonal and partially correlated inputs, including unequal channel levels and extreme scales. Verify partitions, heap behavior and the relation to measured sum and difference energy. Preserve probe-search semantics.
+3. Run focused release and workspace checks. Document why zero correlation differs from an undefined reading and why correlation alone does not predict peak headroom or mono level.
