@@ -1,9 +1,9 @@
-# Current task — process stereo as mid and side
+# Current task — separate DC offset from varying signal level
 
-[Milestone](roadmap.md#active-milestone--process-stereo-as-mid-and-side) · [Correlation](design/measurement.md#zero-lag-correlation) · [Sample peak](design/measurement.md#sample-peak)
+[Milestone](roadmap.md#active-milestone--separate-dc-offset-from-varying-signal-level) · [RMS](design/measurement.md#rms) · [Mid/side stereo](design/stereo.md)
 
-A stereo caller checking mono compatibility needs the actual fold-down, including its peak. A caller filtering only the difference signal also needs a way back to left and right. Both can use the same standalone transform.
+For left = 1 + x and right = 1 − x, the mono average is constant even when the channels have substantial varying energy. A caller inspecting a stream needs both the signed mean and the RMS of deviations from that mean. Subtracting the squared mean from total mean square can erase a small signal on a large offset.
 
-1. Encode aligned left/right as half-sum and half-difference, then decode by addition and subtraction. Support individual frames and in-place planar blocks without allocation. Reject mismatched lengths before edits. Specify normalization, numerical range and rounding; keep channel selection, gain policy and routing with the caller.
-2. Check identical, opposite, single-channel and unequal-level inputs. Verify mono peak and RMS against independent references, energy scaling, round trips, side mute, arbitrary partitions and heap behavior. Cover extreme finite samples where naive addition overflows before division.
-3. Run focused release and workspace checks. Document the difference between a normalized mono average and a power-preserving transform, and the headroom needed after editing mid and side independently.
+1. Provide a standalone one-shot and streaming measurement on caller-selected samples. Use population normalization, bounded storage and no allocation. Specify empty and invalid inputs, retry, reset, count limits and numerical range. Leave DC removal and window selection to callers.
+2. Compare with independent centered references including constants, alternating signs, a weak signal on a large offset, extreme scales and the stereo example above. Test partition invariance, rejection and heap behavior. Preserve existing RMS and correlation semantics.
+3. Run focused release and workspace checks. Document when the mean describes only the selected interval and why centered RMS is not a high-pass filter or a loudness reading.

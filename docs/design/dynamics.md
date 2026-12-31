@@ -20,7 +20,7 @@ Silence targets zero. The knee is hard. A 4:1 ratio leaves 3 dB above threshold 
 
 ## Planar stereo
 
-For separate channels, call [`process_stereo_planar(left, right)`](../../crates/chassis-dsp/src/dynamics.rs) with two mutable `f64` slices. It advances the same linked detector once per pair, in order, without packing or allocating scratch. Two empty slices succeed without changing history. Unequal lengths return `StereoLengthMismatch { left, right }` with the supplied sample counts before any audio or history changes. [Retry the same block](validation.md#planar-compressor-blocks) with matching lengths.
+For separate channels, call [`process_stereo_planar(left, right)`](../../crates/chassis-dsp/src/dynamics.rs) with two mutable `f64` slices. It advances the same linked detector once per pair, in order, without packing or allocating scratch. Two empty slices succeed without changing history. Unequal lengths return the shared [stereo error](stereo.md#planar-blocks) `stereo::LengthMismatch { first, second }` with the left and right sample counts respectively before any audio or history changes. [Retry the same block](validation.md#planar-compressor-blocks) with matching lengths.
 
 This check covers only the compressor call. If earlier processors must also remain untouched, validate both lengths before the chain as in the [layout benchmark](../../crates/chassis-dsp/benches/stereo_layout.rs). The [offline insert](../../crates/chassis-runtime/examples/support/source_tails.rs) passes the same range of each channel, splitting at the checkpoint before processing the rest. For packed frames keep using `process_stereo_block`; for fused edits or wet/dry mixing use `process_stereo` per frame.
 

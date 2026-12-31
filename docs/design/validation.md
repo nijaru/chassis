@@ -412,6 +412,14 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Mid-side stereo
+
+At `0d01be2` on macOS arm64 with Rust 1.98.0, [stereo tests](../../crates/chassis-dsp/tests/stereo.rs) used all 1,024 signed five-bit input pairs in one block. Mono sample peak and combined energy matched integer references exactly, and mono RMS agreed within 1e-15. All 98 split points of a 97-frame signal matched frame encoding bit for bit. Decoding in seven-frame blocks recovered both channels within f64::EPSILON absolute error on that signal.
+
+Other checks covered polarity, single-channel inputs, side mute and inversion, maximum finite and smallest subnormal midpoints, loss of a quiet channel, decode overflow and unchanged buffers on length errors. Thread-local probes detected no heap traffic on measured paths.
+
+Release stereo, dynamics and correlation tests plus stereo and dynamics doctests passed 42 checks per mode. The stereo layout benchmark passed verification in both modes, without timing claims. Workspace totals were 744 default and 784 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Bounded lag search
 
 At `8274291` on macOS arm64 with Rust 1.98.0, [lag tests](../../crates/chassis-dsp/tests/lag.rs) compared all 2,048 pairs of five- and six-sample bipolar captures at minimum overlaps of 2, 4 and 5. An independent reference enumerated index pairs, summed integer products and sorted scores. All 6,144 full signed-range searches agreed on lag, overlap, signed score and runner-up magnitude.

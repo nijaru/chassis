@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — process stereo as mid and side
+## Active milestone — separate DC offset from varying signal level
 
-[Correlation](design/measurement.md#zero-lag-correlation) describes how two channels relate but does not give the actual mono signal or its peak. [Next task](next-runtime-slice.md): let a caller form the mono average and stereo difference, process them independently and reconstruct left and right without a routing graph.
+[Correlation](design/measurement.md#zero-lag-correlation) and [RMS](design/measurement.md#rms) include DC. A shared offset can make two channels appear strongly correlated even when their varying parts cancel in mono. [Next task](next-runtime-slice.md): measure signed mean and RMS about the mean across blocks without retaining a capture.
+
+## Completed — process stereo as mid and side
+
+[Mid/side transforms](design/stereo.md) operate on frames and in-place planar blocks. [Checks](design/validation.md#mid-side-stereo) cover mono levels, energy scaling, reconstruction and numerical limits.
 
 ## Completed — search correlation over a bounded integer lag
 
