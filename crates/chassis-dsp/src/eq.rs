@@ -1,4 +1,4 @@
-//! Fixed peaking equalization on caller-owned samples.
+//! Fixed high-pass and peaking filters on caller-owned samples.
 
 use core::{
     f64::consts::{PI, TAU},
@@ -8,6 +8,8 @@ use core::{
 /// A setting outside the supported finite design range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EqError {
+    /// High-pass cutoff must be inside (0, 0.5) with a representable stable pole.
+    Cutoff,
     /// Sample rate must be positive and finite.
     SampleRate,
     /// The center must be separated from DC and Nyquist by at least 0.00001 cycles/sample.
@@ -21,6 +23,7 @@ pub enum EqError {
 impl fmt::Display for EqError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Cutoff => "expected a stable high-pass cutoff between DC and Nyquist",
             Self::SampleRate => "sample rate must be finite and positive",
             Self::Center => "center frequency must be 0.00001..=0.49999 times the sample rate",
             Self::Q => "peaking Q must be in 0.05..=100",
@@ -30,6 +33,82 @@ impl fmt::Display for EqError {
 }
 
 impl core::error::Error for EqError {}
+
+/// First-order high-pass with unity gain at Nyquist and one channel of history.
+///
+/// The filter starts at rest, so an initial offset produces a decaying step
+/// response. Keep history across blocks. Cloning copies the current state.
+/// There is no allocation, clipping or fixed tail cutoff.
+///
+/// ```
+/// use chassis_dsp::eq::HighPass;
+/// let mut filter = HighPass::new(20. / 48_000.)?;
+/// let mut audio = [0.25; 8192];
+/// filter.process(&mut audio);
+/// assert!(audio[0] > 0.24);
+/// assert!(audio[8191].abs() < 1e-9);
+/// # Ok::<(), chassis_dsp::eq::EqError>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct HighPass {
+    pole: f64,
+    feed: f64,
+    previous_input: f64,
+    previous_output: f64,
+}
+
+impl HighPass {
+    /// Prepare a filter with a half-power cutoff in cycles per sample.
+    /// Divide the desired frequency in Hz by the sample rate in Hz.
+    ///
+    /// # Errors
+    /// Returns [`EqError::Cutoff`] for non-finite frequencies, values outside
+    /// the open interval (0, 0.5) or a pole rounding to magnitude one. Pole
+    /// rounding can shift the realized cutoff near either endpoint.
+    pub fn new(cutoff: f64) -> Result<Self, EqError> {
+        if !(cutoff > 0. && cutoff < 0.5) {
+            return Err(EqError::Cutoff);
+        }
+        // Reflect about 0.25 to keep tan's argument away from π/2. The
+        // reflected pole changes sign. Compute the distance from unity
+        // directly so small cutoffs survive rounding of the denominator.
+        let t = (PI * cutoff.min(0.5 - cutoff)).tan();
+        let p = 1. - 2. * t / (1. + t);
+        let pole = if cutoff > 0.25 { -p } else { p };
+        if pole.abs() >= 1. {
+            return Err(EqError::Cutoff);
+        }
+        Ok(Self {
+            pole,
+            feed: pole.midpoint(1.),
+            previous_input: 0.,
+            previous_output: 0.,
+        })
+    }
+
+    /// Restore silence before the next input without changing the cutoff.
+    pub fn reset(&mut self) {
+        self.previous_input = 0.;
+        self.previous_output = 0.;
+    }
+
+    /// Advance one sample. Use finite inputs with headroom for differences
+    /// and output. Overflow or non-finite samples can persist until reset.
+    #[inline]
+    pub fn process_sample(&mut self, sample: f64) -> f64 {
+        let drive = self.feed * (sample - self.previous_input);
+        self.previous_input = sample;
+        self.previous_output = self.pole.mul_add(self.previous_output, drive);
+        self.previous_output
+    }
+
+    /// Filter one mono block in place. Empty blocks leave history unchanged.
+    pub fn process(&mut self, samples: &mut [f64]) {
+        for sample in samples {
+            *sample = self.process_sample(*sample);
+        }
+    }
+}
 
 /// One fixed peaking band with one channel of history. Cloning copies history;
 /// clone a fresh filter for independent channels. No allocation or clipping.
