@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — mix aligned audio blocks
+## Active milestone — transform stereo channels in place
 
-A moving crossfade or two independent streams need a signal mix rather than one fixed response. [Next task](next-runtime-slice.md): mix aligned blocks in place with fixed or per-frame gain pairs that can be shared across channels.
+A [block mix](design/gain.md#audio-block-mixing) overwrites one source. Applying it twice to the same stereo pair can feed the first output into the second calculation. [Next task](next-runtime-slice.md): apply a fixed two-by-two gain matrix to both original inputs without a temporary audio block.
+
+## Completed — mix aligned audio blocks
+
+[Audio block mixing](design/gain.md#audio-block-mixing) accepts fixed or per-frame linear gains. [Checks](design/validation.md#audio-block-mixing) cover linked transitions, endpoint selection, headroom and unchanged output on length errors.
 
 ## Completed — mix fixed parallel FIR paths
 

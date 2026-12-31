@@ -444,6 +444,14 @@ A 1.5-sample tap and the parallel FIR [1, 3, 3, 1]/8 had matching phase below Ny
 
 Release fractional delay, delay, FIR and response tests plus corresponding doctests passed 52 checks per mode. Workspace totals were 792 default and 832 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Audio block mixing
+
+At `7fe5795` on macOS arm64 with Rust 1.98.0, [block mix tests](../../crates/chassis-dsp/tests/block_mix.rs) compared six fixed pairs against scalar references and repeated schedules at all 68 split points of 67 samples. Results matched bit for bit. Moving gains selected the largest finite value and smallest positive subnormal at opposite endpoints, inverted polarity and produced an unclipped sample of two. Empty blocks succeeded. Short and long audio or gain slices left destination bits unchanged.
+
+[Crossfade tests](../../crates/chassis-dsp/tests/crossfade.rs) used the fixed mixer for midpoint energy and peak checks. For both laws, a shared per-frame schedule on two planar channels matched independently scheduled scalar results bit for bit across all 134 splits of 133 frames. Update 128 selected the incoming source. No thread-local heap traffic was observed on measured paths.
+
+Release block mix, crossfade, linear ramp, gain, stereo and parallel FIR tests plus gain, smoothing and stereo doctests passed 42 checks per mode. Workspace totals were 814 default and 854 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Crossfade gains
 
 At `1b0b35c` on macOS arm64 with Rust 1.98.0, [crossfade tests](../../crates/chassis-dsp/tests/crossfade.rs) checked both laws at 4,097 positions. Gains were monotonic, reversing position swapped the pair, linear gains summed to one exactly on the grid and equal-power squared sums stayed within 5e-16 of one. Checks also covered exact endpoints and midpoint, the nearest interior positions, invalid input and no observed thread-local heap traffic.

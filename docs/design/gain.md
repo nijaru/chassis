@@ -47,6 +47,16 @@ At a fixed position, for equal nonzero input RMS R and [correlation](measurement
 
 Allow up to √2 times the larger input sample peak for equal power, even for orthogonal signals: individual samples can still reinforce. Linear mixing stays within the larger peak in exact arithmetic. Neither law clips or compensates latency. See [gain and energy checks](validation.md#crossfade-gains).
 
+## Audio block mixing
+
+Use [`gain::mix(&mut first, second, [a, b])`](../../crates/chassis-dsp/src/gain.rs) for fixed gains or `gain::mix_per_frame(&mut first, second, pairs)` for one pair per frame. Each call replaces the first mono block with a × first + b × second and leaves the second untouched. Both sources can be independent. The caller aligns their frames. For example, [1, 1] adds a track to an existing bus, [1, −1] subtracts it and [0.25, 0.75] gives a 75% linear wet mix when the first block is dry.
+
+For a linked stereo transition, set a [ramp](#live-linear-ramps) target once. Fill a caller-owned slice of gain pairs for the current block, calling `Crossfade::Linear.gains(ramp.advance())` once per frame. Pass the same slice to both channel mixes. A four-update ramp from 0 to 1 gives incoming gains 0.25, 0.5, 0.75 and 1. Keep the ramp across blocks and reuse the storage. The [crossfade law](#crossfade-gains) determines the headroom needed.
+
+Unequal audio lengths return `MixLengthMismatch::Audio`. Otherwise a short or long gain schedule returns `MixLengthMismatch::Gains`. A rejected call leaves its destination unchanged. Empty blocks with no scheduled pairs are valid. Validate all channel lengths before advancing a shared ramp if the whole transition must be all-or-nothing: a mix call cannot roll back the caller’s control or another channel.
+
+Both operations make one pass without allocation. Supply finite samples and gains with headroom for each product and their sum. Ordinary f64 arithmetic applies even at zero gain: a muted NaN can propagate and the sign of zero can change. Nothing clips, normalizes or scans for invalid audio. In contrast, [parallel FIR mixing](fir.md#fixed-parallel-mixes) checks the computed coefficients before writing them and only applies to fixed filters on the same input. See [block mixing checks](validation.md#audio-block-mixing).
+
 ## Signal and coordinates
 
 `new(trim_db, points)` rejects non-increasing positions and requires the trim alone and the trim plus each offset to convert to finite, strictly positive amplitudes. There is no implicit mute, clipping, smoothing or saturation of output samples. An empty series applies trim alone. A single point applies everywhere. Otherwise hold the nearest endpoint outside the series.
