@@ -4,6 +4,7 @@
 mod heap;
 
 use chassis_dsp::{
+    dynamics::Compressor,
     eq::{EqError, HighPass},
     response::from_impulse,
 };
@@ -174,6 +175,86 @@ fn blocks_clones_and_reset_match_scalar_history_without_heap_traffic() {
         }
         assert_eq!(actual.map(f64::to_bits), expected);
     }
+    guard.assert_empty();
+}
+
+#[test]
+fn known_bias_avoids_a_false_detector_event_but_reset_retains_a_real_onset() {
+    let mut filter = HighPass::new(5. / 48_000.).unwrap();
+    let mut detector = Compressor::new(48_000., -24., 4., 0., 0.).unwrap();
+    filter.prime_constant(0.25).unwrap();
+    for _ in 0..128 {
+        let key = filter.process_sample(0.25);
+        assert_eq!(key.to_bits(), 0);
+        assert_eq!(detector.next_gain(key).to_bits(), 1_f64.to_bits());
+    }
+    filter.reset();
+    for _ in 0..128 {
+        let key = filter.process_sample(0.25);
+        assert!(key > 0.22);
+        assert!(detector.next_gain(key) < 0.4);
+    }
+    assert!(detector.gain_reduction_db() > 8.);
+}
+
+#[test]
+fn priming_replaces_live_history_and_only_the_change_drives_the_step() {
+    let guard = HeapProbe::start();
+    for cutoff in [5. / 48_000., 0.125, 0.375] {
+        let mut filter = HighPass::new(cutoff).unwrap();
+        let response = filter.response(0.1);
+        for level in [f64::MAX, -f64::MAX, f64::from_bits(1), -0.25] {
+            filter.prime_constant(level).unwrap();
+            assert_eq!(filter.process_sample(level).abs().to_bits(), 0);
+        }
+        filter.process(&mut [0.5, -0.75, 1.]);
+        filter.prime_constant(-0.25).unwrap();
+        assert_eq!(filter.response(0.1), response);
+        let (s, c) = (PI * cutoff).sin_cos();
+        for n in 0..512 {
+            let expected = 0.75 * c / (c + s) * ((c - s) / (c + s)).powi(n);
+            assert!((filter.process_sample(0.5) - expected).abs() < 1e-13);
+        }
+    }
+    guard.assert_empty();
+}
+
+#[test]
+fn primed_offset_matches_unbiased_audio_at_every_split() {
+    let mut signal = [0.; 129];
+    for (i, x) in (0..).zip(&mut signal) {
+        *x = f64::from(i * 17 % 31 - 15) / 64.;
+    }
+    let guard = HeapProbe::start();
+    let mut filter = HighPass::new(0.003).unwrap();
+    let expected = signal.map(|x| filter.process_sample(x).to_bits());
+    for split in 0..=signal.len() {
+        let mut actual = signal.map(|x| x + 0.5);
+        filter.prime_constant(0.5).unwrap();
+        filter.process(&mut actual[..split]);
+        filter.process(&mut actual[split..]);
+        assert_eq!(actual.map(f64::to_bits), expected);
+    }
+    guard.assert_empty();
+}
+
+#[test]
+fn invalid_preceding_levels_preserve_both_history_samples_for_retry() {
+    let guard = HeapProbe::start();
+    let mut filter = HighPass::new(0.01).unwrap();
+    filter.process(&mut [0.75, -0.125, 0.25]);
+    let mut control = filter.clone();
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(filter.prime_constant(bad), Err(EqError::NonFiniteLevel));
+        for x in [-0.5, 0., 0.125] {
+            assert_eq!(
+                filter.process_sample(x).to_bits(),
+                control.process_sample(x).to_bits()
+            );
+        }
+    }
+    filter.prime_constant(0.125).unwrap();
+    assert_eq!(filter.process_sample(0.125).to_bits(), 0);
     guard.assert_empty();
 }
 

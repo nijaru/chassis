@@ -8,6 +8,8 @@ use core::{
 /// A setting outside the supported finite design range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EqError {
+    /// The preceding constant input must be finite.
+    NonFiniteLevel,
     /// High-pass cutoff must be inside (0, 0.5) with a representable stable pole.
     Cutoff,
     /// Sample rate must be positive and finite.
@@ -23,6 +25,7 @@ pub enum EqError {
 impl fmt::Display for EqError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::NonFiniteLevel => "preceding input level must be finite",
             Self::Cutoff => "expected a stable high-pass cutoff between DC and Nyquist",
             Self::SampleRate => "sample rate must be finite and positive",
             Self::Center => "center frequency must be 0.00001..=0.49999 times the sample rate",
@@ -37,7 +40,8 @@ impl core::error::Error for EqError {}
 /// First-order high-pass with unity gain at Nyquist and one channel of history.
 ///
 /// The filter starts at rest, so an initial offset produces a decaying step
-/// response. Keep history across blocks. Cloning copies the current state.
+/// response. For a known steady input use [`Self::prime_constant`] instead.
+/// Keep history across blocks. Cloning copies the current state.
 /// There is no allocation, clipping or fixed tail cutoff.
 ///
 /// ```
@@ -125,6 +129,33 @@ impl HighPass {
         let imag = (1. + self.pole) * sin;
         let scale = 2. * self.feed * sin / real.mul_add(real, imag * imag);
         Some((scale * imag, scale * real))
+    }
+
+    /// Replace history with the steady state for a constant preceding input.
+    ///
+    /// Sets the previous input to `level` and previous output to zero without
+    /// processing samples or changing the cutoff. The next sample is still
+    /// processed normally. Use [`Self::reset`] for a real onset from silence;
+    /// clone or replay the filter to recover a varying signal's history.
+    ///
+    /// # Errors
+    /// A non-finite level returns [`EqError::NonFiniteLevel`] without changing history.
+    ///
+    /// ```
+    /// use chassis_dsp::eq::HighPass;
+    /// let mut filter = HighPass::new(5. / 48_000.)?;
+    /// filter.prime_constant(0.25)?;
+    /// assert_eq!(filter.process_sample(0.25), 0.);
+    /// assert!(filter.process_sample(0.5) > 0.24);
+    /// # Ok::<(), chassis_dsp::eq::EqError>(())
+    /// ```
+    pub fn prime_constant(&mut self, level: f64) -> Result<(), EqError> {
+        if !level.is_finite() {
+            return Err(EqError::NonFiniteLevel);
+        }
+        self.previous_input = level;
+        self.previous_output = 0.;
+        Ok(())
     }
 
     /// Restore silence before the next input without changing the cutoff.
