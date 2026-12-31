@@ -444,6 +444,14 @@ A 1.5-sample tap and the parallel FIR [1, 3, 3, 1]/8 had matching phase below Ny
 
 Release fractional delay, delay, FIR and response tests plus corresponding doctests passed 52 checks per mode. Workspace totals were 792 default and 832 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Fixed stereo matrices
+
+At `5342089` on macOS arm64 with Rust 1.98.0, [stereo matrix tests](../../crates/chassis-dsp/tests/stereo_matrix.rs) checked identity, swap, left polarity inversion, mono averaging and asymmetric rows. Widths −1, 0, 0.5, 1, 1.5 and 2 matched separate mid/side encoding, side scaling and decoding for all 1,024 signed five-bit input pairs per width. All 98 splits of a 97-frame planar render agreed with independent integer sums. Both comparisons ignored the sign of zero.
+
+The rows [0.25, −1.5] and [−0.75, −0.5] attained absolute peaks of 1.75 and 1.25 respectively on unit-bounded inputs. Empty blocks succeeded and unequal lengths in both directions preserved both channels bit for bit. No thread-local heap traffic was observed on measured frame, planar and rejection paths.
+
+Release matrix, stereo, block mix, crossfade and dynamics tests plus stereo, gain and dynamics doctests passed 58 checks per mode. Workspace totals were 821 default and 861 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Audio block mixing
 
 At `7fe5795` on macOS arm64 with Rust 1.98.0, [block mix tests](../../crates/chassis-dsp/tests/block_mix.rs) compared six fixed pairs against scalar references and repeated schedules at all 68 split points of 67 samples. Results matched bit for bit. Moving gains selected the largest finite value and smallest positive subnormal at opposite endpoints, inverted polarity and produced an unclipped sample of two. Empty blocks succeeded. Short and long audio or gain slices left destination bits unchanged.

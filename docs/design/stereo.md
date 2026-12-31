@@ -1,4 +1,6 @@
-# Mid/side stereo
+# Stereo transforms
+
+## Mid/side stereo
 
 Use [`chassis_dsp::stereo`](../../crates/chassis-dsp/src/stereo.rs) on aligned f64 channels. Pass one frame to `encode_mid_side([left, right])` or `decode_mid_side([mid, side])`. The order and polarity are fixed:
 
@@ -16,6 +18,23 @@ This convention preserves the level of a centered signal. It is not the power-pr
 `encode_mid_side_planar(&mut left, &mut right)` overwrites left with mid and right with side. `decode_mid_side_planar` restores left and right in that order. Both process frames independently in linear time with no allocation or history. Empty blocks succeed. Unequal lengths return `stereo::LengthMismatch { first, second }` with the supplied sample counts in argument order before changing either slice. The [planar compressor](dynamics.md#planar-stereo) uses the same error and traversal.
 
 If processing only one path adds delay, align the other path before decoding. For example, match an odd symmetric [FIR](fir.md#complementary-bands) on side with an [integer delay](delay.md) of (N − 1)/2 on mid. The caller chooses the filters, headroom and routing.
+
+## Fixed stereo matrices
+
+Use [`stereo::apply_matrix([left, right], rows)`](../../crates/chassis-dsp/src/stereo.rs) for a frame or `apply_matrix_planar(&mut left, &mut right, rows)` for a block. Each row gives the linear gains from left and right to one output. With rows [[a, b], [c, d]], the outputs are aL + bR and cL + dR. Both use the original frame. Two successive [mono mixes](gain.md#audio-block-mixing) can overwrite L before the second row reads it.
+
+| Operation | Left row | Right row |
+| --- | --- | --- |
+| Swap channels | [0, 1] | [1, 0] |
+| Invert left | [−1, 0] | [0, 1] |
+| Send mono average to both | [0.5, 0.5] | [0.5, 0.5] |
+| Keep mid, halve side | [0.75, 0.25] | [0.25, 0.75] |
+
+For mid gain m and side gain s, expand mM ± sS using the [mid/side convention](#midside-stereo). Each output takes (m + s)/2 of its own input and (m − s)/2 of the opposite input. With m = 1, s = 0 collapses to mono, s = 1 keeps the original width and s = −1 swaps channels. At s = 2, opposite inputs can double in amplitude.
+
+For unit-bounded inputs, a row [a, b] can reach |a| + |b| by matching the signs of its gains. Allow headroom for both products and the sum. The matrix uses ordinary f64 arithmetic without validating, normalizing or clipping values. A zero gain does not suppress NaN. Use the dedicated encoder for midpoint arithmetic: separately halving two minimum subnormals can lose both before addition.
+
+The planar operation uses the same [length checks](#planar-blocks) and single allocation-free pass as the encoder. The matrix stays fixed for the block. Use the frame operation for varying gains. See [matrix checks](validation.md#fixed-stereo-matrices).
 
 ## Numerical limits
 

@@ -1,9 +1,9 @@
-# Current task — transform stereo channels in place
+# Current task — add a mono source to a stereo bus
 
-[Milestone](roadmap.md#active-milestone--transform-stereo-channels-in-place) · [Planar stereo](design/stereo.md#planar-blocks) · [Audio block mixing](design/gain.md#audio-block-mixing)
+[Milestone](roadmap.md#active-milestone--add-a-mono-source-to-a-stereo-bus) · [Audio block mixing](design/gain.md#audio-block-mixing) · [Crossfade gains](design/gain.md#crossfade-gains)
 
-A channel swap, stereo width change or two-channel downmix needs both original inputs for each output. Two successive in-place mono mixes can overwrite a needed input.
+A mono source with a moving pan needs two gains per frame. Add its contributions directly to the existing left and right mixes without constructing a stereo copy or overwriting previous sources.
 
-1. Apply a fixed two-by-two linear gain matrix to a stereo frame and to equal-length planar blocks in place. Define row and channel order, length checks and numerical assumptions. Reuse planar traversal without weakening the existing mid/side midpoint arithmetic. Keep routing and gain scheduling outside the kernel.
-2. Check identity, swap, polarity inversion, mono averaging, width changes and an asymmetric matrix against independent references. Cover partitions, empty and mismatched slices, worst-case row gains and heap traffic.
-3. Run focused release and workspace checks. Document how to derive width coefficients from mid/side gains and why matrix rows must read the same original frame.
+1. Provide allocation-free planar accumulation with fixed or per-frame left/right gains. Validate all lengths before either destination changes. Compare with the existing block mixer and stereo traversal. Keep pan law, schedule generation and bus clearing with the caller.
+2. Verify independent scalar sums on nonzero buses, multiple sources, polarity, hard left and right, center energy and headroom. Exercise a moving schedule across block partitions, empty and malformed slices, preservation on failure and heap behavior.
+3. Run focused release and workspace checks. Document how to reuse crossfade laws for mono panning and why adding to a bus differs from crossfading between two sources.

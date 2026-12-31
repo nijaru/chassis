@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — transform stereo channels in place
+## Active milestone — add a mono source to a stereo bus
 
-A [block mix](design/gain.md#audio-block-mixing) overwrites one source. Applying it twice to the same stereo pair can feed the first output into the second calculation. [Next task](next-runtime-slice.md): apply a fixed two-by-two gain matrix to both original inputs without a temporary audio block.
+A mixer needs to add one source to two existing channels without overwriting either mix or duplicating the source. [Next task](next-runtime-slice.md): accumulate a mono block into aligned stereo buffers using fixed or moving left/right gains.
+
+## Completed — transform stereo channels in place
+
+[Fixed stereo matrices](design/stereo.md#fixed-stereo-matrices) compute both outputs from each original frame. [Checks](design/validation.md#fixed-stereo-matrices) cover width, channel order, independent planar references and row peaks.
 
 ## Completed — mix aligned audio blocks
 
