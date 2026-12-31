@@ -1,4 +1,6 @@
-//! Probe alignment, step and frequency response from caller-owned captures.
+//! Correlation, alignment, step and frequency response from caller-owned captures.
+
+use core::ops::RangeInclusive;
 
 use crate::{
     fourier::{Sum, phase},
@@ -161,15 +163,13 @@ impl CorrelationMeter {
         if count as u64 > 1 << 53 {
             return None;
         }
-        for (&a, &b) in x.iter().zip(y) {
-            if !a.into().is_finite() || !b.into().is_finite() {
-                return None;
-            }
-        }
         let mut next = *self;
         for (&a, &b) in x.iter().zip(y) {
             let x = a.into();
             let y = b.into();
+            if !x.is_finite() || !y.is_finite() {
+                return None;
+            }
             if x != 0.0 {
                 next.raise_scale(true, x.abs());
             }
@@ -252,6 +252,89 @@ pub fn correlation<X: Copy + Into<f64>, Y: Copy + Into<f64>>(x: &[X], y: &[Y]) -
     let mut meter = CorrelationMeter::new();
     meter.observe(x, y)?;
     meter.correlation()
+}
+
+/// Strongest overlap found by [`estimate_lag`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LagMatch {
+    /// Signed sample offset. Positive means the second stream is late.
+    pub lag: isize,
+    /// Number of sample pairs used for the winning score.
+    pub overlap: usize,
+    /// Signed normalized dot product in `[-1, 1]`, including zero.
+    pub correlation: f64,
+    /// Largest absolute score at any other eligible lag, including ties.
+    /// `None` means only one lag had a defined score.
+    pub runner_up_magnitude: Option<f64>,
+}
+
+/// Search an inclusive range of whole-sample lags between two captures.
+///
+/// At lag k, compare `x[i]` with `y[i + k]` wherever both exist. Score the
+/// entire overlap with [`correlation`], skipping silent or too-short overlaps.
+/// Largest absolute score wins; exact ties favor the smallest signed lag.
+/// Choose a meaningful `min_overlap`: a single nonzero pair always scores ±1.
+/// Unlike [`locate_probe`], neither stream needs to fit inside the other.
+///
+/// Returns `None` for zero minimum, any non-finite input (even outside the
+/// overlaps), an overlap exceeding the meter limit, or no eligible score.
+/// Uses constant space and work linear in both input lengths plus the sum
+/// of the overlap lengths. Intended for offline searches over small ranges.
+///
+/// ```
+/// use chassis_dsp::response::estimate_lag;
+/// let x = [1., -1., 2., 0.];
+/// let y = [0., -0.5, 0.5, -1.];
+/// let hit = estimate_lag(&x, &y, -2..=2, 3).unwrap();
+/// assert_eq!((hit.lag, hit.overlap), (1, 3));
+/// assert!(hit.correlation < -0.99);
+/// ```
+#[must_use]
+pub fn estimate_lag<X: Copy + Into<f64>, Y: Copy + Into<f64>>(
+    x: &[X],
+    y: &[Y],
+    lags: RangeInclusive<isize>,
+    min_overlap: usize,
+) -> Option<LagMatch> {
+    if min_overlap == 0 || lags.is_empty() {
+        return None;
+    }
+    // Clip before iterating: even the entire signed range costs no more
+    // than the feasible lags, and we never need to negate isize::MIN.
+    let limit =
+        |len: usize| Some(isize::try_from(len.checked_sub(min_overlap)?).unwrap_or(isize::MAX));
+    let first = (*lags.start()).max(-limit(x.len())?);
+    let last = (*lags.end()).min(limit(y.len())?);
+    if first > last
+        || !x.iter().all(|&v| v.into().is_finite())
+        || !y.iter().all(|&v| v.into().is_finite())
+    {
+        return None;
+    }
+    let mut best: Option<LagMatch> = None;
+    for lag in first..=last {
+        let a = &x[lag.min(0).unsigned_abs()..];
+        let b = &y[lag.max(0).unsigned_abs()..];
+        let overlap = a.len().min(b.len());
+        let mut meter = CorrelationMeter::new();
+        meter.observe(&a[..overlap], &b[..overlap])?;
+        let Some(score) = meter.correlation() else {
+            continue;
+        };
+        if let Some(hit) = &mut best
+            && hit.correlation.abs() >= score.abs()
+        {
+            hit.runner_up_magnitude = Some(hit.runner_up_magnitude.unwrap_or(0.).max(score.abs()));
+        } else {
+            best = Some(LagMatch {
+                lag,
+                overlap,
+                correlation: score,
+                runner_up_magnitude: best.map(|hit| hit.correlation.abs()),
+            });
+        }
+    }
+    best
 }
 
 /// Outcome of a valid step measurement.
