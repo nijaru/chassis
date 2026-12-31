@@ -1,6 +1,7 @@
 //! Dynamics processing on caller-owned PCM.
 
 use crate::gain::{amplitude_to_db, db_to_amplitude};
+use crate::stereo::{self, LengthMismatch};
 use core::fmt;
 
 /// Unsupported compressor setting. Values are rejected, never clamped.
@@ -31,27 +32,6 @@ impl fmt::Display for CompressorError {
 }
 
 impl core::error::Error for CompressorError {}
-
-/// A planar stereo block must have one sample per channel for every frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StereoLengthMismatch {
-    /// Number of left-channel samples supplied.
-    pub left: usize,
-    /// Number of right-channel samples supplied.
-    pub right: usize,
-}
-
-impl fmt::Display for StereoLengthMismatch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "stereo channel lengths differ: left {}, right {}",
-            self.left, self.right
-        )
-    }
-}
-
-impl core::error::Error for StereoLengthMismatch {}
 
 /// Feed-forward, hard-knee peak compressor with no lookahead or makeup gain.
 ///
@@ -343,7 +323,7 @@ impl Compressor {
     /// linked detector once per pair. Two empty slices leave history unchanged.
     ///
     /// # Errors
-    /// Unequal lengths return [`StereoLengthMismatch`] before changing either
+    /// Unequal lengths return [`LengthMismatch`] before changing either
     /// channel or the detector. Correct the slices and retry the same block.
     ///
     /// ```
@@ -353,23 +333,14 @@ impl Compressor {
     /// let mut right = [-1., 0.];
     /// c.process_stereo_planar(&mut left, &mut right)?;
     /// assert!(left[0] < 0.1 && left[1] < 0.01);
-    /// # Ok::<(), chassis_dsp::dynamics::StereoLengthMismatch>(())
+    /// # Ok::<(), chassis_dsp::stereo::LengthMismatch>(())
     /// ```
     pub fn process_stereo_planar(
         &mut self,
         left: &mut [f64],
         right: &mut [f64],
-    ) -> Result<(), StereoLengthMismatch> {
-        if left.len() != right.len() {
-            return Err(StereoLengthMismatch {
-                left: left.len(),
-                right: right.len(),
-            });
-        }
-        for (l, r) in left.iter_mut().zip(right) {
-            [*l, *r] = self.process_stereo([*l, *r]);
-        }
-        Ok(())
+    ) -> Result<(), LengthMismatch> {
+        stereo::map_planar(left, right, |frame| self.process_stereo(frame))
     }
 
     /// Process complete linked stereo frames in place.

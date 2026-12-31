@@ -3,7 +3,10 @@
 #[path = "../../test-support/heap.rs"]
 mod heap;
 
-use chassis_dsp::dynamics::{Compressor, CompressorError, StereoLengthMismatch};
+use chassis_dsp::{
+    dynamics::{Compressor, CompressorError},
+    stereo::LengthMismatch,
+};
 use heap::HeapProbe;
 
 fn close(actual: f64, expected: f64) {
@@ -652,7 +655,10 @@ fn planar_length_rejection_leaves_both_lanes_and_detector_retryable() {
         let dry = [left, right];
         assert_eq!(
             c.process_stereo_planar(&mut left[..l], &mut right[..r]),
-            Err(StereoLengthMismatch { left: l, right: r })
+            Err(LengthMismatch {
+                first: l,
+                second: r
+            })
         );
         assert_eq!(left.map(f64::to_bits), dry[0].map(f64::to_bits));
         assert_eq!(right.map(f64::to_bits), dry[1].map(f64::to_bits));
