@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — combine fixed FIR stages in series
+## Active milestone — mix fixed parallel FIR paths
 
-A caller adding a [fractional delay](design/fir.md#four-tap-lagrange-delay) to a fixed low-pass can render both stages separately, but their individual peak gains only bound the result. [Next task](next-runtime-slice.md): derive one response for the cascade so callers can inspect its actual sample gain and render it with one history.
+A dry path and a filtered path can reinforce or cancel depending on their relative delay. [Next task](next-runtime-slice.md): combine unequal-length responses at fixed gains so callers can inspect the mix before rendering it.
+
+## Completed — combine fixed FIR stages in series
+
+[Fixed FIR cascades](design/fir.md#fixed-fir-cascades) combine two responses in caller storage. [Checks](design/validation.md#fixed-fir-cascades) compare complete serial drains, complex response products and attainable peak gain.
 
 ## Completed — reduce fractional-delay passband loss
 

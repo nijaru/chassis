@@ -412,6 +412,14 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Fixed FIR cascades
+
+At `8f8ba23` on macOS arm64 with Rust 1.98.0, [cascade tests](../../crates/chassis-dsp/tests/fir_cascade.rs) compared 257 inputs and both drains against serial direct filters. Cases included a 65-tap Blackman low-pass at 0.125 cycles per sample and a 1.25-sample Lagrange delay in both orders, asymmetric even lengths and scalar gains. Combined renders in 11-frame blocks agreed within 2e-15 absolute error. At 257 frequencies from DC through Nyquist the complex response differed from the product by less than 2e-15 in magnitude of the complex error.
+
+With the same low-pass and a 1.5-sample delay, individual sample gains multiplied to 1.95898549. The combined gain was 1.61569479. A reversed sign-matched input reached it within 1e-15 in both renders. Checks covered identity, mute, shifts, cancellation, unchanged output bits on rejection including overflow at the last tap, and no observed thread-local heap traffic during measured design and rejection paths.
+
+Release cascade, Lagrange, FIR headroom, FIR and response tests plus FIR and response doctests passed 52 checks per mode. All 24 FIR benchmark cases passed verification per mode. Workspace totals were 803 default and 843 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Four-tap Lagrange delay
 
 At `bb96c5e` on macOS arm64 with Rust 1.98.0, [Lagrange tests](../../crates/chassis-dsp/tests/lagrange_delay.rs) checked 1,025 fractions. Reversing the fraction reversed the coefficients bit for bit on that grid. Degree-zero through degree-three moments agreed within 4e-15 absolute error, DC group delay within 1e-15 samples and sample peak gain within 5e-16. At fractions 0.25 and 0.75, quarter-rate group delay matched independent age-weighted sums within 1e-15 samples.

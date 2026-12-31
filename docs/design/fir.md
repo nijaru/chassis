@@ -2,6 +2,16 @@
 
 [`fir::Fir`](../../crates/chassis-dsp/src/fir.rs) applies a short, fixed impulse response to one f64 stream. Pass a borrowed coefficient slice to `Fir::new` to share it across independent channels, or move a `Vec<f64>` into the filter to retain it without copying. `coefficients()` returns the original sequence in processing order. Setup rejects empty and non-finite sequences. A single coefficient applies a gain; an all-zero sequence is a valid mute.
 
+## Fixed FIR cascades
+
+Use [`fir::cascade(first, second, &mut output)`](../../crates/chassis-dsp/src/fir.rs) when two fixed filters run in series with no intervening processing. For N and M taps supply exactly N + M − 1 output slots. Tap k sums first[i] × second[k − i] over valid index pairs. Leading and trailing zeros count. Pass the result to `Fir::new` for one history with a drain of (N − 1) + (M − 1) samples. To render separately, feed the first filter’s entire drain through the second before draining the second.
+
+For example, a 65-tap [low-pass](#blackman-low-pass) followed by a [four-tap delay](#four-tap-lagrange-delay) gives 68 taps. The complex responses multiply, but the product of the [sample peak gains](#sample-peak-gain) is only an upper bound in exact arithmetic. Contributions can cancel at the same age. Measure the combined coefficients for output headroom and check the first filter separately if its output must fit an intermediate format. A combined response cannot model clipping, modulation or independent changes of state between stages.
+
+Both inputs must be nonempty and finite. Even lengths and asymmetric responses are valid. A wrong output size returns `FirError::CascadeLength`. A non-finite computed coefficient returns `FirError::CascadeOverflow`, even if later cancellation could bring an overflowing partial sum back into range. All errors leave output unchanged. The operation checks each coefficient before repeating the convolution to write the result: O(NM) work, constant extra space and no heap allocation.
+
+Compensated f64 summation reduces cancellation error but cannot recover underflowed products. Rounding the combined coefficients differs from rounding the intermediate audio, so serial and combined renders need not agree bit for bit. See [cascade checks](validation.md#fixed-fir-cascades).
+
 ## Four-tap Lagrange delay
 
 Call [`fir::lagrange_delay(u)`](../../crates/chassis-dsp/src/fir.rs) for a fixed delay of 1 + u samples at DC. Pass the returned array by reference to `Fir::new`, [frequency response](measurement.md#frequency-response) or [sample peak gain](#sample-peak-gain). Design takes constant work with no history or heap allocation. Non-finite fractions and values outside 0..=1 return `DesignError::Fraction`.
