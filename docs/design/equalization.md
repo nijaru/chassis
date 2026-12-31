@@ -18,6 +18,14 @@ Construction and `reset()` set both previous samples to zero. A unit step theref
 
 See [step, tone and capture checks](validation.md#first-order-high-pass) for the distinction between a truncated impulse measurement and steady-state rejection.
 
+## Constant input priming
+
+Call `filter.prime_constant(level)` if the input was already steady at a known finite level before the next sample. This replaces both history values: previous input = level, previous output = 0. It leaves the cutoff unchanged, takes constant work and allocates nothing. A non-finite level returns `EqError::NonFiniteLevel` without changing either value. Correct and retry before processing.
+
+If the signal stays at that level, output is zero from the first sample. A step from A to B produces (B − A) g pⁿ. For example, a detector listening to a stream already resting at 0.25 should not see a new 0.25 step just because processing began. The [detector check](validation.md#high-pass-constant-input-priming) shows the difference at a low cutoff.
+
+Use `reset()` instead if the signal actually starts from silence. Priming with the first sample would suppress that onset. The last input value alone cannot recover a recursive filter’s output history after varying audio. To reproduce a selection in that case, clone the filter at the boundary or replay the preceding audio.
+
 ## High-pass response
 
 Call `filter.response(hz / sample_rate)` on a prepared [high-pass](#first-order-high-pass). As with the [peaking band](#frequency-response), the result is `Some((real, imaginary))` for frequencies in 0..=0.5 cycles per sample and `None` otherwise, including non-finite values. Use `real.hypot(imaginary)` for linear amplitude and `imaginary.atan2(real)` for phase in radians where gain is nonzero. DC returns (0, 0) with no defined phase. Nyquist returns (1, 0).

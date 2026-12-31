@@ -412,6 +412,14 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### High-pass constant input priming
+
+At `57fffbb` on macOS arm64 with Rust 1.98.0, [high-pass tests](../../crates/chassis-dsp/tests/high_pass.rs) fed a 5 Hz high-pass at 48 kHz into a compressor key (−24 dB threshold, 4:1, immediate attack and release). Priming at 0.25 and continuing that level gave zero key and unity gain for 128 frames. After silent reset the same input produced a key above 0.22 throughout and more than 8 dB reduction at frame 128.
+
+For three cutoffs, 512 samples after a step from −0.25 to 0.5 agreed with geometric decay within 1e-13. All 130 split points of a 129-frame dyadic signal with a 0.5 offset matched the unbiased scalar reference bit for bit. Other checks covered maximum finite and subnormal levels, replacement of active history, unchanged response, invalid levels, retry and no thread-local heap traffic on measured priming paths.
+
+Release high-pass, EQ, dynamics and centered level tests plus EQ and dynamics doctests passed 60 checks per mode. Workspace totals were 767 default and 807 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Prepared high-pass response
 
 At `f406a6f` on macOS arm64 with Rust 1.98.0, [high-pass tests](../../crates/chassis-dsp/tests/high_pass.rs) compared queries with the prewarped reference and the settled biased tones from the [processing checks](#first-order-high-pass). Complex reference errors and absolute predicted sample errors stayed below 2e-12. At 5 Hz and 48 kHz, six queries agreed with a 65,536-frame impulse measurement within 1e-12. The DC query returned zero even though the first 128 impulse samples suggested gain above 0.9.

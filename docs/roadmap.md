@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — start a high-pass on a known constant input
+## Active milestone — smooth changing control targets
 
-The [high-pass](design/equalization.md#first-order-high-pass) starts from silence. Opening a stream already resting at a known nonzero level therefore creates a step that can drive downstream processing. [Next task](next-runtime-slice.md): let callers initialize the steady state for a supplied constant without rendering a warmup.
+A standalone gain control can receive a new target before the previous change finishes. Unlike an [authored envelope](design/gain.md), it has no known future endpoint. [Next task](next-runtime-slice.md): let callers approach successive targets with an explicit time constant, independent of block size and runtime automation.
+
+## Completed — start a high-pass on a known constant input
+
+[Constant input priming](design/equalization.md#constant-input-priming) avoids a false step without rendering a warmup. [Checks](design/validation.md#high-pass-constant-input-priming) compare detector gain and offset-free processing.
 
 ## Completed — inspect a prepared high-pass filter
 
