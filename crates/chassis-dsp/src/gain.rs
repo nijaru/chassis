@@ -1,7 +1,64 @@
-//! Amplitude conversions and sample-positioned gain without a component or timeline.
+//! Amplitude conversions, crossfades and sample-positioned gain without a runtime.
 
 use crate::{fourier::Sum, meter::RmsMeter};
-use core::fmt;
+use core::{
+    f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2},
+    fmt,
+};
+
+/// Gain law for two aligned sources. The caller controls timing and headroom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crossfade {
+    /// Gains sum to one. Identical inputs keep their level.
+    Linear,
+    /// Cosine and sine gains. Their squares sum to one in exact arithmetic.
+    /// Identical inputs gain about 3 dB at the midpoint.
+    EqualPower,
+}
+
+impl Crossfade {
+    /// Return `[outgoing, incoming]` linear gains, or `None` outside `0..=1`
+    /// or for a non-finite position. Endpoints select one source exactly.
+    /// At halfway both gains are 0.5 for linear or 1/√2 for equal power.
+    ///
+    /// Compute one pair per frame and reuse it across linked channels.
+    /// Equal power preserves mean square for equal-level orthogonal inputs
+    /// at a fixed position; it does not guarantee loudness or peak level.
+    ///
+    /// ```
+    /// use chassis_dsp::{gain::Crossfade, smooth::LinearRamp};
+    /// let mut position = LinearRamp::new(0.)?;
+    /// position.set_target(1., 4)?;
+    /// let [a, b] = Crossfade::Linear.gains(position.advance()).unwrap();
+    /// assert_eq!(a * 0.5 + b * -0.5, 0.25);
+    /// # Ok::<(), chassis_dsp::smooth::SmoothError>(())
+    /// ```
+    #[must_use]
+    pub fn gains(self, position: f64) -> Option<[f64; 2]> {
+        if !(0.0..=1.0).contains(&position) {
+            return None;
+        }
+        if position == 0.0 {
+            return Some([1., 0.]);
+        }
+        Some(match self {
+            Self::Linear => [1. - position, position],
+            Self::EqualPower => match position {
+                // Use the same rounded weight on both paths for an exact null.
+                0.5 => [FRAC_1_SQRT_2; 2],
+                // Measure from the nearer endpoint to preserve the quiet path.
+                p if p < 0.5 => {
+                    let (sin, cos) = (FRAC_PI_2 * p).sin_cos();
+                    [cos, sin]
+                }
+                p => {
+                    let (sin, cos) = (FRAC_PI_2 * (1. - p)).sin_cos();
+                    [sin, cos]
+                }
+            },
+        })
+    }
+}
 
 /// Convert decibels to a linear amplitude ratio: `10^(db / 20)`.
 ///
