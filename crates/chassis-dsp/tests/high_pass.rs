@@ -51,8 +51,11 @@ fn biased_tones_follow_prewarped_analog_gain_and_phase() {
             } else {
                 (w * w / (1. + w * w), w / (1. + w * w))
             };
+            let (qr, qi) = filter.response(f).unwrap();
+            assert!((qr - re).hypot(qi - im) < 2e-12);
             for (i, &actual) in (0_i32..).zip(&block) {
                 let (sin, cos) = (TAU * f64::from(i * bin % 4096) / 4096.).sin_cos();
+                assert!((actual - (qr * cos - qi * sin)).abs() < 2e-12);
                 let expected = re * cos - im * sin;
                 assert!(
                     (actual - expected).abs() < 2e-12,
@@ -70,12 +73,85 @@ fn low_cutoff_needs_a_long_capture_to_measure_dc_and_half_power() {
     let mut impulse = vec![0.; 65536];
     impulse[0] = 1.;
     filter.process(&mut impulse);
+    assert_eq!(filter.response(0.), Some((0., 0.)));
     assert!(from_impulse(&impulse[..128], 0.).unwrap().0 > 0.9);
+    for f in [0., cutoff / 3., cutoff, 0.037, 0.25, 0.5] {
+        let (re, im) = from_impulse(&impulse, f).unwrap();
+        let (qr, qi) = filter.response(f).unwrap();
+        assert!((qr - re).hypot(qi - im) < 1e-12);
+    }
     assert!(from_impulse(&impulse, 0.).unwrap().0.abs() < 1e-12);
     let (re, im) = from_impulse(&impulse, cutoff).unwrap();
     assert!((re - 0.5).hypot(im - 0.5) < 1e-12);
     let (re, im) = from_impulse(&impulse, 0.5).unwrap();
     assert!((re - 1.).hypot(im) < 1e-12);
+}
+
+#[test]
+fn near_endpoint_responses_follow_the_representable_pole_not_the_requested_cutoff() {
+    // At the low cutoff the ideal pole is about 0.785 ulp below +1.
+    // At the high cutoff it is about π ulps above −1. Round independently.
+    let ulp = 2_f64.powi(-53);
+    for (cutoff, pole) in [
+        (2_f64.powi(-56), 1. - ulp),
+        (0.5_f64.next_down(), -1. + 3. * ulp),
+    ] {
+        let filter = HighPass::new(cutoff).unwrap();
+        let (re, im) = filter.response(cutoff).unwrap();
+        assert!((re - 0.5).hypot(im - 0.5) > 0.01);
+        // H = 1/(1 − i k cot(πf)), k = (1 − p)/(1 + p). At these
+        // distances tan(πd) differs from πd by less than one ulp.
+        for n in [1., 2., 4., 16., 64.] {
+            let f = if pole > 0. {
+                n * cutoff
+            } else {
+                0.5 - n * (0.5 - cutoff)
+            };
+            let cot = if pole > 0. {
+                (PI * f).recip()
+            } else {
+                PI * (0.5 - f)
+            };
+            let ratio = (1. - pole) / (1. + pole) * cot;
+            let expected = 1. / (1. + ratio * ratio);
+            let (re, im) = filter.response(f).unwrap();
+            assert!((re - expected).hypot(im - ratio * expected) < 5e-16);
+        }
+    }
+}
+
+#[test]
+fn valid_and_invalid_queries_leave_live_history_unchanged() {
+    let guard = HeapProbe::start();
+    for cutoff in [1e-16, 0.01, 0.25, 0.49, 0.5_f64.next_down()] {
+        let mut filter = HighPass::new(cutoff).unwrap();
+        let cold = filter.response(0.127);
+        filter.process(&mut [0.75, -1., 0.5]);
+        let mut control = filter.clone();
+        assert_eq!(filter.response(0.127), cold);
+        assert_eq!(filter.response(-0.), Some((0., 0.)));
+        assert_eq!(filter.response(0.5), Some((1., 0.)));
+        for f in [
+            f64::NAN,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            -f64::from_bits(1),
+            0.5_f64.next_up(),
+        ] {
+            assert_eq!(filter.response(f), None);
+        }
+        for i in 0..=1024 {
+            let (re, im) = filter.response(f64::from(i) / 2048.).unwrap();
+            assert!((0.0..=1. + f64::EPSILON).contains(&re));
+            assert!((0.0..=0.5 + f64::EPSILON).contains(&im));
+            let x = f64::from(i % 13 - 6) / 8.;
+            assert_eq!(
+                filter.process_sample(x).to_bits(),
+                control.process_sample(x).to_bits()
+            );
+        }
+    }
+    guard.assert_empty();
 }
 
 #[test]

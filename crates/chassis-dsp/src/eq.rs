@@ -86,6 +86,47 @@ impl HighPass {
         })
     }
 
+    /// Steady-state `(real, imaginary)` gain at a frequency in cycles per sample.
+    ///
+    /// Evaluates the stored coefficients without reading or changing history.
+    /// Returns `None` outside `0..=0.5` or for a non-finite frequency. Near DC
+    /// or Nyquist, pole rounding can move the realized half-power frequency.
+    /// This does not predict startup transients or peak output.
+    ///
+    /// ```
+    /// use chassis_dsp::eq::HighPass;
+    /// let cutoff = 5. / 48_000.;
+    /// let filter = HighPass::new(cutoff)?;
+    /// assert_eq!(filter.response(0.), Some((0., 0.)));
+    /// let (re, im) = filter.response(cutoff).unwrap();
+    /// assert!((re - 0.5).hypot(im - 0.5) < 1e-12);
+    /// # Ok::<(), chassis_dsp::eq::EqError>(())
+    /// ```
+    #[must_use]
+    pub fn response(&self, cycles_per_sample: f64) -> Option<(f64, f64)> {
+        let f = cycles_per_sample;
+        if !(0.0..=0.5).contains(&f) {
+            return None;
+        }
+        match f {
+            0.0 => return Some((0., 0.)),
+            0.5 => return Some((1., 0.)),
+            _ => {}
+        }
+        // Rotate numerator and denominator by exp(iπf). Measure the half
+        // angle from the nearer endpoint to retain the small component.
+        let (sin, cos) = if f <= 0.25 {
+            (PI * f).sin_cos()
+        } else {
+            let (s, c) = (PI * (0.5 - f)).sin_cos();
+            (c, s)
+        };
+        let real = (1. - self.pole) * cos;
+        let imag = (1. + self.pole) * sin;
+        let scale = 2. * self.feed * sin / real.mul_add(real, imag * imag);
+        Some((scale * imag, scale * real))
+    }
+
     /// Restore silence before the next input without changing the cutoff.
     pub fn reset(&mut self) {
         self.previous_input = 0.;
