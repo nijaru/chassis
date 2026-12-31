@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — reduce fractional-delay passband loss
+## Active milestone — combine fixed FIR stages in series
 
-A [linear half-sample tap](design/delay.md#linear-fractional-taps) loses about 3 dB at a quarter of the sample rate. When a parallel path can afford one more sample of minimum delay, four neighboring samples can give a flatter approximation. [Next task](next-runtime-slice.md): design a fixed four-tap Lagrange fractional delay and measure the headroom tradeoff.
+A caller adding a [fractional delay](design/fir.md#four-tap-lagrange-delay) to a fixed low-pass can render both stages separately, but their individual peak gains only bound the result. [Next task](next-runtime-slice.md): derive one response for the cascade so callers can inspect its actual sample gain and render it with one history.
+
+## Completed — reduce fractional-delay passband loss
+
+[Four-tap Lagrange design](design/fir.md#four-tap-lagrange-delay) reduces quarter-rate loss at a 1.5-sample delay. [Checks](design/validation.md#four-tap-lagrange-delay) quantify the resulting overshoot and delay variation.
 
 ## Completed — read a fractional delay tap
 

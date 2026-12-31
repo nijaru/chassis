@@ -1,9 +1,9 @@
-# Current task — reduce fractional-delay passband loss
+# Current task — combine fixed FIR stages in series
 
-[Milestone](roadmap.md#active-milestone--reduce-fractional-delay-passband-loss) · [Linear taps](design/delay.md#linear-fractional-taps) · [FIR headroom](design/fir.md#sample-peak-gain)
+[Milestone](roadmap.md#active-milestone--combine-fixed-fir-stages-in-series) · [Direct FIR](design/fir.md) · [Sample peak gain](design/fir.md#sample-peak-gain)
 
-At 1.5 samples of delay a linear tap attenuates a quarter-rate tone by about 3 dB. Four-point Lagrange interpolation can reduce this loss at the same alignment, at the cost of negative side taps and possible overshoot.
+A caller following a fixed low-pass with a four-tap fractional delay can inspect or render the entire path using one convolved impulse response. Multiplying the separate sample peak gains can overestimate the peak of the cascade.
 
-1. Generate a standalone four-tap f64 FIR response for a fixed delay of 1 + u samples, u in 0..=1. Return coefficients usable by the existing direct FIR and analysis operations without allocating history. Specify order, exact integer endpoints and invalid fractions. Keep scheduling, extra integer delay and sample-rate conversion out of scope.
-2. Check reproduction of constant through cubic inputs, symmetry under reversed fraction, half-sample phase and magnitude against independent references, and group delay away from the midpoint. Compare with the existing linear tap at the same delay. Measure worst-case sample gain and demonstrate it on a bounded input. Check heap behavior.
-3. Run focused release and workspace checks. Document minimum delay, headroom and the limits of the approximation, including the half-sample Nyquist null.
+1. Convolve two nonempty finite coefficient slices into caller storage of length N + M − 1 without preparing a processor or allocating scratch. Define length checks, failure behavior and numerical limits. Accept asymmetric and even-length responses. Keep nonlinear and time-varying stages outside the operation.
+2. Compare with two direct FIRs in series through both drains and with the product of complex responses. Include the low-pass plus fractional delay case, identity, mute, shifted impulses, cancellation, invalid inputs, overflow and heap behavior. Check combined sample gain against a sign-matched input.
+3. Run focused release and workspace checks. Document work and storage costs, rounding differences and why a combined response need not capture intermediate headroom requirements.

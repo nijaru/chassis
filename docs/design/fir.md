@@ -2,6 +2,16 @@
 
 [`fir::Fir`](../../crates/chassis-dsp/src/fir.rs) applies a short, fixed impulse response to one f64 stream. Pass a borrowed coefficient slice to `Fir::new` to share it across independent channels, or move a `Vec<f64>` into the filter to retain it without copying. `coefficients()` returns the original sequence in processing order. Setup rejects empty and non-finite sequences. A single coefficient applies a gain; an all-zero sequence is a valid mute.
 
+## Four-tap Lagrange delay
+
+Call [`fir::lagrange_delay(u)`](../../crates/chassis-dsp/src/fir.rs) for a fixed delay of 1 + u samples at DC. Pass the returned array by reference to `Fir::new`, [frequency response](measurement.md#frequency-response) or [sample peak gain](#sample-peak-gain). Design takes constant work with no history or heap allocation. Non-finite fractions and values outside 0..=1 return `DesignError::Fraction`.
+
+The four taps weight x[n], x[n−1], x[n−2] and x[n−3] in that order. They evaluate the cubic interpolating those samples at age 1 + u, between the two inner samples. This reproduces polynomials through degree three in exact arithmetic. The minimum delay is one sample because the interpolant needs a newer neighbor. At u = 0 and 1 the taps select ages one and two exactly. A four-tap `Fir` still reports three samples to drain. Use an [integer delay](delay.md) for any extra whole frames.
+
+At u = 0.5 the taps are [−1, 9, 9, −1]/16. They give 1.5 samples of [group delay](measurement.md#group-delay) below Nyquist. With c = cos(πf), magnitude is (3c − c³)/2, compared with c for a [linear tap](delay.md#linear-fractional-taps) at the same delay. At a quarter of the sample rate, loss falls from 3.01 dB to 1.07 dB. Both responses vanish at Nyquist. Other interior fractions generally have frequency-dependent group delay.
+
+Negative outer taps increase the worst-case sample gain to 1 + u(1 − u). At the midpoint a bounded input can reach 1.25 times its peak, about 1.94 dB above it. Leave headroom when mixing. This is a fixed FIR approximation, not a sample-rate converter. See [polynomial, response and peak checks](validation.md#four-tap-lagrange-delay).
+
 ## Blackman low-pass
 
 Use `blackman_low_pass(cutoff_hz / sample_rate, &mut taps)` to fill an odd-length f64 slice. The returned delay D = (N − 1)/2 is in samples. For a 65-tap filter at 48 kHz, a 6 kHz cutoff is 0.125 cycles per sample and the delay is 32 frames. Pass the taps to `Fir::new` and use a [delay line](delay.md) of 32 frames to align an unfiltered path. Draining the filter still takes 64 zero inputs.

@@ -412,6 +412,14 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Four-tap Lagrange delay
+
+At `bb96c5e` on macOS arm64 with Rust 1.98.0, [Lagrange tests](../../crates/chassis-dsp/tests/lagrange_delay.rs) checked 1,025 fractions. Reversing the fraction reversed the coefficients bit for bit on that grid. Degree-zero through degree-three moments agreed within 4e-15 absolute error, DC group delay within 1e-15 samples and sample peak gain within 5e-16. At fractions 0.25 and 0.75, quarter-rate group delay matched independent age-weighted sums within 1e-15 samples.
+
+At 1.5 samples of delay, 129 frequencies from DC through Nyquist matched the closed-form complex response within 1e-15. Magnitude exceeded that of a linear tap at every interior grid frequency. Group delay agreed with 1.5 within 1e-12 samples below Nyquist and was undefined at the null. The input [−1, 1, 1, −1] attained the predicted 1.25 peak. Other checks covered integer endpoints, tiny fractions, rejection and absence of thread-local heap traffic on measured paths.
+
+Release Lagrange, fractional tap, FIR headroom, FIR and response tests plus delay, FIR and response doctests passed 56 checks per mode. All 24 FIR benchmark cases passed verification per mode. Workspace totals were 798 default and 838 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Linear fractional delay taps
 
 At `b11955e` on macOS arm64 with Rust 1.98.0, [fractional delay tests](../../crates/chassis-dsp/tests/fractional_delay.rs) compared five taps on a shared seven-sample line with independent direct FIRs. On dyadic inputs the samples agreed exactly apart from signed zero across six block sizes, startup, wraparound and drain. At 67 priming positions, including the drain, five ages and five fractions matched explicit source indexing within 2e-16 absolute error. Other checks covered zero capacity, bitwise endpoint selection, finite extremes, rejected reads, unchanged history and no heap traffic on measured read paths.
