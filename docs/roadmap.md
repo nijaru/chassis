@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — crossfade two aligned signals
+## Active milestone — read a fractional delay tap
 
-A [live ramp](design/gain.md#live-linear-ramps) can drive a transition between two sources. Holding the sum of gains constant preserves identical signals but reduces the midpoint level of unrelated signals. [Next task](next-runtime-slice.md): expose complementary linear and equal-power gain pairs so callers can choose the appropriate mix.
+An even-length symmetric FIR delays its passband by a half-integer number of frames. An [integer delay](design/delay.md) alone cannot match that timing on a parallel path. [Next task](next-runtime-slice.md): let callers read a linearly interpolated tap and quantify the resulting high-frequency loss.
+
+## Completed — crossfade two aligned signals
+
+[Crossfade gains](design/gain.md#crossfade-gains) provide linear and equal-power pairs without controlling source timing. [Checks](design/validation.md#crossfade-gains) cover midpoint energy and peaks, endpoint precision and linked stereo transitions.
 
 ## Completed — reach a live target on an exact frame
 

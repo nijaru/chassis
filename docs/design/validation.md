@@ -412,6 +412,14 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Crossfade gains
+
+At `1b0b35c` on macOS arm64 with Rust 1.98.0, [crossfade tests](../../crates/chassis-dsp/tests/crossfade.rs) checked both laws at 4,097 positions. Gains were monotonic, reversing position swapped the pair, linear gains summed to one exactly on the grid and equal-power squared sums stayed within 5e-16 of one. Checks also covered exact endpoints and midpoint, the nearest interior positions, invalid input and no observed thread-local heap traffic.
+
+For unit-RMS identical, inverted and orthogonal bipolar inputs, measured midpoint mean squares agreed within 1e-15 with 1, 0 and 0.5 for linear gains and 2, 0 and 1 for equal power. The orthogonal equal-power mix still peaked at √2 within 1e-15. For each law all 134 split points of a 133-frame stereo render matched the independently scheduled reference bit for bit. Update 128 selected the incoming source exactly.
+
+Release crossfade, ramp, correlation, gain and stereo tests plus smoothing and gain doctests passed 37 checks per mode. Workspace totals were 786 default and 826 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Live linear ramps
 
 At `512d4b5` on macOS arm64 with Rust 1.98.0, [live ramp tests](../../crates/chassis-dsp/tests/linear_ramp.rs) checked every update of transitions from −3 to 7 lasting 1 through 257 frames. All 33,153 updates matched direct skips bit for bit and agreed with integer-weighted references within 1e-15 absolute error. A unity-to-zero fade over u64::MAX frames retained a penultimate value of 2⁻⁶⁴ and returned exact zero on the final update.

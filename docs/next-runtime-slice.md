@@ -1,9 +1,9 @@
-# Current task — crossfade two aligned signals
+# Current task — read a fractional delay tap
 
-[Milestone](roadmap.md#active-milestone--crossfade-two-aligned-signals) · [Live ramps](design/gain.md#live-linear-ramps) · [Correlation](design/measurement.md#zero-lag-correlation)
+[Milestone](roadmap.md#active-milestone--read-a-fractional-delay-tap) · [Tap order](design/delay.md#tap-order) · [Group delay](design/measurement.md#group-delay)
 
-When switching between two aligned paths, a caller can drive both gains from one position. Identical paths and unrelated sources need different gain laws. Neither law guarantees peak headroom or handles misalignment.
+A caller mixing a dry path with an even-length symmetric FIR needs a half-sample offset beyond the integer delay. Interpolating adjacent samples provides a cheap approximation, but it also changes magnitude. The caller must be able to evaluate that tradeoff.
 
-1. Provide allocation-free standalone gain pairs for linear and sine/cosine equal-power crossfades at a caller-supplied position from zero to one. Define exact endpoints, order, midpoint and invalid positions. Keep scheduling, channel linking, delay compensation and law selection with callers. Do not change runtime mixing or bypass policy.
-2. Verify gain and squared-gain sums, swapped positions, endpoint-adjacent values and invalid inputs. Drive a linked stereo transition with the live ramp across arbitrary partitions. Compare measured energy for identical, inverted and orthogonal equal-level inputs and check heap behavior.
-3. Run focused release and workspace checks. Document how correlation affects the midpoint, where extra headroom is needed and why equal power is not a loudness guarantee.
+1. Add a read-only linear interpolation operation for f64 delay history with an explicit current sample for age zero. Define integer and fractional coordinates, invalid and boundary cases, and preserve exact integer reads. Keep history advancement separate, with constant work and no allocation. This is not sample-rate conversion.
+2. Verify against independent two-tap FIR references, including startup, wraparound, priming, exact endpoints, arbitrary block schedules, rejection and heap behavior. Measure half-sample group delay and magnitude loss through the Nyquist null. Check the approximation against a parallel even-length symmetric FIR.
+3. Run focused release and workspace checks. Document how the caller advances history exactly once per sample, why interpolation is not a transparent delay and where alignment remains the caller’s responsibility.

@@ -32,6 +32,21 @@ For N > 0, the current value A is the starting boundary. The kth `advance()` ret
 
 Unlike [one-pole smoothing](#live-control-smoothing), this transition has a fixed finish. Unlike a [runtime ramp](../../crates/chassis-runtime/src/render.rs) between inclusive authored positions, it needs no source coordinate or parameter index. To include both endpoints in N rendered samples for N ≥ 2, emit the initial value first, then advance N − 1 times. Units are caller-defined: zero linear amplitude is silence, zero dB is unity. See [live ramp checks](validation.md#live-linear-ramps).
 
+## Crossfade gains
+
+Call [`gain::Crossfade::Linear.gains(p)`](../../crates/chassis-dsp/src/gain.rs) or `Crossfade::EqualPower.gains(p)` for a position p in 0..=1. Both return `Some([outgoing, incoming])` in linear amplitude units, with exact endpoints [1, 0] and [0, 1]. Non-finite and out-of-range positions return `None`. Apply the pair as a x + b y to aligned sources x and y. The calculation allocates nothing.
+
+| Law | Gains a, b | Midpoint | What stays constant in exact arithmetic |
+| --- | --- | --- | --- |
+| Linear | 1 − p, p | 0.5 each | a + b = 1 |
+| EqualPower | cos(πp/2), sin(πp/2) | 1/√2 each | a² + b² = 1 |
+
+For equal power the angle is measured from the nearer endpoint to preserve the quieter gain. Both midpoint gains use the same rounded constant so equal and opposite samples cancel. Drive the position with a [live linear ramp](#live-linear-ramps) or supply it directly. Advance once per frame and reuse the pair across linked channels. The caller keeps paths aligned and decides when to start, reverse or retire a path.
+
+At a fixed position, for equal nonzero input RMS R and [correlation](measurement.md#zero-lag-correlation) ρ, output mean square is R²(a² + b² + 2abρ). Identical inputs retain their level with linear gains but rise by about 3.01 dB at the equal-power midpoint. Orthogonal inputs lose about 3.01 dB there with linear gains and retain their RMS with equal power. Inverted copies cancel at either midpoint. These are fixed-position results, not predictions of loudness over a moving fade.
+
+Allow up to √2 times the larger input sample peak for equal power, even for orthogonal signals: individual samples can still reinforce. Linear mixing stays within the larger peak in exact arithmetic. Neither law clips or compensates latency. See [gain and energy checks](validation.md#crossfade-gains).
+
 ## Signal and coordinates
 
 `new(trim_db, points)` rejects non-increasing positions and requires the trim alone and the trim plus each offset to convert to finite, strictly positive amplitudes. There is no implicit mute, clipping, smoothing or saturation of output samples. An empty series applies trim alone. A single point applies everywhere. Otherwise hold the nearest endpoint outside the series.
