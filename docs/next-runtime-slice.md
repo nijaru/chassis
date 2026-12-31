@@ -1,9 +1,9 @@
-# Current task — separate DC offset from varying signal level
+# Current task — reject DC in a continuous stream
 
-[Milestone](roadmap.md#active-milestone--separate-dc-offset-from-varying-signal-level) · [RMS](design/measurement.md#rms) · [Mid/side stereo](design/stereo.md)
+[Milestone](roadmap.md#active-milestone--reject-dc-in-a-continuous-stream) · [Mean and centered RMS](design/measurement.md#mean-and-centered-rms) · [Frequency response](design/measurement.md#frequency-response)
 
-For left = 1 + x and right = 1 − x, the mono average is constant even when the channels have substantial varying energy. A caller inspecting a stream needs both the signed mean and the RMS of deviations from that mean. Subtracting the squared mean from total mean square can erase a small signal on a large offset.
+A caller feeding a biased stream into a compressor or a mix needs a causal way to reject DC. Per-block mean subtraction changes the result with the block size. A first-order high-pass can preserve history across arbitrary blocks without buffering the recording.
 
-1. Provide a standalone one-shot and streaming measurement on caller-selected samples. Use population normalization, bounded storage and no allocation. Specify empty and invalid inputs, retry, reset, count limits and numerical range. Leave DC removal and window selection to callers.
-2. Compare with independent centered references including constants, alternating signs, a weak signal on a large offset, extreme scales and the stereo example above. Test partition invariance, rejection and heap behavior. Preserve existing RMS and correlation semantics.
-3. Run focused release and workspace checks. Document when the mean describes only the selected interval and why centered RMS is not a high-pass filter or a loudness reading.
+1. Provide a standalone f64 first-order high-pass for one channel, with a caller-selected half-power cutoff in cycles per sample and unity gain at Nyquist. Support samples, in-place blocks and reset. Define startup, stable representable limits, headroom and tail behavior. Keep cutoff choice and channel policy outside the filter.
+2. Verify against independent step and sinusoidal references, including DC rejection, cutoff gain, phase and Nyquist. Check low cutoffs, invalid inputs, state reset, arbitrary partitions and heap behavior. Distinguish finite capture error from the ideal response.
+3. Run focused release and workspace checks. Document why this changes low-frequency content and phase rather than simply removing the mean of a selection.

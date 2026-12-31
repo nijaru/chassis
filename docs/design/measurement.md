@@ -225,6 +225,19 @@ Two equal high samples at the right-channel end exercised delayed estimates. Rea
 
 Sample peak, RMS and estimated true peak do not measure integrated loudness. Applications can feed a program meter directly with their chosen channels and range. Backend selection, handling a missing reading, normalization targets and output checks belong to the application. No loudness backend is required by this package.
 
+## Mean and centered RMS
+
+Call [`meter::centered_level(&samples)`](../../crates/chassis-dsp/src/meter/centered.rs) on one channel or use `meter::CenteredMeter` across successive blocks. Both return a `CenteredLevel` in linear sample units:
+
+- `mean` is the signed arithmetic mean μ of all N samples, including zeros.
+- `centered_rms` is √(Σ(x − μ)² / N). This is the population standard deviation, not an estimate with divisor N − 1. A single sample has zero centered RMS.
+
+For example, let x alternate between ±0.125, with left = 1 + x and right = 1 − x. Their [correlation](#zero-lag-correlation) exceeds 0.96. The [mono average](stereo.md) has [RMS](#rms) one, but its centered RMS is zero: only the shared offset remains. A nonzero mean over part of a waveform need not indicate persistent DC. This measurement neither high-pass filters the signal nor estimates loudness.
+
+`CenteredMeter::observe` accepts empty blocks. Non-finite input or a cumulative count above 2⁵³ returns `None` without accepting any of the block. Correct and retry it. `reading()` gives the cumulative result without consuming it, or `None` before any samples or after `reset()`. The one-shot form returns `None` for empty or rejected input. Both use one pass and constant storage without allocation. Block boundaries do not change the sample order or result.
+
+Subtracting mean squared from total mean square loses small variations on large offsets. Instead, given n previous samples with sum S, each new x adds (n x − S)² / (n (n + 1)) to the sum of squared deviations for n > 0. The meter forms the residual with fused multiply-add and both parts of a compensated sum, before rounding the mean. It scales by powers of two as input grows and compensates the deviation sum as well. This keeps intermediate magnitudes bounded for finite f64 input. Terms tiny relative to the largest sample can still disappear, subnormal results have limited precision, and final overflow from rounding saturates at the finite limit. See [numerical checks](validation.md#mean-and-centered-rms).
+
 ## RMS
 
 `chassis_dsp::meter::rms` measures one block; `RmsMeter` accumulates across blocks with no allocation.

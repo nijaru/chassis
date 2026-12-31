@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — separate DC offset from varying signal level
+## Active milestone — reject DC in a continuous stream
 
-[Correlation](design/measurement.md#zero-lag-correlation) and [RMS](design/measurement.md#rms) include DC. A shared offset can make two channels appear strongly correlated even when their varying parts cancel in mono. [Next task](next-runtime-slice.md): measure signed mean and RMS about the mean across blocks without retaining a capture.
+A streaming processor cannot subtract a whole-recording [mean](design/measurement.md#mean-and-centered-rms) before it sees the recording. Subtracting each block’s mean makes the audio depend on block boundaries. [Next task](next-runtime-slice.md): provide a standalone first-order high-pass filter with a caller-selected cutoff and continuous history.
+
+## Completed — separate DC offset from varying signal level
+
+[Mean and centered RMS](design/measurement.md#mean-and-centered-rms) measure signed offset and population deviation in one pass. [Checks](design/validation.md#mean-and-centered-rms) resolve adjacent sample values and compare against a two-pass reference.
 
 ## Completed — process stereo as mid and side
 

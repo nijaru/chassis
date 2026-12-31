@@ -412,6 +412,14 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Mean and centered RMS
+
+At `30ae6c5` on macOS arm64 with Rust 1.98.0, [centered level tests](../../crates/chassis-dsp/tests/centered.rs) measured 4,096 repetitions of adjacent f64 pairs in both orders at 2⁻⁹⁰⁰, 1 and 2⁹⁰⁰. Centered RMS divided by sample spacing agreed with 0.5 within 1e-15 even though the reported mean rounded to an endpoint. Three copies of −0.1 reproduced that mean exactly after correcting the division residual.
+
+For 257 integer offsets on a bias of 2⁵⁰, centered RMS agreed within 3e-14 with a two-pass reference computed before adding the bias. All 258 split points matched both one-shot results bit for bit. Tests also covered constant signals, opposite extremes, cancellation, mono fold-down, reset, retry and the 2⁵³ count limit. Thread-local probes detected no heap traffic on measured paths.
+
+Release DSP unit tests, centered level, meter, stereo and correlation tests and meter doctests passed 41 checks by default and 43 with all features. Workspace totals were 753 default and 793 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Mid-side stereo
 
 At `0d01be2` on macOS arm64 with Rust 1.98.0, [stereo tests](../../crates/chassis-dsp/tests/stereo.rs) used all 1,024 signed five-bit input pairs in one block. Mono sample peak and combined energy matched integer references exactly, and mono RMS agreed within 1e-15. All 98 split points of a 97-frame signal matched frame encoding bit for bit. Decoding in seven-frame blocks recovered both channels within f64::EPSILON absolute error on that signal.
