@@ -36,6 +36,121 @@ impl fmt::Display for LengthMismatch {
 
 impl core::error::Error for LengthMismatch {}
 
+/// Frame counts supplied to a mono send that could not be mixed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BusLengthMismatch {
+    /// Left destination length.
+    pub left: usize,
+    /// Right destination length.
+    pub right: usize,
+    /// Mono source length.
+    pub source: usize,
+    /// Gain pair count, or `None` for a fixed pair.
+    pub pairs: Option<usize>,
+}
+
+impl fmt::Display for BusLengthMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "mono send lengths differ: left {}, right {}, source {}",
+            self.left, self.right, self.source
+        )?;
+        if let Some(pairs) = self.pairs {
+            write!(f, ", gain pairs {pairs}")?;
+        }
+        Ok(())
+    }
+}
+
+impl core::error::Error for BusLengthMismatch {}
+
+/// Add an aligned mono source to a planar bus at fixed `[left, right]` gains.
+///
+/// Each output keeps its previous value plus the source times its linear
+/// gain. Clear the bus yourself for a fresh mix. Use finite samples and gains
+/// with headroom for the products and running sums. No clipping, numerical
+/// validation or allocation. See [`add_mono_per_frame`] for moving gains.
+///
+/// # Errors
+/// Unequal slice lengths leave both destinations unchanged.
+///
+/// ```
+/// use chassis_dsp::stereo::add_mono;
+/// let mut left = [0.25, 0.];
+/// let mut right = [0., 0.5];
+/// add_mono(&mut left, &mut right, &[1., -1.], [0.75, 0.25])?;
+/// assert_eq!(left, [1., -0.75]);
+/// assert_eq!(right, [0.25, 0.25]);
+/// # Ok::<(), chassis_dsp::stereo::BusLengthMismatch>(())
+/// ```
+pub fn add_mono(
+    left: &mut [f64],
+    right: &mut [f64],
+    source: &[f64],
+    gains: [f64; 2],
+) -> Result<(), BusLengthMismatch> {
+    add_pairs(
+        left,
+        right,
+        source,
+        core::iter::repeat_n(gains, source.len()),
+    )
+    .map_err(|error| BusLengthMismatch {
+        pairs: None,
+        ..error
+    })
+}
+
+/// Like [`add_mono`], with a `[left, right]` gain pair for each source frame.
+///
+/// For a pan, use [`crate::gain::Crossfade`] with positions from 0 (left)
+/// to 1 (right). The gains affect only the new source, not the existing mix.
+///
+/// # Errors
+/// All four lengths must match or both destinations remain unchanged.
+///
+/// ```
+/// use chassis_dsp::{gain::Crossfade, stereo::add_mono_per_frame};
+/// let gains = [0., 0.5, 1.].map(|p| Crossfade::Linear.gains(p).unwrap());
+/// let mut left = [0.; 3];
+/// let mut right = [0.; 3];
+/// add_mono_per_frame(&mut left, &mut right, &[1.; 3], &gains)?;
+/// assert_eq!(left, [1., 0.5, 0.]);
+/// assert_eq!(right, [0., 0.5, 1.]);
+/// # Ok::<(), chassis_dsp::stereo::BusLengthMismatch>(())
+/// ```
+pub fn add_mono_per_frame(
+    left: &mut [f64],
+    right: &mut [f64],
+    source: &[f64],
+    gains: &[[f64; 2]],
+) -> Result<(), BusLengthMismatch> {
+    add_pairs(left, right, source, gains.iter().copied())
+}
+
+fn add_pairs(
+    left: &mut [f64],
+    right: &mut [f64],
+    source: &[f64],
+    gains: impl ExactSizeIterator<Item = [f64; 2]>,
+) -> Result<(), BusLengthMismatch> {
+    let n = source.len();
+    if left.len() != n || right.len() != n || gains.len() != n {
+        return Err(BusLengthMismatch {
+            left: left.len(),
+            right: right.len(),
+            source: n,
+            pairs: Some(gains.len()),
+        });
+    }
+    for ((l, r), (&x, [a, b])) in left.iter_mut().zip(right).zip(source.iter().zip(gains)) {
+        *l += a * x;
+        *r += b * x;
+    }
+    Ok(())
+}
+
 /// Apply two rows of linear gains to the same `[left, right]` input.
 ///
 /// `[[a, b], [c, d]]` returns `[a * L + b * R, c * L + d * R]`.
