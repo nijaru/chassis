@@ -145,6 +145,10 @@ pub enum FirError {
     Asymmetric,
     /// Both linear band gains must be finite.
     NonFiniteGain,
+    /// The cascade output must hold exactly N + M − 1 coefficients.
+    CascadeLength,
+    /// A convolved coefficient was not finite.
+    CascadeOverflow,
     /// A mixed coefficient was not finite.
     MixOverflow,
     /// The computed sample peak gain was not finite.
@@ -161,6 +165,8 @@ impl fmt::Display for FirError {
             Self::EvenLength => "expected an odd tap count for a complementary split",
             Self::Asymmetric => "expected symmetric taps for a complementary split",
             Self::NonFiniteGain => "FIR band gains must be finite",
+            Self::CascadeLength => "expected N + M - 1 cascade coefficients",
+            Self::CascadeOverflow => "cascaded FIR coefficient overflowed",
             Self::MixOverflow => "mixed FIR coefficient overflowed",
             Self::GainOverflow => "FIR sample peak gain overflowed",
             Self::Allocation => "could not reserve FIR history",
@@ -190,6 +196,54 @@ fn split_center(taps: &[f64]) -> Result<usize, FirError> {
         return Err(FirError::Asymmetric);
     }
     Ok(center)
+}
+
+/// Write the impulse response of two fixed FIRs in series, in [`Fir`] order.
+///
+/// For lengths N and M, provide exactly N + M − 1 slots, including any
+/// leading or trailing zeros. The combined drain is the sum of both drains.
+/// This takes O(NM) work and constant extra space without allocation.
+///
+/// Equivalent to serial filtering in exact arithmetic. Compensated sums
+/// reduce cancellation error, but products can round or underflow. Use
+/// separate filters if the intermediate signal is needed or modified.
+///
+/// # Errors
+/// Leaves `output` unchanged if either input is empty or non-finite, the
+/// length is wrong, or a product or running sum overflows.
+///
+/// ```
+/// use chassis_dsp::fir::{cascade, sample_peak_gain};
+/// let mut taps = [0.; 3];
+/// cascade(&[0.5, 0.5], &[1., -1.], &mut taps)?;
+/// assert_eq!(taps, [0.5, 0., -0.5]);
+/// assert_eq!(sample_peak_gain(&taps)?, 1.);
+/// # Ok::<(), chassis_dsp::fir::FirError>(())
+/// ```
+pub fn cascade(first: &[f64], second: &[f64], output: &mut [f64]) -> Result<(), FirError> {
+    validate(first)?;
+    validate(second)?;
+    if first.len().checked_add(second.len() - 1) != Some(output.len()) {
+        return Err(FirError::CascadeLength);
+    }
+    let coefficients = (0..output.len()).map(|k| {
+        // Only visit pairs whose ages sum to k.
+        let start = (k + 1).saturating_sub(second.len());
+        let end = (k + 1).min(first.len());
+        let mut sum = Sum::default();
+        for i in start..end {
+            sum.add(first[i] * second[k - i]);
+        }
+        sum.value()
+    });
+    // Recompute rather than allocating a temporary response for rollback.
+    if coefficients.clone().any(|x| !x.is_finite()) {
+        return Err(FirError::CascadeOverflow);
+    }
+    for (slot, coefficient) in output.iter_mut().zip(coefficients) {
+        *slot = coefficient;
+    }
+    Ok(())
 }
 
 /// Replace a symmetric response with the fixed linear mix of its two bands.
