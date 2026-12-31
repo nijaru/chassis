@@ -10,13 +10,15 @@ use core::{
 };
 use std::borrow::Cow;
 
-/// Invalid linear-phase low-pass design request.
+/// Invalid FIR design request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DesignError {
-    /// This design accepts odd lengths from 5 through `u32::MAX`.
+    /// The Blackman low-pass accepts odd lengths from 5 through `u32::MAX`.
     TapCount,
     /// The cutoff must lie strictly between DC and Nyquist.
     Cutoff,
+    /// The fractional part of a Lagrange delay must be in `0..=1`.
+    Fraction,
 }
 
 impl fmt::Display for DesignError {
@@ -24,11 +26,55 @@ impl fmt::Display for DesignError {
         f.write_str(match self {
             Self::TapCount => "expected an odd tap count from 5 through u32::MAX",
             Self::Cutoff => "expected a cutoff strictly between 0 and 0.5 cycles per sample",
+            Self::Fraction => "expected a delay fraction in 0..=1",
         })
     }
 }
 
 impl core::error::Error for DesignError {}
+
+/// Four Lagrange taps for a fixed delay of `1 + fraction` samples at DC.
+///
+/// The taps weight the current input through the input three samples ago,
+/// in [`Fir`] order. Fractions zero and one give exact one- and two-sample
+/// delays. At half a sample the response is symmetric with a Nyquist null;
+/// other interior fractions have frequency-dependent group delay. Negative
+/// outer taps can cause overshoot. No history or heap allocation is needed.
+///
+/// # Errors
+/// Returns [`DesignError::Fraction`] for non-finite fractions or values
+/// outside `0..=1`.
+///
+/// ```
+/// use chassis_dsp::fir::{Fir, lagrange_delay, sample_peak_gain};
+/// let taps = lagrange_delay(0.5)?;
+/// assert_eq!(sample_peak_gain(&taps)?, 1.25);
+/// let mut filter = Fir::new(&taps)?;
+/// let mut impulse = [1., 0., 0., 0.];
+/// filter.process(&mut impulse);
+/// assert_eq!(impulse, taps);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn lagrange_delay(fraction: f64) -> Result<[f64; 4], DesignError> {
+    match fraction {
+        0.0 => return Ok([0., 1., 0., 0.]),
+        1.0 => return Ok([0., 0., 1., 0.]),
+        u if !(0.0..=1.0).contains(&u) => return Err(DesignError::Fraction),
+        _ => {}
+    }
+    // Evaluate the basis on ages 0, 1, 2, 3 at 1 + u. Keep u separate
+    // so a small offset isn't lost by subtracting 1 from the delay.
+    let u = fraction;
+    let v = 1. - u;
+    let outer = -u * v;
+    let inner = (1. + u) * (1. + v) * 0.5;
+    Ok([
+        outer * (1. + v) / 6.,
+        inner * v,
+        inner * u,
+        outer * (1. + u) / 6.,
+    ])
+}
 
 /// Write an odd-length Blackman-windowed low-pass impulse response.
 ///
