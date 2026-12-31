@@ -4,7 +4,7 @@
 mod heap;
 
 use chassis_dsp::{
-    gain::Crossfade,
+    gain::{Crossfade, mix, mix_per_frame},
     meter::{rms, sample_peak},
     smooth::LinearRamp,
 };
@@ -88,13 +88,13 @@ fn measured_midpoint_power_depends_on_correlation() {
         ([1., 1., -1., -1.], 0.5, 1.),
     ] {
         for (law, power) in LAWS.into_iter().zip([linear_power, equal_power]) {
-            let [a, b] = law.gains(0.5).unwrap();
-            let mix: [f64; 4] = std::array::from_fn(|i| a * x[i] + b * y[i]);
-            assert!((rms(&mix).powi(2) - power).abs() < 1e-15);
+            let mut mixed = x;
+            mix(&mut mixed, &y, law.gains(0.5).unwrap()).unwrap();
+            assert!((rms(&mixed).powi(2) - power).abs() < 1e-15);
             if power == 0. {
-                assert_eq!(sample_peak(&mix).to_bits(), 0);
+                assert_eq!(sample_peak(&mixed).to_bits(), 0);
             } else if law == Crossfade::EqualPower {
-                assert!((sample_peak(&mix) - 2_f64.sqrt()).abs() < 1e-15);
+                assert!((sample_peak(&mixed) - 2_f64.sqrt()).abs() < 1e-15);
             }
         }
     }
@@ -115,20 +115,24 @@ fn live_stereo_fade_reaches_the_other_source_across_every_split() {
         for split in 0..=reference.len() {
             let mut position = LinearRamp::new(0.).unwrap();
             position.set_target(1., 128).unwrap();
-            let mut audio = [from; 133];
-            let (first, second) = audio.split_at_mut(split);
-            for block in [first, second] {
-                for frame in block {
-                    let [a, b] = law.gains(position.advance()).unwrap();
-                    for (sample, other) in frame.iter_mut().zip(to) {
-                        *sample = a * *sample + b * other;
-                    }
+            let mut audio = from.map(|x| [x; 133]);
+            let incoming = to.map(|x| [x; 133]);
+            let mut scratch = [[0.; 2]; 133];
+            for range in [0..split, split..reference.len()] {
+                let gains = &mut scratch[..range.len()];
+                for pair in &mut *gains {
+                    *pair = law.gains(position.advance()).unwrap();
+                }
+                for (out, other) in audio.iter_mut().zip(&incoming) {
+                    mix_per_frame(&mut out[range.clone()], &other[range.clone()], gains).unwrap();
                 }
             }
-            for (actual, expected) in audio.iter().zip(reference) {
-                assert_eq!(actual.map(f64::to_bits), expected.map(f64::to_bits));
+            for (ch, channel) in audio.iter().enumerate() {
+                for (&actual, expected) in channel.iter().zip(reference) {
+                    assert_eq!(actual.to_bits(), expected[ch].to_bits());
+                }
+                assert_eq!(channel[127].to_bits(), to[ch].to_bits());
             }
-            assert_eq!(audio[127].map(f64::to_bits), to.map(f64::to_bits));
         }
     }
     guard.assert_empty();

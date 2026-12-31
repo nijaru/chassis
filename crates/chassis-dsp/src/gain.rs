@@ -1,4 +1,4 @@
-//! Amplitude conversions, crossfades and sample-positioned gain without a runtime.
+//! Amplitude conversions, block mixing, crossfades and sample-positioned gain.
 
 use crate::{fourier::Sum, meter::RmsMeter};
 use core::{
@@ -58,6 +58,117 @@ impl Crossfade {
             },
         })
     }
+}
+
+/// An audio block or per-frame gain schedule has the wrong length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MixLengthMismatch {
+    /// The two audio blocks must cover the same frames.
+    Audio {
+        /// Frame count of the block being overwritten.
+        first: usize,
+        /// Frame count of the other source.
+        second: usize,
+    },
+    /// Each audio frame needs one gain pair.
+    Gains {
+        /// Frame count shared by both audio blocks.
+        frames: usize,
+        /// Number of available gain pairs.
+        pairs: usize,
+    },
+}
+
+impl fmt::Display for MixLengthMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Audio { first, second } => {
+                write!(f, "mix block lengths differ: {first} and {second}")
+            }
+            Self::Gains { frames, pairs } => {
+                write!(f, "expected {frames} mix gain pairs, got {pairs}")
+            }
+        }
+    }
+}
+
+impl core::error::Error for MixLengthMismatch {}
+
+/// Mix two aligned mono blocks into `first` with fixed linear gains `[a, b]`.
+///
+/// Each sample becomes `a * first[i] + b * second[i]`. Supply finite samples
+/// and gains with headroom for both products and their sum. No clipping,
+/// normalization, numerical validation or allocation. See [`mix_per_frame`]
+/// for moving gains.
+///
+/// # Errors
+/// Unequal lengths leave `first` unchanged. Two empty blocks are valid.
+///
+/// ```
+/// use chassis_dsp::gain::mix;
+/// let mut dry = [1., -0.5];
+/// mix(&mut dry, &[0., 0.5], [0.25, 0.75])?;
+/// assert_eq!(dry, [0.25, 0.25]);
+/// # Ok::<(), chassis_dsp::gain::MixLengthMismatch>(())
+/// ```
+pub fn mix(first: &mut [f64], second: &[f64], gains: [f64; 2]) -> Result<(), MixLengthMismatch> {
+    mix_pairs(first, second, core::iter::repeat_n(gains, first.len()))
+}
+
+/// Like [`mix`], with one `[first, second]` linear gain pair per frame.
+///
+/// Generate gains once per block and reuse them across linked channels.
+/// Only lengths are checked. Mixing takes one pass and no allocation.
+///
+/// # Errors
+/// All three slices must have the same length, otherwise `first` is unchanged.
+///
+/// ```
+/// use chassis_dsp::{gain::{Crossfade, mix_per_frame}, smooth::LinearRamp};
+/// let mut ramp = LinearRamp::new(0.)?;
+/// ramp.set_target(1., 4)?;
+/// let mut gains = [[0.; 2]; 4];
+/// for pair in &mut gains {
+///     *pair = Crossfade::Linear.gains(ramp.advance()).unwrap();
+/// }
+/// let mut left = [1.; 4];
+/// let mut right = [-1.; 4];
+/// mix_per_frame(&mut left, &[0.; 4], &gains)?;
+/// mix_per_frame(&mut right, &[0.; 4], &gains)?;
+/// assert_eq!(left, [0.75, 0.5, 0.25, 0.]);
+/// assert_eq!(right, [-0.75, -0.5, -0.25, 0.]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn mix_per_frame(
+    first: &mut [f64],
+    second: &[f64],
+    gains: &[[f64; 2]],
+) -> Result<(), MixLengthMismatch> {
+    mix_pairs(first, second, gains.iter().copied())
+}
+
+fn mix_pairs(
+    first: &mut [f64],
+    second: &[f64],
+    gains: impl ExactSizeIterator<Item = [f64; 2]>,
+) -> Result<(), MixLengthMismatch> {
+    let frames = first.len();
+    if second.len() != frames {
+        return Err(MixLengthMismatch::Audio {
+            first: frames,
+            second: second.len(),
+        });
+    }
+    if gains.len() != frames {
+        return Err(MixLengthMismatch::Gains {
+            frames,
+            pairs: gains.len(),
+        });
+    }
+    for ((x, &y), [a, b]) in first.iter_mut().zip(second).zip(gains) {
+        *x = a * *x + b * y;
+    }
+    Ok(())
 }
 
 /// Convert decibels to a linear amplitude ratio: `10^(db / 20)`.
