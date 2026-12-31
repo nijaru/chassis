@@ -143,8 +143,10 @@ pub enum FirError {
     EvenLength,
     /// A complementary split requires equal coefficients on either side of center.
     Asymmetric,
-    /// Both linear band gains must be finite.
+    /// Both linear mix gains must be finite.
     NonFiniteGain,
+    /// The parallel mix output must hold exactly max(N, M) coefficients.
+    MixLength,
     /// The cascade output must hold exactly N + M − 1 coefficients.
     CascadeLength,
     /// A convolved coefficient was not finite.
@@ -164,7 +166,8 @@ impl fmt::Display for FirError {
             Self::NonFinite => "FIR coefficients must be finite",
             Self::EvenLength => "expected an odd tap count for a complementary split",
             Self::Asymmetric => "expected symmetric taps for a complementary split",
-            Self::NonFiniteGain => "FIR band gains must be finite",
+            Self::NonFiniteGain => "FIR mix gains must be finite",
+            Self::MixLength => "expected as many FIR mix coefficients as the longer path",
             Self::CascadeLength => "expected N + M - 1 cascade coefficients",
             Self::CascadeOverflow => "cascaded FIR coefficient overflowed",
             Self::MixOverflow => "mixed FIR coefficient overflowed",
@@ -236,14 +239,88 @@ pub fn cascade(first: &[f64], second: &[f64], output: &mut [f64]) -> Result<(), 
         }
         sum.value()
     });
+    write_response(output, coefficients, FirError::CascadeOverflow)
+}
+
+fn write_response(
+    output: &mut [f64],
+    coefficients: impl ExactSizeIterator<Item = f64> + Clone,
+    overflow: FirError,
+) -> Result<(), FirError> {
+    debug_assert_eq!(output.len(), coefficients.len());
     // Recompute rather than allocating a temporary response for rollback.
     if coefficients.clone().any(|x| !x.is_finite()) {
-        return Err(FirError::CascadeOverflow);
+        return Err(overflow);
     }
     for (slot, coefficient) in output.iter_mut().zip(coefficients) {
         *slot = coefficient;
     }
     Ok(())
+}
+
+/// Mix two fixed FIR paths driven by the same input, in [`Fir`] order.
+///
+/// Gains are `[first, second]` in linear amplitude units. Weights apply at
+/// equal sample ages, with zeros after the shorter response. No automatic
+/// delay compensation: use `[1.]` for dry or `[0., 1.]` for dry delayed by
+/// one sample. Takes linear work and constant space without allocation.
+///
+/// Equivalent in exact arithmetic to mixing the two filtered signals at
+/// fixed gains. For changing gains, mix the signals instead. For a low
+/// response and its aligned complement, see [`mix_complementary`].
+///
+/// # Errors
+/// Leaves `output` unchanged for empty or non-finite responses, non-finite
+/// gains, an output length other than `max(first.len(), second.len())`, or
+/// a non-finite computed coefficient.
+///
+/// ```
+/// use chassis_dsp::fir::mix_parallel;
+/// let mut taps = [0.; 3];
+/// mix_parallel(&[0., 1.], &[0.25, 0.5, 0.25], [0.5, 0.5], &mut taps)?;
+/// assert_eq!(taps, [0.125, 0.75, 0.125]);
+/// # Ok::<(), chassis_dsp::fir::FirError>(())
+/// ```
+pub fn mix_parallel(
+    first: &[f64],
+    second: &[f64],
+    [a, b]: [f64; 2],
+    output: &mut [f64],
+) -> Result<(), FirError> {
+    validate(first)?;
+    validate(second)?;
+    if !a.is_finite() || !b.is_finite() {
+        return Err(FirError::NonFiniteGain);
+    }
+    if output.len() != first.len().max(second.len()) {
+        return Err(FirError::MixLength);
+    }
+    let coefficients = (0..output.len()).map(|k| {
+        let x = first.get(k).copied().unwrap_or(0.);
+        let y = second.get(k).copied().unwrap_or(0.);
+        weighted_sum(a, x, b, y)
+    });
+    write_response(output, coefficients, FirError::MixOverflow)
+}
+
+fn weighted_sum(a: f64, x: f64, b: f64, y: f64) -> f64 {
+    // Recover the rounded product's residual when cancellation exposes it.
+    // Fuse the other product so it need not fit before addition.
+    let ax = a * x;
+    if ax.is_finite() {
+        return b.mul_add(y, ax) + a.mul_add(x, -ax);
+    }
+    let by = b * y;
+    if by.is_finite() {
+        return a.mul_add(x, by) + b.mul_add(y, -by);
+    }
+    // Both products overflowed, so all four factors exceed one in magnitude.
+    // Scaling each by 2^-512 is exact and brings both products into range.
+    let down = 2_f64.powi(-512);
+    let up = 2_f64.powi(512);
+    let (a, x, b, y) = (a * down, x * down, b * down, y * down);
+    let ax = a * x;
+    (b.mul_add(y, ax) + a.mul_add(x, -ax)) * up * up
 }
 
 /// Replace a symmetric response with the fixed linear mix of its two bands.
