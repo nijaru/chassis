@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — add a mono source to a stereo bus
+## Active milestone — track phase for periodic modulation
 
-A mixer needs to add one source to two existing channels without overwriting either mix or duplicating the source. [Next task](next-runtime-slice.md): accumulate a mono block into aligned stereo buffers using fixed or moving left/right gains.
+A [linear ramp](design/gain.md#live-linear-ramps) reaches a destination once. Repeating motion such as a moving pan needs phase that continues through rate changes and block boundaries. [Next task](next-runtime-slice.md): provide a standalone phase accumulator in turns, independent of waveform and destination.
+
+## Completed — add a mono source to a stereo bus
+
+[Mono sends](design/stereo.md#mono-sends) add one source to both channels without clearing previous contributions. [Checks](design/validation.md#mono-sends) cover moving pan, center energy, multiple sources and transactional length errors.
 
 ## Completed — transform stereo channels in place
 

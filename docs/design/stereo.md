@@ -19,6 +19,16 @@ This convention preserves the level of a centered signal. It is not the power-pr
 
 If processing only one path adds delay, align the other path before decoding. For example, match an odd symmetric [FIR](fir.md#complementary-bands) on side with an [integer delay](delay.md) of (N − 1)/2 on mid. The caller chooses the filters, headroom and routing.
 
+## Mono sends
+
+Call [`stereo::add_mono(&mut left, &mut right, source, [a, b])`](../../crates/chassis-dsp/src/stereo.rs) to add one aligned mono block to a stereo bus. For each sample x the outputs become L + ax and R + bx. Start with zeroed destinations for a fresh mix, then call once per source without clearing between calls. Negative gains invert the contribution. In contrast, [mixing two sources into one block](gain.md#audio-block-mixing) weights both the destination and the incoming audio.
+
+For moving gains use `add_mono_per_frame(&mut left, &mut right, source, pairs)`. Each pair contains left and right linear gains for the same mono sample. Generate one pair per frame with [`Crossfade::gains`](gain.md#crossfade-gains) for a pan from 0 (hard left) to 1 (hard right). For a sweep including both endpoints, read a [linear ramp](gain.md#live-linear-ramps) at its initial position before advancing. Keep that ramp across blocks and reuse the pair storage.
+
+With a silent bus, linear center sends half the amplitude to each channel, so the sum of squared outputs is half the squared input. Equal-power center sends 1/√2 to each and preserves that sum. Neither law limits the bus: two identical unit sources at equal-power center reach √2 on each channel.
+
+All slice lengths must match, including the gain schedule when present. An empty send succeeds. On mismatch, `BusLengthMismatch` reports the supplied counts and neither destination changes. The operation makes one pass without allocation or a second copy of the source. Only lengths are checked. Supply finite audio and gains with room for each product and running sum. Ordinary f64 arithmetic applies, so accumulation order can affect rounding and zero gain does not suppress NaN. See [mono send checks](validation.md#mono-sends).
+
 ## Fixed stereo matrices
 
 Use [`stereo::apply_matrix([left, right], rows)`](../../crates/chassis-dsp/src/stereo.rs) for a frame or `apply_matrix_planar(&mut left, &mut right, rows)` for a block. Each row gives the linear gains from left and right to one output. With rows [[a, b], [c, d]], the outputs are aL + bR and cL + dR. Both use the original frame. Two successive [mono mixes](gain.md#audio-block-mixing) can overwrite L before the second row reads it.

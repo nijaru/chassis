@@ -1,9 +1,9 @@
-# Current task — add a mono source to a stereo bus
+# Current task — track phase for periodic modulation
 
-[Milestone](roadmap.md#active-milestone--add-a-mono-source-to-a-stereo-bus) · [Audio block mixing](design/gain.md#audio-block-mixing) · [Crossfade gains](design/gain.md#crossfade-gains)
+[Milestone](roadmap.md#active-milestone--track-phase-for-periodic-modulation) · [Mono sends](design/stereo.md#mono-sends) · [Coherent test tones](design/measurement.md#coherent-test-tones)
 
-A mono source with a moving pan needs two gains per frame. Add its contributions directly to the existing left and right mixes without constructing a stereo copy or overwriting previous sources.
+A repeating pan or gain control needs one shared phase per frame. Its rate can change without restarting the cycle. Unlike a coherent measurement tone, the control need not complete an integer number of cycles in a capture.
 
-1. Provide allocation-free planar accumulation with fixed or per-frame left/right gains. Validate all lengths before either destination changes. Compare with the existing block mixer and stereo traversal. Keep pan law, schedule generation and bus clearing with the caller.
-2. Verify independent scalar sums on nonzero buses, multiple sources, polarity, hard left and right, center energy and headroom. Exercise a moving schedule across block partitions, empty and malformed slices, preservation on failure and heap behavior.
-3. Run focused release and workspace checks. Document how to reuse crossfade laws for mono panning and why adding to a bus differs from crossfading between two sources.
+1. Provide a standalone, allocation-free phase accumulator in turns with an explicit initial phase, signed increments in cycles per frame, readout and reset. Specify wrap, sample ordering, representable rate limits and failure behavior. Keep waveform choice, sample-rate conversion and routing outside the operation.
+2. Check forward and reverse wrap, zero rate, rate changes, long runs, small increments, invalid updates and heap behavior. Compare against independently indexed phases and drive a periodic stereo pan across block partitions.
+3. Run focused release and workspace checks. Document precision, when to advance relative to reading and why the existing coherent tone remains useful for measurement.

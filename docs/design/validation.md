@@ -444,6 +444,14 @@ A 1.5-sample tap and the parallel FIR [1, 3, 3, 1]/8 had matching phase below Ny
 
 Release fractional delay, delay, FIR and response tests plus corresponding doctests passed 52 checks per mode. Workspace totals were 792 default and 832 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Mono sends
+
+At `dbabfa9` on macOS arm64 with Rust 1.98.0, [mono bus tests](../../crates/chassis-dsp/tests/mono_bus.rs) checked repeated fixed sends into nonzero channels, hard left and right, polarity and moving gains. For linear and equal-power pans, all 134 splits of a 133-frame render agreed with independent scalar sums within 5e-16 absolute error. The initial frame was hard left and frame index 128 was hard right.
+
+For a unit source centered on an empty bus, summed channel squares matched 0.5 (linear) and 1 (equal power) within 1e-15. Repeating the send gave per-channel peaks of 1 and √2 respectively within 1e-15. Of 320 combinations of lengths zero through three, eight succeeded and 312 returned the supplied counts without changing either channel’s bits. No thread-local heap traffic was observed on measured paths.
+
+Release mono bus, matrix, stereo, block mix, crossfade and linear ramp tests plus stereo, gain and smoothing doctests passed 41 checks per mode. Workspace totals were 827 default and 867 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Fixed stereo matrices
 
 At `5342089` on macOS arm64 with Rust 1.98.0, [stereo matrix tests](../../crates/chassis-dsp/tests/stereo_matrix.rs) checked identity, swap, left polarity inversion, mono averaging and asymmetric rows. Widths −1, 0, 0.5, 1, 1.5 and 2 matched separate mid/side encoding, side scaling and decoding for all 1,024 signed five-bit input pairs per width. All 98 splits of a 97-frame planar render agreed with independent integer sums. Both comparisons ignored the sign of zero.
