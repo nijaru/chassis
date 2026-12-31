@@ -1,4 +1,4 @@
-//! Fixed integer delay on samples or whole frames.
+//! Fixed delay history for samples or whole frames, with linear taps for f64.
 
 use std::collections::TryReserveError;
 
@@ -45,6 +45,54 @@ impl<S: Copy + Default> DelayLine<S> {
             history,
             next: 0,
             silence,
+        })
+    }
+}
+
+impl DelayLine<f64> {
+    /// Read `age + fraction` samples back without advancing the line.
+    ///
+    /// Age zero uses `current`, the sample about to enter the line. The
+    /// fraction weights the next older sample. Both 0 and 1 select an
+    /// integer sample exactly. Returns `None` for fractions outside `0..=1`,
+    /// including NaN, or a delay beyond the retained history.
+    ///
+    /// A half-sample tap averages neighbors: it aligns a half-frame delay
+    /// but attenuates high frequencies and cancels Nyquist. Use finite audio.
+    /// Read all taps before advancing once with [`Self::process_sample`].
+    ///
+    /// ```
+    /// use chassis_dsp::delay::DelayLine;
+    /// let mut line = DelayLine::new(2)?;
+    /// let mut audio = [1., 0., 0., 0.];
+    /// for sample in &mut audio {
+    ///     let input = *sample;
+    ///     *sample = line.tap_linear(input, 1, 0.5).unwrap();
+    ///     let _ = line.process_sample(input);
+    /// }
+    /// assert_eq!(audio, [0., 0.5, 0.5, 0.]);
+    /// # Ok::<(), std::collections::TryReserveError>(())
+    /// ```
+    #[must_use]
+    pub fn tap_linear(&self, current: f64, age: usize, fraction: f64) -> Option<f64> {
+        if !(0.0..=1.0).contains(&fraction) {
+            return None;
+        }
+        let a = if age == 0 { current } else { self.tap(age)? };
+        if fraction == 0. {
+            return Some(a);
+        }
+        let b = self.tap(age.checked_add(1)?)?;
+        Some(match fraction {
+            1.0 => b,
+            0.5 => a.midpoint(b),
+            // Opposite signs can overflow the difference, but not the sum
+            // of the weighted samples. Otherwise use the nearer endpoint.
+            _ if a.is_sign_negative() != b.is_sign_negative() => {
+                fraction.mul_add(b, (1. - fraction) * a)
+            }
+            _ if fraction < 0.5 => fraction.mul_add(b - a, a),
+            _ => (1. - fraction).mul_add(a - b, b),
         })
     }
 }
