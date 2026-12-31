@@ -22,6 +22,16 @@ The caller chooses units. Smoothing a linear amplitude toward zero differs from 
 
 Rates from 1,000 through 768,000 Hz and times from 0 through 60,000 ms use the same step calculation as [compressor timing](dynamics.md#signal-path). Invalid settings and non-finite control values are rejected. A failed update or reset preserves the value. Setup computes the coefficient once. Each update uses fixed arithmetic without allocation, interpolating from the nearer endpoint or weighting opposite extremes separately if their difference overflows. Very short times can round to an immediate step. Small updates can round away or enter the subnormal range. See [timing and stereo checks](validation.md#live-control-smoothing).
 
+## Live linear ramps
+
+Use [`smooth::LinearRamp::new(initial)`](../../crates/chassis-dsp/src/smooth.rs) when a live control must finish on a specific frame. Call `set_target(target, frames)` once per edit, **not** once per block. It replaces any pending transition from the current value. Reissuing it restarts the countdown. Non-finite initial values and targets are rejected; failed edits leave the pending ramp intact.
+
+For N > 0, the current value A is the starting boundary. The kth `advance()` returns A + (B − A) k/N in exact arithmetic for 1 ≤ k ≤ N. The Nth call returns the supplied target B directly and later calls hold it. A four-frame linear gain fade from unity to silence gives 0.75, 0.5, 0.25, 0. One frame waits for the next update; zero frames changes the value immediately. Apply one result per frame to all linked channels.
+
+`value()` reads without advancing. `advance_by(k)` skips directly to the value after k updates, stopping at the target. It does not process audio or advance any other history. Use `remaining()` to decide when a transition has completed, even if the target equals the current value. The u64 countdown stays exact. Intermediate values can repeat or round to the target early. Each query uses the original endpoints and the integer distance to the nearer one, avoiding accumulated increments. Opposite extremes whose difference overflows use weighted terms. All operations take constant work and no allocation.
+
+Unlike [one-pole smoothing](#live-control-smoothing), this transition has a fixed finish. Unlike a [runtime ramp](../../crates/chassis-runtime/src/render.rs) between inclusive authored positions, it needs no source coordinate or parameter index. To include both endpoints in N rendered samples for N ≥ 2, emit the initial value first, then advance N − 1 times. Units are caller-defined: zero linear amplitude is silence, zero dB is unity. See [live ramp checks](validation.md#live-linear-ramps).
+
 ## Signal and coordinates
 
 `new(trim_db, points)` rejects non-increasing positions and requires the trim alone and the trim plus each offset to convert to finite, strictly positive amplitudes. There is no implicit mute, clipping, smoothing or saturation of output samples. An empty series applies trim alone. A single point applies everywhere. Otherwise hold the nearest endpoint outside the series.

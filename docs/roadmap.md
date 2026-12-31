@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — reach a live target on an exact frame
+## Active milestone — crossfade two aligned signals
 
-A [one-pole smoother](design/gain.md#live-control-smoothing) approaches a target but cannot guarantee the frame on which a fade reaches silence. [Next task](next-runtime-slice.md): let a standalone caller start or interrupt a linear transition that reaches its target after a specified number of frame updates.
+A [live ramp](design/gain.md#live-linear-ramps) can drive a transition between two sources. Holding the sum of gains constant preserves identical signals but reduces the midpoint level of unrelated signals. [Next task](next-runtime-slice.md): expose complementary linear and equal-power gain pairs so callers can choose the appropriate mix.
+
+## Completed — reach a live target on an exact frame
+
+[Live linear ramps](design/gain.md#live-linear-ramps) support interrupted transitions and constant-work skips. [Checks](design/validation.md#live-linear-ramps) cover linked stereo silence, direct skips and extreme durations.
 
 ## Completed — smooth changing control targets
 

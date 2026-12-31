@@ -1,9 +1,9 @@
-# Current task — reach a live target on an exact frame
+# Current task — crossfade two aligned signals
 
-[Milestone](roadmap.md#active-milestone--reach-a-live-target-on-an-exact-frame) · [One-pole smoothing](design/gain.md#live-control-smoothing) · [Authored runtime ramps](../crates/chassis-runtime/src/render.rs)
+[Milestone](roadmap.md#active-milestone--crossfade-two-aligned-signals) · [Live ramps](design/gain.md#live-linear-ramps) · [Correlation](design/measurement.md#zero-lag-correlation)
 
-A caller fading a live path to silence needs a definite last frame before switching or retiring it. Exponential smoothing does not guarantee arrival. Runtime ramps project authored source coordinates into parameter events, whereas this standalone caller starts at its current scalar value and knows only the destination and duration.
+When switching between two aligned paths, a caller can drive both gains from one position. Identical paths and unrelated sources need different gain laws. Neither law guarantees peak headroom or handles misalignment.
 
-1. Provide a standalone linear scalar transition with finite initial and target values and an integer frame duration. Define zero and one frame, interruption from the current value, exact arrival and hold. Keep the choice of units and switching policy with the caller. Avoid accumulating rounded increments or requiring a component.
-2. Verify closed-form values, exact endpoints, interrupted and reversed fades, large durations, opposite finite extremes, invalid edits and heap behavior. Demonstrate a stereo fade to exact silence across arbitrary partitions with one update per frame.
-3. Run focused release and workspace checks. Document how the frame convention differs from inclusive authored endpoints and a one-pole time constant.
+1. Provide allocation-free standalone gain pairs for linear and sine/cosine equal-power crossfades at a caller-supplied position from zero to one. Define exact endpoints, order, midpoint and invalid positions. Keep scheduling, channel linking, delay compensation and law selection with callers. Do not change runtime mixing or bypass policy.
+2. Verify gain and squared-gain sums, swapped positions, endpoint-adjacent values and invalid inputs. Drive a linked stereo transition with the live ramp across arbitrary partitions. Compare measured energy for identical, inverted and orthogonal equal-level inputs and check heap behavior.
+3. Run focused release and workspace checks. Document how correlation affects the midpoint, where extra headroom is needed and why equal power is not a loudness guarantee.

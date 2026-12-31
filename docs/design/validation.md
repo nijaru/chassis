@@ -412,6 +412,14 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Live linear ramps
+
+At `512d4b5` on macOS arm64 with Rust 1.98.0, [live ramp tests](../../crates/chassis-dsp/tests/linear_ramp.rs) checked every update of transitions from −3 to 7 lasting 1 through 257 frames. All 33,153 updates matched direct skips bit for bit and agreed with integer-weighted references within 1e-15 absolute error. A unity-to-zero fade over u64::MAX frames retained a penultimate value of 2⁻⁶⁴ and returned exact zero on the final update.
+
+All 138 split points of a 137-frame stereo render matched the reference on both channels, reaching silence on update 128 and holding it. Other checks covered zero and one frame, interruption, reversal, equal endpoints, signed zero, opposite maximum finite values, rejected edits and no thread-local heap traffic on measured paths.
+
+Release linear ramp, smoothing, gain and stereo tests plus smoothing and gain doctests passed 33 checks per mode. Workspace totals were 781 default and 821 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Live control smoothing
 
 At `0e0966c` on macOS arm64 with Rust 1.98.0, [smoother tests](../../crates/chassis-dsp/tests/smooth.rs) compared 8,192 successive updates from −0.5 toward 1.5 with the elapsed-time exponential at six rates from 1,000 to 768,000 Hz and three time constants (0.5, 10 and 60,000 ms). Absolute error stayed below 5e-14. A 10 ms attack followed by 20 ms release agreed with the compressor’s reduction within 1e-13 dB over 480 and 960 frames respectively at 48 kHz.
