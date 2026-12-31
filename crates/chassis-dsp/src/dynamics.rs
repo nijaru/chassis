@@ -1,6 +1,7 @@
 //! Dynamics processing on caller-owned PCM.
 
 use crate::gain::{amplitude_to_db, db_to_amplitude};
+use crate::smooth;
 use crate::stereo::{self, LengthMismatch};
 use core::fmt;
 
@@ -74,7 +75,7 @@ impl Compressor {
         attack_ms: f64,
         release_ms: f64,
     ) -> Result<Self, CompressorError> {
-        if !(1000.0..=768_000.0).contains(&sample_rate) {
+        if !smooth::SAMPLE_RATES.contains(&sample_rate) {
             return Err(CompressorError::SampleRate);
         }
         Self::validate_threshold(threshold_db)?;
@@ -83,20 +84,9 @@ impl Compressor {
             sample_rate,
             threshold_db,
             slope,
-            attack: Self::step(sample_rate, attack_ms).ok_or(CompressorError::Attack)?,
-            release: Self::step(sample_rate, release_ms).ok_or(CompressorError::Release)?,
+            attack: smooth::step(sample_rate, attack_ms).ok_or(CompressorError::Attack)?,
+            release: smooth::step(sample_rate, release_ms).ok_or(CompressorError::Release)?,
             reduction_db: 0.0,
-        })
-    }
-
-    fn step(sample_rate: f64, ms: f64) -> Option<f64> {
-        if !(0.0..=60_000.0).contains(&ms) {
-            return None;
-        }
-        Some(if ms == 0.0 {
-            1.0
-        } else {
-            -(-1000.0 / (ms * sample_rate)).exp_m1()
         })
     }
 
@@ -171,7 +161,7 @@ impl Compressor {
     /// Returns [`CompressorError::Attack`] without mutation unless the time is
     /// finite and in `0..=60_000` milliseconds.
     pub fn set_attack_ms(&mut self, ms: f64) -> Result<(), CompressorError> {
-        self.attack = Self::step(self.sample_rate, ms).ok_or(CompressorError::Attack)?;
+        self.attack = smooth::step(self.sample_rate, ms).ok_or(CompressorError::Attack)?;
         Ok(())
     }
 
@@ -194,7 +184,7 @@ impl Compressor {
     /// # Ok::<(), chassis_dsp::dynamics::CompressorError>(())
     /// ```
     pub fn set_release_ms(&mut self, ms: f64) -> Result<(), CompressorError> {
-        self.release = Self::step(self.sample_rate, ms).ok_or(CompressorError::Release)?;
+        self.release = smooth::step(self.sample_rate, ms).ok_or(CompressorError::Release)?;
         Ok(())
     }
 
