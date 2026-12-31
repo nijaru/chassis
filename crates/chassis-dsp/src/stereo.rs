@@ -36,6 +36,48 @@ impl fmt::Display for LengthMismatch {
 
 impl core::error::Error for LengthMismatch {}
 
+/// Apply two rows of linear gains to the same `[left, right]` input.
+///
+/// `[[a, b], [c, d]]` returns `[a * L + b * R, c * L + d * R]`.
+/// Supply finite inputs and gains with headroom for both products and
+/// their sum in each row. No clipping, normalization or validation.
+/// For mid/side encoding use [`encode_mid_side`] for its midpoint arithmetic.
+///
+/// ```
+/// use chassis_dsp::stereo::apply_matrix;
+/// let swap = [[0., 1.], [1., 0.]];
+/// assert_eq!(apply_matrix([0.5, -1.], swap), [-1., 0.5]);
+/// ```
+#[must_use]
+pub fn apply_matrix([left, right]: [f64; 2], rows: [[f64; 2]; 2]) -> [f64; 2] {
+    rows.map(|[a, b]| a * left + b * right)
+}
+
+/// Apply a fixed [`apply_matrix`] transform in place to aligned channels.
+///
+/// Both outputs use the original frame. One pass, no allocation or history.
+///
+/// # Errors
+/// Unequal lengths leave both slices untouched. Empty pairs are valid.
+///
+/// ```
+/// use chassis_dsp::stereo::apply_matrix_planar;
+/// let mut left = [1., 0.];
+/// let mut right = [0., 1.];
+/// // Keep mid and halve side.
+/// apply_matrix_planar(&mut left, &mut right, [[0.75, 0.25], [0.25, 0.75]])?;
+/// assert_eq!(left, [0.75, 0.25]);
+/// assert_eq!(right, [0.25, 0.75]);
+/// # Ok::<(), chassis_dsp::stereo::LengthMismatch>(())
+/// ```
+pub fn apply_matrix_planar(
+    left: &mut [f64],
+    right: &mut [f64],
+    rows: [[f64; 2]; 2],
+) -> Result<(), LengthMismatch> {
+    map_planar(left, right, |frame| apply_matrix(frame, rows))
+}
+
 /// Convert `[left, right]` to `[mid, side]` using (L + R)/2 and (L − R)/2.
 ///
 /// Mid is the mono average. Identical channels retain their level, not their
