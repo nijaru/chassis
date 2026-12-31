@@ -412,6 +412,16 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### First-order high-pass
+
+At `495412c` on macOS arm64 with Rust 1.98.0, [high-pass tests](../../crates/chassis-dsp/tests/high_pass.rs) compared 8,192 step samples per cutoff against geometric decay at six cutoffs from 1e-8 to 0.499 cycles/sample. At six cutoff bins from 1 to 2,047 in a 4,096-frame period, biased cosine outputs after six warmup periods matched the prewarped analog response within 2e-12 absolute sample error. The checks included DC, the cutoff and Nyquist.
+
+At 5 Hz and 48 kHz a 128-sample impulse capture still indicated DC gain above 0.9. With 65,536 samples the measured DC magnitude was below 1e-12, and the complex responses at cutoff and Nyquist were within 1e-12 of 0.5 + 0.5i and unity respectively.
+
+All 258 split points of a 257-frame signal matched scalar processing bit for bit through reset, cloning, empty blocks and 11-frame chunks. Other checks exercised invalid cutoffs, representable poles near both endpoints and reset after NaN. Thread-local probes detected no heap traffic on the measured paths.
+
+Release high-pass, EQ, response and centered level tests plus EQ doctests passed 31 checks per mode. Workspace totals were 759 default and 799 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Mean and centered RMS
 
 At `30ae6c5` on macOS arm64 with Rust 1.98.0, [centered level tests](../../crates/chassis-dsp/tests/centered.rs) measured 4,096 repetitions of adjacent f64 pairs in both orders at 2⁻⁹⁰⁰, 1 and 2⁹⁰⁰. Centered RMS divided by sample spacing agreed with 0.5 within 1e-15 even though the reported mean rounded to an endpoint. Three copies of −0.1 reproduced that mean exactly after correcting the division residual.

@@ -1,4 +1,24 @@
-# Fixed peaking EQ
+# Fixed filters
+
+## First-order high-pass
+
+Call [`HighPass::new(cutoff_hz / sample_rate_hz)`](../../crates/chassis-dsp/src/eq.rs) for one channel of f64 audio. The argument is the half-power frequency in cycles per sample. Use `process_sample` or in-place `process` across successive blocks. Both advance the same history without allocating. Empty blocks are no-ops. Cloning copies the current history. Use a fresh instance per channel.
+
+This filter rejects a constant input in steady state. It also attenuates low frequencies and changes phase. It does not subtract the [mean of a selection](measurement.md#mean-and-centered-rms). Resetting every block would turn a continuous offset into repeated transients.
+
+For cutoff c, let t = tan(πc), p = (1 − t)/(1 + t) and g = (1 + p)/2. The recurrence is
+
+```text
+y[n] = g (x[n] − x[n−1]) + p y[n−1].
+```
+
+The zero at DC comes from differencing the input. At Nyquist the gain is 2g/(1 + p) = 1. At cutoff the ideal complex response is 0.5 + 0.5i, or −3.01 dB with a 45° phase lead. Above a quarter cycle per sample the design evaluates the tangent at 0.5 − c and negates the resulting pole. This keeps the tangent argument away from π/2. Non-finite cutoffs, values outside (0, 0.5) and poles rounding to magnitude one return `EqError::Cutoff`. A stable rounded pole can still shift the cutoff near an endpoint.
+
+Construction and `reset()` set both previous samples to zero. A unit step therefore produces g pⁿ starting at n = 0. For negative p the sign alternates. Except for p = 0 there is no fixed finite drain. A floating-point tail can persist at subnormal levels. Leave headroom for input differences and output transients; a polarity reversal can approach twice the input peak. There is no limiter or sample validation. Overflow and non-finite samples can contaminate history until reset.
+
+See [step, tone and capture checks](validation.md#first-order-high-pass) for the distinction between a truncated impulse measurement and steady-state rejection.
+
+## Fixed peaking EQ
 
 [`PeakingEq`](../../crates/chassis-dsp/src/eq.rs) processes one channel of `f64` PCM without a runtime. Construct it off the callback, then use `process_sample` or in-place `process` on any partition of that channel. Both advance the same two history values. Cloning copies history; clone before processing for independent channels. `reset` restores silence without changing settings. An empty block changes nothing.
 

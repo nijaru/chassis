@@ -1,9 +1,9 @@
-# Current task — reject DC in a continuous stream
+# Current task — inspect a prepared high-pass filter
 
-[Milestone](roadmap.md#active-milestone--reject-dc-in-a-continuous-stream) · [Mean and centered RMS](design/measurement.md#mean-and-centered-rms) · [Frequency response](design/measurement.md#frequency-response)
+[Milestone](roadmap.md#active-milestone--inspect-a-prepared-high-pass-filter) · [High-pass design](design/equalization.md#first-order-high-pass) · [Capture checks](design/validation.md#first-order-high-pass)
 
-A caller feeding a biased stream into a compressor or a mix needs a causal way to reject DC. Per-block mean subtraction changes the result with the block size. A first-order high-pass can preserve history across arbitrary blocks without buffering the recording.
+At 5 Hz and 48 kHz, 128 impulse samples suggest almost no DC rejection. A caller inspecting a prepared filter needs its steady-state complex response without choosing a tail length, replaying audio or duplicating coefficient design.
 
-1. Provide a standalone f64 first-order high-pass for one channel, with a caller-selected half-power cutoff in cycles per sample and unity gain at Nyquist. Support samples, in-place blocks and reset. Define startup, stable representable limits, headroom and tail behavior. Keep cutoff choice and channel policy outside the filter.
-2. Verify against independent step and sinusoidal references, including DC rejection, cutoff gain, phase and Nyquist. Check low cutoffs, invalid inputs, state reset, arbitrary partitions and heap behavior. Distinguish finite capture error from the ideal response.
-3. Run focused release and workspace checks. Document why this changes low-frequency content and phase rather than simply removing the mean of a selection.
+1. Add a non-mutating response query to HighPass following PeakingEq’s cycles-per-sample convention. Evaluate stored coefficients, not the requested cutoff. Handle DC, Nyquist, invalid frequencies and queries very close to both endpoints without cancellation or allocation.
+2. Compare against independent references, steady-state tones and finite captures. Exercise endpoint-adjacent cutoffs, distinguish design rounding from evaluation error and verify that queries leave subsequent processing bitwise unchanged.
+3. Run focused release and workspace checks. Document what a steady-state response does and does not say about startup, headroom and finite selections.
