@@ -1,5 +1,7 @@
 //! Signal-level measurements without component or callback dependencies.
 
+mod centered;
+pub use centered::{CenteredLevel, CenteredMeter, centered_level};
 mod true_peak;
 pub use true_peak::{TruePeakMeter, estimated_true_peak};
 

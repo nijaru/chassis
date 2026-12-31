@@ -42,6 +42,11 @@ impl Sum {
         self.total + self.correction
     }
 
+    // Subtract both parts before rounding away a small deviation from the sum.
+    pub(crate) fn product_minus_sum(&self, a: f64, b: f64) -> f64 {
+        a.mul_add(b, -self.total) - self.correction
+    }
+
     pub(crate) fn scale(&mut self, factor: f64) {
         self.total *= factor;
         self.correction *= factor;
