@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — smooth changing control targets
+## Active milestone — reach a live target on an exact frame
 
-A standalone gain control can receive a new target before the previous change finishes. Unlike an [authored envelope](design/gain.md), it has no known future endpoint. [Next task](next-runtime-slice.md): let callers approach successive targets with an explicit time constant, independent of block size and runtime automation.
+A [one-pole smoother](design/gain.md#live-control-smoothing) approaches a target but cannot guarantee the frame on which a fade reaches silence. [Next task](next-runtime-slice.md): let a standalone caller start or interrupt a linear transition that reaches its target after a specified number of frame updates.
+
+## Completed — smooth changing control targets
+
+[Live control smoothing](design/gain.md#live-control-smoothing) shares the compressor’s time-constant calculation without imposing its gain policy. [Checks](design/validation.md#live-control-smoothing) cover interrupted stereo gain, exponential timing and numerical limits.
 
 ## Completed — start a high-pass on a known constant input
 

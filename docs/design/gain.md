@@ -12,6 +12,16 @@ For [reduction from aligned audio](measurement.md#gain-reduction-from-audio), us
 
 For a [constant-gain fit](measurement.md#constant-gain-fit), `gain::fit(input, output)` returns a signed linear multiplier and the RMS error across aligned frames. Unlike `reduction_db`, its sign describes polarity, not attenuation.
 
+## Live control smoothing
+
+Use [`smooth::OnePole::new(sample_rate, time_ms, initial)`](../../crates/chassis-dsp/src/smooth.rs) when a scalar target can change before the previous transition ends. Supply the current control value as `initial` to avoid a startup transition. Call `advance(target)` once per frame, including while a target holds. It returns the updated value for that frame. For linked stereo gain, multiply both samples by the same result. Advancing per channel would make the transition twice as fast and give the channels different gains.
+
+For positive time T in milliseconds and sample rate R in Hz, the fraction of the remaining gap applied per frame is `a = −expm1(−1000 / (T R))`. Each step moves from y to y + a (target − y). After one time constant the control has covered about 63.2% of the distance to a fixed target. Zero milliseconds selects the target immediately. A new target takes effect on the next call from the current value. `value()` reads without advancing; `reset(value)` jumps to the supplied value without changing timing.
+
+The caller chooses units. Smoothing a linear amplitude toward zero differs from smoothing a finite dB value and then [converting to amplitude](#amplitude-conversions). The smoother does not snap to silence or guarantee arrival on a particular frame. Keep [authored envelopes](#signal-and-coordinates) and explicit automation ramps unsmoothed when their timing must be preserved.
+
+Rates from 1,000 through 768,000 Hz and times from 0 through 60,000 ms use the same step calculation as [compressor timing](dynamics.md#signal-path). Invalid settings and non-finite control values are rejected. A failed update or reset preserves the value. Setup computes the coefficient once. Each update uses fixed arithmetic without allocation, interpolating from the nearer endpoint or weighting opposite extremes separately if their difference overflows. Very short times can round to an immediate step. Small updates can round away or enter the subnormal range. See [timing and stereo checks](validation.md#live-control-smoothing).
+
 ## Signal and coordinates
 
 `new(trim_db, points)` rejects non-increasing positions and requires the trim alone and the trim plus each offset to convert to finite, strictly positive amplitudes. There is no implicit mute, clipping, smoothing or saturation of output samples. An empty series applies trim alone. A single point applies everywhere. Otherwise hold the nearest endpoint outside the series.

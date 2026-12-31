@@ -412,6 +412,14 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Live control smoothing
+
+At `0e0966c` on macOS arm64 with Rust 1.98.0, [smoother tests](../../crates/chassis-dsp/tests/smooth.rs) compared 8,192 successive updates from −0.5 toward 1.5 with the elapsed-time exponential at six rates from 1,000 to 768,000 Hz and three time constants (0.5, 10 and 60,000 ms). Absolute error stayed below 5e-14. A 10 ms attack followed by 20 ms release agreed with the compressor’s reduction within 1e-13 dB over 480 and 960 frames respectively at 48 kHz.
+
+A linked stereo gain changed target after 73 frames. All 258 split points of the 257-frame render matched both reference channels bit for bit, and the final samples agreed with the interrupted exponential within 1e-14. Other checks covered immediate steps, reset, opposite finite extremes, invalid inputs and retry. Thread-local probes detected no heap traffic on measured stereo and rejection paths.
+
+Release smoother, gain, dynamics and stereo tests plus smoother, gain and dynamics doctests passed 57 checks per mode. The compressor benchmark passed 24 partition checks per mode without timing claims. Workspace totals were 774 default and 814 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### High-pass constant input priming
 
 At `57fffbb` on macOS arm64 with Rust 1.98.0, [high-pass tests](../../crates/chassis-dsp/tests/high_pass.rs) fed a 5 Hz high-pass at 48 kHz into a compressor key (−24 dB threshold, 4:1, immediate attack and release). Priming at 0.25 and continuing that level gave zero key and unity gain for 128 frames. After silent reset the same input produced a key above 0.22 throughout and more than 8 dB reduction at frame 128.
