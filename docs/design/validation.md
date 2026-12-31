@@ -412,6 +412,14 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Prepared high-pass response
+
+At `f406a6f` on macOS arm64 with Rust 1.98.0, [high-pass tests](../../crates/chassis-dsp/tests/high_pass.rs) compared queries with the prewarped reference and the settled biased tones from the [processing checks](#first-order-high-pass). Complex reference errors and absolute predicted sample errors stayed below 2e-12. At 5 Hz and 48 kHz, six queries agreed with a 65,536-frame impulse measurement within 1e-12. The DC query returned zero even though the first 128 impulse samples suggested gain above 0.9.
+
+For cutoff 2⁻⁵⁶ and the representable frequency immediately below 0.5, the expected rounded poles are 1 − 2⁻⁵³ and −1 + 3 × 2⁻⁵³. Across five query distances per endpoint, the complex results matched the independent cotangent reference for those poles within 5e-16. At each requested cutoff the complex distance from the ideal 0.5 + 0.5i exceeded 0.01. This is coefficient rounding, not a uniform response error bound.
+
+At five cutoffs, 1,025 samples per filter interleaved with queries matched unqueried clones bit for bit. Checks included invalid frequencies, exact endpoints and thread-local heap probes with no observed heap traffic. Release high-pass, EQ, response and centered level tests plus EQ doctests passed 34 checks per mode. Workspace totals were 762 default and 802 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### First-order high-pass
 
 At `495412c` on macOS arm64 with Rust 1.98.0, [high-pass tests](../../crates/chassis-dsp/tests/high_pass.rs) compared 8,192 step samples per cutoff against geometric decay at six cutoffs from 1e-8 to 0.499 cycles/sample. At six cutoff bins from 1 to 2,047 in a 4,096-frame period, biased cosine outputs after six warmup periods matched the prewarped analog response within 2e-12 absolute sample error. The checks included DC, the cutoff and Nyquist.

@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — inspect a prepared high-pass filter
+## Active milestone — start a high-pass on a known constant input
 
-A [short impulse capture](design/validation.md#first-order-high-pass) measured more than 0.9 gain at DC for a filter whose steady-state gain there is zero. [Next task](next-runtime-slice.md): evaluate the stored high-pass coefficients directly, without guessing a capture length or disturbing live history.
+The [high-pass](design/equalization.md#first-order-high-pass) starts from silence. Opening a stream already resting at a known nonzero level therefore creates a step that can drive downstream processing. [Next task](next-runtime-slice.md): let callers initialize the steady state for a supplied constant without rendering a warmup.
+
+## Completed — inspect a prepared high-pass filter
+
+[High-pass response](design/equalization.md#high-pass-response) evaluates the stored coefficients without advancing history. [Checks](design/validation.md#prepared-high-pass-response) distinguish pole rounding from query error near both frequency limits.
 
 ## Completed — reject DC in a continuous stream
 

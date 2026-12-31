@@ -18,6 +18,22 @@ Construction and `reset()` set both previous samples to zero. A unit step theref
 
 See [step, tone and capture checks](validation.md#first-order-high-pass) for the distinction between a truncated impulse measurement and steady-state rejection.
 
+## High-pass response
+
+Call `filter.response(hz / sample_rate)` on a prepared [high-pass](#first-order-high-pass). As with the [peaking band](#frequency-response), the result is `Some((real, imaginary))` for frequencies in 0..=0.5 cycles per sample and `None` otherwise, including non-finite values. Use `real.hypot(imaginary)` for linear amplitude and `imaginary.atan2(real)` for phase in radians where gain is nonzero. DC returns (0, 0) with no defined phase. Nyquist returns (1, 0).
+
+For stored feed g and pole p, multiply the numerator and denominator of g(1 − z⁻¹)/(1 − p z⁻¹) by exp(iπf). At frequency f the result is
+
+```text
+                  i 2g sin(πf)
+H(f) = ──────────────────────────────────
+       (1 − p) cos(πf) + i (1 + p) sin(πf)
+```
+
+Measuring the angle from the nearer endpoint avoids cancellation at DC and preserves the small cosine near Nyquist. The query uses fixed work and storage without allocating or touching channel history. It evaluates the coefficients actually stored: [pole rounding](validation.md#prepared-high-pass-response) can shift half power away from the requested cutoff. Very small components can underflow.
+
+Use this response for steady-state gain and phase. A [finite impulse measurement](measurement.md#frequency-response) also depends on where the capture ends. Neither the query nor a unity passband gain bounds transient sample peaks. To reproduce a selection, carry or replay its filter history.
+
 ## Fixed peaking EQ
 
 [`PeakingEq`](../../crates/chassis-dsp/src/eq.rs) processes one channel of `f64` PCM without a runtime. Construct it off the callback, then use `process_sample` or in-place `process` on any partition of that channel. Both advance the same two history values. Cloning copies history; clone before processing for independent channels. `reset` restores silence without changing settings. An empty block changes nothing.
