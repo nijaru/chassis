@@ -412,6 +412,14 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Linear fractional delay taps
+
+At `b11955e` on macOS arm64 with Rust 1.98.0, [fractional delay tests](../../crates/chassis-dsp/tests/fractional_delay.rs) compared five taps on a shared seven-sample line with independent direct FIRs. On dyadic inputs the samples agreed exactly apart from signed zero across six block sizes, startup, wraparound and drain. At 67 priming positions, including the drain, five ages and five fractions matched explicit source indexing within 2e-16 absolute error. Other checks covered zero capacity, bitwise endpoint selection, finite extremes, rejected reads, unchanged history and no heap traffic on measured read paths.
+
+A 1.5-sample tap and the parallel FIR [1, 3, 3, 1]/8 had matching phase below Nyquist. At 65 frequencies from DC through Nyquist their magnitudes agreed with cos(πf) and cos³(πf) respectively within 1e-15. At the 64 non-null frequencies their measured group delays agreed with 1.5 samples within 1e-12 and 1e-10 respectively. Both returned undefined delay at Nyquist.
+
+Release fractional delay, delay, FIR and response tests plus corresponding doctests passed 52 checks per mode. Workspace totals were 792 default and 832 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Crossfade gains
 
 At `1b0b35c` on macOS arm64 with Rust 1.98.0, [crossfade tests](../../crates/chassis-dsp/tests/crossfade.rs) checked both laws at 4,097 positions. Gains were monotonic, reversing position swapped the pair, linear gains summed to one exactly on the grid and equal-power squared sums stayed within 5e-16 of one. Checks also covered exact endpoints and midpoint, the nearest interior positions, invalid input and no observed thread-local heap traffic.

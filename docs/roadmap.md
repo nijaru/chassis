@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — read a fractional delay tap
+## Active milestone — reduce fractional-delay passband loss
 
-An even-length symmetric FIR delays its passband by a half-integer number of frames. An [integer delay](design/delay.md) alone cannot match that timing on a parallel path. [Next task](next-runtime-slice.md): let callers read a linearly interpolated tap and quantify the resulting high-frequency loss.
+A [linear half-sample tap](design/delay.md#linear-fractional-taps) loses about 3 dB at a quarter of the sample rate. When a parallel path can afford one more sample of minimum delay, four neighboring samples can give a flatter approximation. [Next task](next-runtime-slice.md): design a fixed four-tap Lagrange fractional delay and measure the headroom tradeoff.
+
+## Completed — read a fractional delay tap
+
+[Linear fractional taps](design/delay.md#linear-fractional-taps) share one history with integer reads. [Checks](design/validation.md#linear-fractional-delay-taps) compare direct FIRs, timing and magnitude through the Nyquist null.
 
 ## Completed — crossfade two aligned signals
 

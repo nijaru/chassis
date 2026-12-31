@@ -1,4 +1,4 @@
-# Integer sample delay
+# Sample delay
 
 [`DelayLine<S>`](../../crates/chassis-dsp/src/delay.rs) stores a fixed number of past inputs without a runtime or sample rate. Use `DelayLine::<f64>::new(d)` for a mono stream or `DelayLine::<[f32; 2]>::new(d)` for stereo frames that always advance together. One call to `process_sample` advances one value of `S`, so `d` counts frames in the second case. Independent streams need independent lines.
 
@@ -9,6 +9,20 @@ Before processing input `x[n]`, `tap(k)` reads `x[n − k]` for `1 ≤ k ≤ d`.
 `process_sample(x[n])` returns `x[n − d]` and retains the new input. At zero delay it returns the input unchanged and no tap is available. `process(&mut samples)` performs the same operation in place; empty blocks leave history unchanged. The line copies values without arithmetic, clipping or validation.
 
 The [stereo example](../../crates/chassis-runtime/examples/support/stereo.rs) prepares one line per channel. A pure delay uses block processing. For latency L and an extra echo distance E > 0, the line holds L + E samples. Read `tap(L)` before advancing, then add half the returned oldest sample. The caller chooses the mix and reports L frames of latency and L + E frames of tail. The delay line itself does not schedule a drain, compensate other paths or infer component timing. See [fixed stereo compensation](composition.md#fixed-stereo-compensation).
+
+## Linear fractional taps
+
+For `DelayLine<f64>`, call `line.tap_linear(current, age, fraction)` before advancing the line. The requested delay is the integer age k plus a fraction u in 0..=1. At frame n the result is
+
+```text
+(1 − u) x[n − k] + u x[n − k − 1].
+```
+
+Supply x[n] as `current` for age zero. The line never stores it during a read. Read as many taps as needed, then call `line.process_sample(current)` exactly once, using the original input, not the interpolated output. For a delay of 1.5 frames, prepare at least two frames of history and read `tap_linear(current, 1, 0.5)`. The line’s own output still uses its full integer delay.
+
+At fraction zero or one, the selected sample is copied bit for bit. A zero-length line supports only age zero with fraction zero. At the oldest retained age only fraction zero is valid. An unavailable sample or a non-finite or out-of-range fraction returns `None`. Each read takes constant work and no allocation. Supply finite audio for interior fractions. The midpoint avoids overflow from adding two large samples before halving.
+
+At a fixed position this is a two-tap FIR, not a transparent delay. At u = 0.5, magnitude is cos(πf) for f in 0..=0.5 cycles per sample, about −3.01 dB at 0.25 and zero at Nyquist. [Group delay](measurement.md#group-delay) is k + 0.5 except at the null. Other interior fractions generally have frequency-dependent group delay. The caller chooses whether the loss is acceptable on a parallel path. Changing the tap over time can also change pitch. This operation neither converts sample rates nor aligns other paths automatically. See [fractional tap checks](validation.md#linear-fractional-delay-taps).
 
 ## Priming
 
