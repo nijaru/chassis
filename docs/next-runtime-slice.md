@@ -1,9 +1,9 @@
-# Current task — mix fixed parallel FIR paths
+# Current task — mix aligned audio blocks
 
-[Milestone](roadmap.md#active-milestone--mix-fixed-parallel-fir-paths) · [Fixed band mixes](design/fir.md#fixed-band-mixes) · [Crossfade gains](design/gain.md#crossfade-gains)
+[Milestone](roadmap.md#active-milestone--mix-aligned-audio-blocks) · [Crossfade gains](design/gain.md#crossfade-gains) · [Parallel FIR mixes](design/fir.md#fixed-parallel-mixes)
 
-Two fixed filters on the same input can be mixed by weighting and adding their responses at equal sample ages. A caller may want a dry impulse, a delayed impulse or another filtered path. The mix must preserve the chosen timing rather than infer alignment.
+A fixed FIR mix cannot express a moving fade or independent sources. Callers need to apply the same gain pair to both channels without advancing a control twice or allocating a third audio block.
 
-1. Combine two nonempty finite responses and two fixed linear gains in caller storage without heap allocation. Allow unequal lengths, interpreting absent taps as zero. Define failure and rounding behavior. Compare the design with the existing complementary mix before adding an API.
-2. Check against independent parallel renders through the longer drain and the weighted sum of complex responses. Include dry/wet paths, exact cancellation, unequal delays, extreme gains, invalid requests, sample headroom and heap activity.
-3. Run focused release and workspace checks. Document explicit alignment, differences from serial filtering and why moving crossfades still need separate paths.
+1. Provide standalone in-place mixing of two equal-length audio slices with fixed or per-frame linear gain pairs. Keep gain generation, alignment and channel linking separate. Define length checks, numerical assumptions and failure behavior. Avoid allocation and unnecessary passes over audio.
+2. Compare with independent scalar renders for fixed gains, polarity inversion, mute, dry/wet and moving crossfades. Reuse a gain schedule on linked stereo channels, check block partitions, malformed lengths, empty slices, endpoint behavior, headroom and heap traffic.
+3. Run focused release and workspace checks. Document how a caller drives the mix from a ramp, and distinguish signal processing costs and numerical guarantees from offline FIR coefficient design.

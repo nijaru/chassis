@@ -412,6 +412,14 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Fixed parallel mixes
+
+At `9833fa9` on macOS arm64 with Rust 1.98.0, [parallel mix tests](../../crates/chassis-dsp/tests/fir_parallel.rs) compared 12 mixes against independent direct filters on 137 inputs through the longer drain. Cases included dry and delayed impulses against a 65-tap low-pass, asymmetric even lengths, negative gains, mute and an equal-power pair. Combined renders in 13-frame blocks agreed within 2e-15 absolute error. At 257 frequencies from DC through Nyquist, the complex error relative to the weighted sum had magnitude below 2e-15.
+
+Subtracting a two-sample delay from a one-sample delay gave zero DC response but attained a sample peak of two for unit-bounded input. An explicit complementary pair matched the specialized mix bit for bit on dyadic data. Tests also covered cancellation of rounded and overflowing products in either order, unchanged output bits after rejection including late overflow, and no observed thread-local heap traffic on measured design and rejection paths.
+
+Release parallel, cascade, band mix, headroom, FIR, crossfade and response tests plus FIR, gain and response doctests passed 67 checks per mode. All 24 FIR benchmark cases passed verification per mode. Workspace totals were 809 default and 849 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Fixed FIR cascades
 
 At `8f8ba23` on macOS arm64 with Rust 1.98.0, [cascade tests](../../crates/chassis-dsp/tests/fir_cascade.rs) compared 257 inputs and both drains against serial direct filters. Cases included a 65-tap Blackman low-pass at 0.125 cycles per sample and a 1.25-sample Lagrange delay in both orders, asymmetric even lengths and scalar gains. Combined renders in 11-frame blocks agreed within 2e-15 absolute error. At 257 frequencies from DC through Nyquist the complex response differed from the product by less than 2e-15 in magnitude of the complex error.

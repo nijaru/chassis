@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — mix fixed parallel FIR paths
+## Active milestone — mix aligned audio blocks
 
-A dry path and a filtered path can reinforce or cancel depending on their relative delay. [Next task](next-runtime-slice.md): combine unequal-length responses at fixed gains so callers can inspect the mix before rendering it.
+A moving crossfade or two independent streams need a signal mix rather than one fixed response. [Next task](next-runtime-slice.md): mix aligned blocks in place with fixed or per-frame gain pairs that can be shared across channels.
+
+## Completed — mix fixed parallel FIR paths
+
+[Parallel FIR mixes](design/fir.md#fixed-parallel-mixes) preserve the caller’s path timing. [Checks](design/validation.md#fixed-parallel-mixes) cover dry and delayed inputs, complete drains, complex sums, cancellation and sample peaks.
 
 ## Completed — combine fixed FIR stages in series
 

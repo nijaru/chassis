@@ -2,6 +2,18 @@
 
 [`fir::Fir`](../../crates/chassis-dsp/src/fir.rs) applies a short, fixed impulse response to one f64 stream. Pass a borrowed coefficient slice to `Fir::new` to share it across independent channels, or move a `Vec<f64>` into the filter to retain it without copying. `coefficients()` returns the original sequence in processing order. Setup rejects empty and non-finite sequences. A single coefficient applies a gain; an all-zero sequence is a valid mute.
 
+## Fixed parallel mixes
+
+Use [`fir::mix_parallel(first, second, [a, b], &mut output)`](../../crates/chassis-dsp/src/fir.rs) for two fixed filters driven by the same input. Supply exactly as many output slots as the longer response. Tap k is a × first[k] + b × second[k], with zero after either response ends. The drain is the longer drain, even if the last taps cancel. A [cascade](#fixed-fir-cascades) instead feeds one filter into the other and adds their drain lengths.
+
+Age zero is the current sample on both paths. To mix dry audio with [0.25, 0.5, 0.25] at half gain each, use [1] for undelayed dry or [0, 1] to match the filter’s one-sample delay. The first mix gives [0.625, 0.25, 0.125], the second [0.125, 0.75, 0.125]. The caller chooses alignment. Use [fixed band mixes](#fixed-band-mixes) instead when one response is the aligned complement of the other: that operation needs only the original taps and updates them in place.
+
+The complex responses add with the same weights, including their phases. Inspect the [sample peak gain](#sample-peak-gain) of the result rather than relying on cancellation at one frequency. A [crossfade gain pair](gain.md#crossfade-gains) describes one fixed position. For moving gains or independent inputs, render both paths and mix the signals instead.
+
+Both responses must be nonempty and finite even at zero gain. Gains must be finite. A wrong output length returns `FirError::MixLength`; a non-finite result returns `FirError::MixOverflow`. All errors preserve output. A validation pass and a write pass take linear work and constant extra space without allocation.
+
+The calculation uses fused multiply-add to recover the rounding residual of one product. If both products overflow separately, it scales the factors by powers of two before summing and restores the scale afterward. This permits cancellation even at extreme gains. Underflow and rounding still apply. Mixing separately rounded renders need not give bitwise identical results. See [parallel mix checks](validation.md#fixed-parallel-mixes).
+
 ## Fixed FIR cascades
 
 Use [`fir::cascade(first, second, &mut output)`](../../crates/chassis-dsp/src/fir.rs) when two fixed filters run in series with no intervening processing. For N and M taps supply exactly N + M − 1 output slots. Tap k sums first[i] × second[k − i] over valid index pairs. Leading and trailing zeros count. Pass the result to `Fir::new` for one history with a drain of (N − 1) + (M − 1) samples. To render separately, feed the first filter’s entire drain through the second before draining the second.
