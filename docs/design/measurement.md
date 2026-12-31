@@ -14,11 +14,21 @@ Compare `correlation.abs()` with `runner_up_magnitude`, the best magnitude at an
 
 An empty or silent probe, a shorter recording, any non-finite sample, or no nonzero correlation returns `None`. Silent windows are skipped. For P probe frames and N ≥ P capture frames, the offline search costs O(P × (N − P + 1)) work and constant storage without an FFT. See [alignment checks](validation.md#probe-alignment).
 
+## Bounded lag search
+
+Use [`response::estimate_lag(&x, &y, -32..=32, 1024)`](../../crates/chassis-dsp/src/response.rs) to compare two captures at the same sample rate when either might be late. At lag k, pair x[i] with y[i + k] for every index present in both slices. **Positive means y arrives later**: for +3, skip three samples of y; for −3, skip three of x. Take `hit.overlap` samples from both remaining slices for a [null test](#render-difference) or [gain fit](#constant-gain-fit). Lags are relative to the supplied slice starts.
+
+Each lag uses [zero-lag correlation](#zero-lag-correlation) over its entire overlap, without padding. The largest absolute score wins; exact ties favor the smallest signed lag. The sign of `hit.correlation` indicates polarity, independent of lag direction. Unlike a [probe search](#probe-alignment), neither capture must fit inside the other and a best score of zero is reported. Zero gives no evidence for the chosen timing.
+
+Choose a positive minimum overlap before comparing scores. A single nonzero pair always scores ±1. Shorter windows can exclude the very differences being investigated. A small gap between the winning magnitude and `runner_up_magnitude` means another lag scored nearly as well. A missing runner-up means only one lag qualified. Neither a large gap nor a unique candidate proves latency: the comparison depends on content, filtering and the selected range.
+
+The search skips overlaps shorter than the minimum or silent on either side. It returns `None` for a zero minimum, no qualifying lag, any non-finite sample anywhere in either capture or an evaluated overlap beyond the meter limit. It clips the inclusive range to feasible lags before iteration. Offline work is linear in the input lengths plus all evaluated overlap lengths, with constant storage and no allocation. See [lag checks](validation.md#bounded-lag-search).
+
 ## Zero-lag correlation
 
 Call [`response::correlation(&x, &y)`](../../crates/chassis-dsp/src/response.rs) for aligned, equal-length slices, or feed consecutive blocks to a [`CorrelationMeter`](../../crates/chassis-dsp/src/response.rs). Both compute the signed normalized dot product `sum(x y) / sqrt(sum(x^2) sum(y^2))` with no mean removal. Identical direction gives 1, inversion −1, and orthogonal nonsilent streams give `Some(0.0)`. A zero reading is defined; `None` means empty input, unequal lengths, a non-finite sample or a silent stream, where no direction is defined. This differs from [probe alignment](#probe-alignment), which searches offsets and reports no nonzero match.
 
-Each stream is scaled by its own running peak during accumulation, so finite samples across the full `f64` range do not overflow merely from squaring. Rejected blocks leave the meter unchanged; correct and retry them. Constant storage, linear work, no allocation. Correlation alone does not predict sample peak or mono level: the sum stream's energy also depends on each stream's own energy, and the [sample peak](fir.md#sample-peak-gain) is a worst case over inputs, not over this recording. See [correlation checks](validation.md#zero-lag-correlation).
+Each stream is scaled by its own running peak during accumulation, so finite samples across the full `f64` range do not overflow merely from squaring. The meter accepts empty and silent pairs. Its reading stays undefined until both streams have energy. Unequal lengths, non-finite samples or a cumulative count beyond the smaller of usize::MAX and 2⁵³ reject the whole block without changing state; correct and retry it. Constant storage, linear work, no allocation. Correlation alone does not predict sample peak or mono level: the sum stream's energy also depends on each stream's own energy, and the [sample peak](fir.md#sample-peak-gain) is a worst case over inputs, not over this recording. See [correlation checks](validation.md#zero-lag-correlation).
 
 ## Render difference
 

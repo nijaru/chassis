@@ -1,9 +1,9 @@
-# Current task — search correlation over a bounded integer lag
+# Current task — process stereo as mid and side
 
-[Milestone](roadmap.md#active-milestone--search-correlation-over-a-bounded-integer-lag) · [Zero-lag correlation](design/measurement.md#zero-lag-correlation) · [Probe alignment](design/measurement.md#probe-alignment)
+[Milestone](roadmap.md#active-milestone--process-stereo-as-mid-and-side) · [Correlation](design/measurement.md#zero-lag-correlation) · [Sample peak](design/measurement.md#sample-peak)
 
-A caller comparing two rendered paths often knows the lag is small but not its exact value. Realigning by hand discards the evidence that the alignment is right. A full probe search answers a different question and gives up on silent windows.
+A stereo caller checking mono compatibility needs the actual fold-down, including its peak. A caller filtering only the difference signal also needs a way back to left and right. Both can use the same standalone transform.
 
-1. For a caller-supplied inclusive lag range, compute zero-lag correlation over each lag's overlap using the existing meter semantics. Define positive lag precisely, require a minimum overlap, and reject non-finite samples without partial results. Use constant storage and linear work per lag; keep window choice with the caller.
-2. Return the strongest lag with its correlation and the best magnitude at any other lag, mirroring the probe runner-up. Check identical, inverted, orthogonal, partially correlated, short-overlap and extreme-scale inputs. Verify that a zero correlation at the best lag is still reported, unlike the probe search.
-3. Run focused release and workspace checks. Document why this differs from probe alignment and what a small runner-up gap does and does not imply about timing.
+1. Encode aligned left/right as half-sum and half-difference, then decode by addition and subtraction. Support individual frames and in-place planar blocks without allocation. Reject mismatched lengths before edits. Specify normalization, numerical range and rounding; keep channel selection, gain policy and routing with the caller.
+2. Check identical, opposite, single-channel and unequal-level inputs. Verify mono peak and RMS against independent references, energy scaling, round trips, side mute, arbitrary partitions and heap behavior. Cover extreme finite samples where naive addition overflows before division.
+3. Run focused release and workspace checks. Document the difference between a normalized mono average and a power-preserving transform, and the headroom needed after editing mid and side independently.

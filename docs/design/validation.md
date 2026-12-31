@@ -412,11 +412,19 @@ Exhaustive sign patterns matched exact sample gains for eight short dyadic respo
 
 Release FIR, headroom, delay, response, low-pass, preview and corresponding doctests passed 54 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 720 default and 760 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Bounded lag search
+
+At `8274291` on macOS arm64 with Rust 1.98.0, [lag tests](../../crates/chassis-dsp/tests/lag.rs) compared all 2,048 pairs of five- and six-sample bipolar captures at minimum overlaps of 2, 4 and 5. An independent reference enumerated index pairs, summed integer products and sorted scores. All 6,144 full signed-range searches agreed on lag, overlap, signed score and runner-up magnitude.
+
+Other cases covered both lag directions, inversion, restricted ranges, a perfect one-pair edge match, ties, silence, defined zero, mixed precision, maximum finite and smallest subnormal inputs, impossible ranges and invalid samples outside the overlap. Thread-local probes detected no heap traffic on measured success and rejection paths.
+
+Release lag, alignment, correlation and response tests plus response doctests passed 33 checks per feature mode. Workspace totals were 738 default and 778 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Zero-lag correlation
 
-At `c17bf58` on macOS arm64 with Rust 1.98.0, [correlation tests](../../crates/chassis-dsp/tests/correlation.rs) matched scaled, inverted and orthogonal references exactly. DC was preserved (no mean removal), and streams 500 orders of magnitude apart in level, including `f64::MAX` and the smallest subnormal, still measured direction exactly. Block partitions of 211 pairs at sizes 1, 2, 3, 7, 64 and 211 matched the one-shot result bit for bit, including a late peak that rescaled earlier sums. Empty, silent, unequal and non-finite blocks returned `None` without changing state; a corrected retry then accumulated. Sum and difference energies satisfied `E(x+y) + E(x-y) = 2(E_x + E_y)` and the cross-term identity to 1e-14. Thread-local probes saw no heap traffic on measured paths.
+At `c17bf58` on macOS arm64 with Rust 1.98.0, [correlation tests](../../crates/chassis-dsp/tests/correlation.rs) matched scaled, inverted and orthogonal references exactly. DC was preserved (no mean removal), and streams 500 orders of magnitude apart in level, including `f64::MAX` and the smallest subnormal, still measured direction exactly. Block partitions of 211 pairs at sizes 1, 2, 3, 7, 64 and 211 matched the one-shot result bit for bit, including a late peak that rescaled earlier sums. Empty and silent one-shot inputs gave undefined readings. Unequal and non-finite blocks were rejected without changing the reading; a corrected retry then accumulated. Sum and difference energies satisfied `E(x+y) + E(x-y) = 2(E_x + E_y)` and the cross-term identity to 1e-14. Thread-local probes saw no heap traffic on measured paths.
 
-Focused release correlation, response, FIR, mix, headroom, delay, low-pass, preview and corresponding doctests passed 57 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 732 default and 772 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+Focused release correlation, response, FIR, mix, headroom, delay, low-pass, preview and response doctests passed 56 checks per mode. All 24 FIR benchmark cases passed verification with default and all features. Workspace totals were 732 default and 772 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
 ### Adjacent FIR outputs
 

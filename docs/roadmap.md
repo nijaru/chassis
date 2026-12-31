@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — search correlation over a bounded integer lag
+## Active milestone — process stereo as mid and side
 
-[Zero-lag correlation](design/measurement.md#zero-lag-correlation) assumes the caller already aligned the streams. [Probe alignment](design/measurement.md#probe-alignment) searches every offset against a known probe. [Next task](next-runtime-slice.md): find the best integer lag between two longer streams within a caller-bounded range, reporting the runner-up so a weak or ambiguous peak is visible.
+[Correlation](design/measurement.md#zero-lag-correlation) describes how two channels relate but does not give the actual mono signal or its peak. [Next task](next-runtime-slice.md): let a caller form the mono average and stereo difference, process them independently and reconstruct left and right without a routing graph.
+
+## Completed — search correlation over a bounded integer lag
+
+[Bounded lag search](design/measurement.md#bounded-lag-search) reports signed lag, overlap, correlation and the strongest competing magnitude. [Independent rankings](design/validation.md#bounded-lag-search) agreed in 6,144 cases.
 
 ## Completed — measure correlation between aligned streams
 
