@@ -22,6 +22,7 @@
 use core::fmt;
 
 const TICKS: f64 = 18_446_744_073_709_551_616.; // 2^64 ticks per turn
+const QUARTER: u64 = 1 << 62;
 
 /// Invalid phase or rate. No update is performed on error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,7 +141,6 @@ impl Phase {
     #[must_use]
     #[allow(clippy::cast_precision_loss, reason = "only the reduced offset rounds")]
     pub fn sin_cos(self) -> (f64, f64) {
-        const QUARTER: u64 = 1 << 62;
         const EIGHTH: u64 = QUARTER / 2;
         // Bias by half a quadrant so the top bits select the nearest axis.
         // The remaining bits locate the phase within ±1/8 turn of that axis.
@@ -153,6 +153,39 @@ impl Phase {
             2 => (-s, -c),
             _ => (-c, s),
         }
+    }
+
+    /// Read a bipolar triangle without advancing. At successive quarter
+    /// turns the values are 0, 1, 0, −1, then 0 again at wrap.
+    ///
+    /// The slope is constant between peaks. Use `0.5 + 0.5 * triangle`
+    /// for a control in `0..=1`. This waveform is not band-limited.
+    ///
+    /// ```
+    /// use chassis_dsp::phase::{Phase, Step};
+    /// let mut phase = Phase::new(0.75)?;
+    /// let step = Step::new(0.125)?;
+    /// let mut sweep = [0.; 5];
+    /// for value in &mut sweep {
+    ///     *value = 0.5 + 0.5 * phase.triangle();
+    ///     phase.advance(step);
+    /// }
+    /// assert_eq!(sweep, [0., 0.25, 0.5, 0.75, 1.]);
+    /// # Ok::<(), chassis_dsp::phase::PhaseError>(())
+    /// ```
+    #[must_use]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "only the folded amplitude rounds"
+    )]
+    pub fn triangle(self) -> f64 {
+        // Rising around wrap, falling around half a turn. Fold before
+        // conversion to retain even a single tick beside either zero.
+        let height = match self.0 / QUARTER {
+            0 | 3 => self.0.cast_signed(),
+            _ => (2 * QUARTER).wrapping_sub(self.0).cast_signed(),
+        };
+        height as f64 / (TICKS / 4.)
     }
 
     /// Advance one frame, wrapping in either direction.
