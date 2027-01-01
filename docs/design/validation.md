@@ -444,6 +444,14 @@ A 1.5-sample tap and the parallel FIR [1, 3, 3, 1]/8 had matching phase below Ny
 
 Release fractional delay, delay, FIR and response tests plus corresponding doctests passed 52 checks per mode. Workspace totals were 792 default and 832 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Quadrature readout
+
+At `982a165` on macOS arm64 with Rust 1.98.0, [quadrature tests](../../crates/chassis-dsp/tests/quadrature.rs) checked all four axes and both one-tick neighbors of each. Across 4,096 phases visited in 37 cycles, each component agreed with a direct-angle reference within 1e-15. The squared sum stayed within 5e-16 of one, reflection errors stayed below 3e-16 and a quarter turn gave (cosine, −sine) exactly apart from signed zero.
+
+For each of 194 block splits, both channels of a 193-frame render with forward motion, a 32-frame hold and reverse motion agreed with indexed references within 6e-16. No thread-local heap traffic was observed on measured paths.
+
+Release quadrature, phase, mono bus, tone and response tests plus phase, stereo and tone doctests passed 39 checks per mode. Workspace totals were 837 default and 877 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Periodic phase
 
 At `a78810f` on macOS arm64 with Rust 1.98.0, [phase tests](../../crates/chassis-dsp/tests/phase.rs) compared signed rate changes, pauses and wraps against integer positions modulo 1,024. At ±1 Hz and 48 kHz, circular readout error stayed below 3e-14 turns against indexed residues through one million advances per direction. Direct skips matched stored phase every 997 frames and at the final position.

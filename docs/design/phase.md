@@ -6,11 +6,19 @@ Use [`phase::Phase` and `phase::Step`](../../crates/chassis-dsp/src/phase.rs) fo
 
 For a 2 Hz control updated at 48 kHz, start with `Phase::new(0.)?` and `Step::new(2. / 48_000.)?`. Use the actual control update rate if it differs from the audio sample rate.
 
-1. Read `phase.turns()` for the current frame.
-2. Map the phase to a control and share it across linked channels. For example, a [mono send](stereo.md#mono-sends) can pan using `0.5 + 0.5 * (TAU * phase.turns()).sin()` as the [crossfade position](gain.md#crossfade-gains).
+1. Read `phase.turns()` or `phase.sin_cos()` for the current frame.
+2. Map the phase to a control and share it across linked channels. For example, a [mono send](stereo.md#mono-sends) can pan using `0.5 + 0.5 * phase.sin_cos().0` as the [crossfade position](gain.md#crossfade-gains).
 3. Call `phase.advance(step)` once. Keep the position across blocks.
 
 Advancing before reading skips the initial position. To skip n updates at one rate, use `advance_by(step, n)`. It gives the same stored phase as n individual advances, even for `u64::MAX`. Split skips at rate changes. All operations take constant work without allocation.
+
+## Quadrature readout
+
+Call `let (sine, cosine) = phase.sin_cos();` for two unit-amplitude signals a quarter turn apart. At positions 0, 0.25, 0.5 and 0.75 turns the pairs are exactly (0, 1), (1, 0), (0, −1) and (−1, 0), ignoring the sign of zero. With a positive step, sine rises from zero and cosine starts at its positive peak. A negative step runs through the same positions in reverse. Read both values before advancing once.
+
+The calculation selects the nearest axis in integer ticks. Only the signed offset, at most one eighth of a turn in magnitude, is converted to f64 and then to radians. One sine/cosine evaluation followed by swaps and sign changes gives the pair. One tick past a quarter turn, `turns()` still reads 0.25 but cosine is about −3.41 × 10⁻¹⁹. The Fourier routines also reduce around axes, but their inputs are already floating-point turns. Converting the stored position first would lose this offset.
+
+The readout neither changes the stored position nor corrects [rate quantization](#range-and-precision). Away from the axes both components can round, so their squared sum need not equal one exactly. Amplitude, modulation depth and rate changes belong to the caller. See [quadrature checks](validation.md#quadrature-readout).
 
 ## Range and precision
 

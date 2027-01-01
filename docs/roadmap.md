@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — read sine and cosine from periodic phase
+## Active milestone — sweep a control at constant speed
 
-A rounded [phase readout](design/phase.md#range-and-precision) can lose the small distance to a quadrant boundary. [Next task](next-runtime-slice.md): derive a sine and cosine pair directly from the stored position, preserving exact axes and tiny offsets without advancing.
+A [sinusoidal control](design/phase.md#quadrature-readout) slows near its extrema. A repeating linear sweep should instead change by a constant amount between reversals. [Next task](next-runtime-slice.md): read a bipolar triangle from the same phase accumulator.
+
+## Completed — read sine and cosine from periodic phase
+
+[Quadrature readout](design/phase.md#quadrature-readout) preserves one-tick offsets near each axis. [Checks](design/validation.md#quadrature-readout) cover phase symmetry, energy and linked modulation across rate changes.
 
 ## Completed — track phase for periodic modulation
 
