@@ -122,6 +122,39 @@ impl Phase {
         (self.0 as f64 / TICKS).min(1_f64.next_down())
     }
 
+    /// Read `(sine, cosine)` at the stored position without advancing.
+    ///
+    /// Zero turns gives `(0, 1)`. Quarter-turn axes are exact. Measuring
+    /// the offset in ticks preserves small values that would be lost by
+    /// converting the whole phase to radians via [`Self::turns`].
+    ///
+    /// ```
+    /// use chassis_dsp::phase::{Phase, Step};
+    /// let mut phase = Phase::new(0.25)?;
+    /// assert_eq!(phase.sin_cos(), (1., 0.));
+    /// phase.advance(Step::new(2_f64.powi(-64))?);
+    /// assert_eq!(phase.turns(), 0.25);
+    /// assert!(phase.sin_cos().1 < 0.);
+    /// # Ok::<(), chassis_dsp::phase::PhaseError>(())
+    /// ```
+    #[must_use]
+    #[allow(clippy::cast_precision_loss, reason = "only the reduced offset rounds")]
+    pub fn sin_cos(self) -> (f64, f64) {
+        const QUARTER: u64 = 1 << 62;
+        const EIGHTH: u64 = QUARTER / 2;
+        // Bias by half a quadrant so the top bits select the nearest axis.
+        // The remaining bits locate the phase within ±1/8 turn of that axis.
+        let biased = self.0.wrapping_add(EIGHTH);
+        let offset = (biased % QUARTER).wrapping_sub(EIGHTH).cast_signed();
+        let (s, c) = (core::f64::consts::TAU * (offset as f64 / TICKS)).sin_cos();
+        match biased / QUARTER {
+            0 => (s, c),
+            1 => (c, -s),
+            2 => (-s, -c),
+            _ => (-c, s),
+        }
+    }
+
     /// Advance one frame, wrapping in either direction.
     pub fn advance(&mut self, step: Step) {
         self.0 = self.0.wrapping_add(step.0);
