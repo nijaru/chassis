@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — track phase for periodic modulation
+## Active milestone — read sine and cosine from periodic phase
 
-A [linear ramp](design/gain.md#live-linear-ramps) reaches a destination once. Repeating motion such as a moving pan needs phase that continues through rate changes and block boundaries. [Next task](next-runtime-slice.md): provide a standalone phase accumulator in turns, independent of waveform and destination.
+A rounded [phase readout](design/phase.md#range-and-precision) can lose the small distance to a quadrant boundary. [Next task](next-runtime-slice.md): derive a sine and cosine pair directly from the stored position, preserving exact axes and tiny offsets without advancing.
+
+## Completed — track phase for periodic modulation
+
+[Periodic phase](design/phase.md) supports signed rate changes and constant-time skips. [Checks](design/validation.md#periodic-phase) cover long runs, tiny steps, reverse wrap and a linked stereo pan.
 
 ## Completed — add a mono source to a stereo bus
 

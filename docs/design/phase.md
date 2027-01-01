@@ -1,0 +1,23 @@
+# Periodic phase
+
+Use [`phase::Phase` and `phase::Step`](../../crates/chassis-dsp/src/phase.rs) for a periodic signal whose rate can change while it runs. A phase stores a position, not a rate. Prepare a step once for a fixed rate. Pass a different step to the next advance to change speed or direction without resetting the cycle.
+
+## Frame order
+
+For a 2 Hz control updated at 48 kHz, start with `Phase::new(0.)?` and `Step::new(2. / 48_000.)?`. Use the actual control update rate if it differs from the audio sample rate.
+
+1. Read `phase.turns()` for the current frame.
+2. Map the phase to a control and share it across linked channels. For example, a [mono send](stereo.md#mono-sends) can pan using `0.5 + 0.5 * (TAU * phase.turns()).sin()` as the [crossfade position](gain.md#crossfade-gains).
+3. Call `phase.advance(step)` once. Keep the position across blocks.
+
+Advancing before reading skips the initial position. To skip n updates at one rate, use `advance_by(step, n)`. It gives the same stored phase as n individual advances, even for `u64::MAX`. Split skips at rate changes. All operations take constant work without allocation.
+
+## Range and precision
+
+One turn is 2⁶⁴ ticks. Construction and reset discard whole turns from any finite phase and round the signed fraction to the nearest tick, with ties away from zero. A non-finite reset fails without changing the position. Negative phases wrap: −0.125 starts at 0.875. A large f64 input may already have lost its fractional part.
+
+A step accepts finite rates from −0.5 through 0.5 cycles per frame. Zero holds, negative runs backwards and the two half-turn steps are equivalent modulo one turn. Rates use the same rounding as positions, but a nonzero magnitude below 2⁻⁶⁵ returns `PhaseError::RateTooSmall` instead of silently stopping. A failed step construction cannot affect a running phase.
+
+Integer addition wraps exactly. Relative to the supplied rate, quantization contributes at most 2⁻⁶⁵ turns of error per frame. The f64 readout stays in [0, 1): values rounding to one return the largest f64 below one. Distinct positions can read alike. Keep the accumulator rather than rebuilding it from each reading. Compare phases by circular distance near wrap.
+
+Use a [coherent test tone](measurement.md#coherent-test-tones) instead for a measurement capture specified by integer cycle and frame counts. Its indexed phase repeats at the capture boundary without quantizing a per-frame rate. See [phase checks](validation.md#periodic-phase).
