@@ -2,9 +2,13 @@
 
 Chassis should let a Rust developer use a numerical kernel directly, embed it in a larger application or deploy it as a plug-in. A caller should pay for the layers it uses. The [architecture](architecture.md) defines those boundaries; the [SDK baseline](design/sdk-baseline.md) and [validation record](design/validation.md) distinguish implemented behavior from compatibility and support commitments.
 
-## Active milestone — sweep a control at constant speed
+## Active milestone — map modulation to a control range
 
-A [sinusoidal control](design/phase.md#quadrature-readout) slows near its extrema. A repeating linear sweep should instead change by a constant amount between reversals. [Next task](next-runtime-slice.md): read a bipolar triangle from the same phase accumulator.
+A [triangle sweep](design/phase.md#triangle-sweeps) or sine produces values from −1 to 1. A caller may want a narrower pan, an inverted sweep or a gain that never reaches silence. [Next task](next-runtime-slice.md): map a bipolar value to caller-selected endpoints independently of the waveform.
+
+## Completed — sweep a control at constant speed
+
+[Triangle sweeps](design/phase.md#triangle-sweeps) share the sine readout’s zero crossings and peaks. [Checks](design/validation.md#triangle-sweeps) cover slope, one-tick offsets and a repeating pan across pauses and reversals.
 
 ## Completed — read sine and cosine from periodic phase
 

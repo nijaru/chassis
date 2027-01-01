@@ -444,6 +444,14 @@ A 1.5-sample tap and the parallel FIR [1, 3, 3, 1]/8 had matching phase below Ny
 
 Release fractional delay, delay, FIR and response tests plus corresponding doctests passed 52 checks per mode. Workspace totals were 792 default and 832 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
 
+### Triangle sweeps
+
+At `8c497de` on macOS arm64 with Rust 1.98.0, [triangle tests](../../crates/chassis-dsp/tests/triangle.rs) checked all four axes and both one-tick neighbors of each. A 4,096-position cycle matched an independently stepped integer height exactly. Every reading stayed in [−1, 1], with opposite values at reflected phases and half-turn offsets.
+
+A linear pan starting at 0.75 turns and advancing by 1/64 turn per frame held for 16 frames after 75 advances, then reversed. Both channels agreed bit for bit with an indexed distance reference across all 194 splits of the 193-frame render. No thread-local heap traffic was observed on measured paths.
+
+Release triangle, quadrature, phase, mono bus and crossfade tests plus phase, stereo and gain doctests passed 33 checks per mode. Workspace totals were 841 default and 881 all features. All three isolated core consumers, warning-denied DSP rustdoc, cargo-deny and cargo-machete passed, along with formatting and warning-denied all-target all-feature Clippy on Rust 1.98.0 and 1.101.0.
+
 ### Quadrature readout
 
 At `982a165` on macOS arm64 with Rust 1.98.0, [quadrature tests](../../crates/chassis-dsp/tests/quadrature.rs) checked all four axes and both one-tick neighbors of each. Across 4,096 phases visited in 37 cycles, each component agreed with a direct-angle reference within 1e-15. The squared sum stayed within 5e-16 of one, reflection errors stayed below 3e-16 and a quarter turn gave (cosine, −sine) exactly apart from signed zero.

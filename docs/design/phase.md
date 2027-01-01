@@ -20,6 +20,14 @@ The calculation selects the nearest axis in integer ticks. Only the signed offse
 
 The readout neither changes the stored position nor corrects [rate quantization](#range-and-precision). Away from the axes both components can round, so their squared sum need not equal one exactly. Amplitude, modulation depth and rate changes belong to the caller. See [quadrature checks](validation.md#quadrature-readout).
 
+## Triangle sweeps
+
+Read `phase.triangle()` for a constant-speed sweep between −1 and 1. The triangle follows the same zero crossings and peaks as sine: at successive quarter turns starting at zero it reads 0, 1, 0, −1, then 0 at wrap. Its slope is +4 per turn around wrap and −4 around half a turn. On a single slope, each advance changes the value by the slope times the signed step, up to rounding. A step across a peak can cover parts of both slopes.
+
+For a repeating [pan](stereo.md#mono-sends), start at 0.75 turns and pass `0.5 + 0.5 * phase.triangle()` to `Crossfade::Linear.gains`. At 1/64 turn per frame this starts hard left, reaches hard right after 32 advances and returns after 64. Read once per frame, then advance. A zero step holds the current position. Negating the step reverses the motion without resetting phase.
+
+The calculation folds the stored ticks around the zero crossings before converting to f64. A one-tick offset from a crossing gives a magnitude of 2⁻⁶². Near an extremum distinct positions can round to the same peak. Mapping to a unipolar range can also round small deviations from center away. The triangle is not band-limited: its corners produce harmonics that can alias even when the fundamental is below Nyquist. See [triangle checks](validation.md#triangle-sweeps).
+
 ## Range and precision
 
 One turn is 2⁶⁴ ticks. Construction and reset discard whole turns from any finite phase and round the signed fraction to the nearest tick, with ties away from zero. A non-finite reset fails without changing the position. Negative phases wrap: −0.125 starts at 0.875. A large f64 input may already have lost its fractional part.
